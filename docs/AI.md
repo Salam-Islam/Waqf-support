@@ -310,6 +310,14 @@ section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé)
 - au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
 - **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, nomme le service extérieur s'il y en a un (« Lieu dit aux personnes »), et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
 
+**Ordres écrits : existe (P1-T25b)** (`web::parole`, `jobs::ai_orders`, `ai::order`, F-INBOX-11). « Demander » comprend d'abord sans IA (`domain::parole`) ; une phrase
+qu'il ne reconnaît pas est lue par le modèle local, quand l'IA est allumée, pour qui peut répondre aux demandes. Le modèle reçoit la phrase masquée et un menu fermé de
+28 lignes (`domain::parole_menu`), sans rien de la demande affichée, et rend un numéro. La page le propose ; la personne valide, par la commande que la page offre déjà.
+Une phrase à la fois, une minute au plus (`AI_ORDER_TIMEOUT`), dans les appels du jour ; la table `ai_orders` garde la dépense deux jours, pas la phrase. Un
+brouillon commencé au même instant peut dépasser le budget d'un appel ; une phrase qui attend derrière un brouillon expire et compte un appel.
+À savoir avant de l'allumer : llama.cpp garde en mémoire le début de la dernière conversation. Avec une seule place, lire un ordre chasse le sommaire des fiches, et le
+brouillon suivant le relit (environ 5 minutes sur un petit serveur). Donner deux places au serveur du modèle (`--parallel 2`, contexte doublé), ou accepter ce délai.
+
 **Bac à sable : existe (P6-T7)** (`web::admin_ai_sandbox`, `/admin/ai/sandbox`, F-AI-SANDBOX). Qui a le droit « Réglages » tape une question **inventée** ; la même tâche y
 répond par le même chemin, quand aucun agent n'attend ; un agent qui demande un brouillon pendant un essai l'interrompt. La page montre la proposition ou la raison de passer la main, la vérification qui a refusé et le
 texte refusé, les fiches lues dans l'ordre du choix (le sommaire ne donne pas de score) et celles qui sont citées, la question telle que le modèle l'a lue, et

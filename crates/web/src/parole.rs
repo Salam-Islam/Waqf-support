@@ -4,14 +4,21 @@
 //! couche commune ; la phrase n'est ni gardée ni écrite dans un journal. Ouvrir une page n'est proposé qu'à qui la navigation
 //! la propose ; la page refait son contrôle.
 
+use std::pin::Pin;
+use std::sync::Arc;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::Principal;
-use domain::parole::{Order, Page, interpret};
-use serde_json::json;
+use domain::Timestamp;
+use domain::ai_use::AiUse;
+use domain::authz::{Principal, can_reply};
+use domain::parole::{NotUnderstood, Order, Page, interpret};
+use domain::parole_menu::{Unread, menu};
+use serde_json::{Value, json};
+use store::service_settings;
 
 use crate::admin_home::has_settings;
 use crate::inbox::tool_links;
@@ -32,19 +39,39 @@ fn opens(principal: &Principal, page: Page) -> bool {
     }
 }
 
-pub(crate) async fn understand(
-    State(state): State<AppState>,
-    Signed { principal, .. }: Signed,
-    form: Bytes,
-) -> Response {
-    let mut fields = url::form_urlencoded::parse(&form).filter(|(key, _)| key == "texte");
-    let (Some((_, text)), None) = (fields.next(), fields.next()) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
+/// La ligne d'un menu fermé que le modèle a choisie pour cette phrase, au plus une.
+pub type ReadOrder = Arc<dyn Fn(Vec<&'static str>, String, Timestamp) -> Reading + Send + Sync>;
+type Reading = Pin<Box<dyn Future<Output = Result<Option<usize>, Unread>> + Send>>;
+
+/// La phrase, une fois et une seule.
+fn phrase(form: &[u8]) -> Option<String> {
+    let mut fields = url::form_urlencoded::parse(form).filter(|(key, _)| key == "texte");
+    match (fields.next(), fields.next()) {
+        (Some((_, text)), None) => Some(text.into_owned()),
+        _ => None,
+    }
+}
+
+/// Le nom d'une page tel que la navigation l'écrit.
+fn title(page: Page) -> &'static str {
+    match page {
+        Page::Search => "search-submit",
+        Page::Responses => "rail-responses",
+        Page::Bot => "rail-bot",
+        Page::HelpCenter => "rail-kb",
+        Page::Team => "rail-team",
+        Page::Reports => "rail-reports",
+        Page::Settings => "rail-settings",
+        Page::Account => "account-title",
+    }
+}
+
+/// Ce que la page fait de cet ordre.
+fn told(state: &AppState, principal: &Principal, order: Result<Order, NotUnderstood>) -> Value {
     let go = |page: Page, href: String| {
-        if opens(&principal, page) { json!({ "kind": "go", "href": href }) } else { json!({ "kind": "absent" }) }
+        if opens(principal, page) { json!({ "kind": "go", "href": href }) } else { json!({ "kind": "absent" }) }
     };
-    let body = match interpret(&text) {
+    match order {
         Ok(Order::Go(view)) => json!({ "kind": "show", "target": format!("palette-view-{}", view.as_str()) }),
         Ok(Order::Do(gesture)) => json!({
             "kind": if gesture.changes_request() { "act" } else { "show" },
@@ -66,7 +93,75 @@ pub(crate) async fn understand(
         Ok(Order::Pass(name)) => json!({ "kind": "pass", "words": name }),
         Ok(Order::PassToTeam) => json!({ "kind": "pass", "words": "" }),
         Ok(Order::Refused) => json!({ "kind": "refused" }),
-        Err(_) => json!({ "kind": "unknown" }),
+        Err(NotUnderstood) => json!({ "kind": "unknown" }),
+    }
+}
+
+/// Le modèle qui lit cette phrase à la place des tables : l'IA allumée pour cela, pour qui répond aux demandes (le budget du jour est celui des
+/// brouillons), et une phrase dont le menu n'est pas vide.
+async fn reader(state: &AppState, principal: &Principal, text: &str) -> Option<ReadOrder> {
+    let reader = state.ai_orders.clone().filter(|_| can_reply(principal).is_ok() && !menu(text).is_empty())?;
+    let read = async { service_settings::ai_drafts(&mut *state.pool.acquire().await?).await };
+    match read.await {
+        Ok((settings, _)) => settings.runs(AiUse::Orders).then_some(reader),
+        Err(error) => {
+            tracing::error!(%error, "« Demander » : réglages de l'IA illisibles");
+            None
+        }
+    }
+}
+
+pub(crate) async fn understand(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    form: Bytes,
+) -> Response {
+    let Some(text) = phrase(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let order = interpret(&text);
+    let body = if order.is_err() && reader(&state, &principal, &text).await.is_some() {
+        // La page dit que l'IA lit, puis le lui demande (`read_by_model`) : le modèle peut prendre une minute.
+        json!({ "kind": "ask" })
+    } else {
+        told(&state, &principal, order)
+    };
+    no_store(Json(body).into_response())
+}
+
+/// `POST /parole/ia` (P1-T25b) : la même phrase, lue par le modèle. Tout ce qu'il choisit attend « Valider », même ouvrir une page ; ce que
+/// les tables reconnaissent (« envoyer », refusé) ne lui est jamais demandé.
+pub(crate) async fn read_by_model(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Some(text) = phrase(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    if let Ok(order) = interpret(&text) {
+        return no_store(Json(told(&state, &principal, Ok(order))).into_response());
+    }
+    let Some(read) = reader(&state, &principal, &text).await else {
+        return no_store(Json(json!({ "kind": "unknown" })).into_response());
+    };
+    let menu = menu(&text);
+    let lines = menu.iter().map(|(_, line)| *line).collect();
+    let body = match read(lines, text, state.clock.now()).await {
+        Ok(chosen) => {
+            let order = chosen.and_then(|at| menu.into_iter().nth(at)).map(|(order, _)| order);
+            let name = match &order {
+                Some(Order::Open(page)) => state.i18n.negotiate(&headers).msg(title(*page)),
+                _ => String::new(),
+            };
+            let mut body = told(&state, &principal, order.ok_or(NotUnderstood));
+            if let Some(map) = body.as_object_mut() {
+                map.insert("guess".into(), Value::Bool(true));
+                map.insert("name".into(), Value::String(name));
+            }
+            body
+        }
+        Err(Unread::Off) => json!({ "kind": "unknown" }),
+        Err(Unread::Budget) => json!({ "kind": "unread", "why": "budget" }),
+        Err(Unread::Busy) => json!({ "kind": "unread", "why": "busy" }),
+        Err(Unread::Failed) => json!({ "kind": "unread", "why": "failed" }),
     };
     no_store(Json(body).into_response())
 }

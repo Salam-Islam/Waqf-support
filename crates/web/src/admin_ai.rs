@@ -381,6 +381,7 @@ pub(crate) async fn confirm(
             ("setting-ai_use_drafts", AiUse::Drafts),
             ("setting-ai_use_translate", AiUse::Translate),
             ("setting-ai_use_summary", AiUse::Summary),
+            ("setting-ai_use_orders", AiUse::Orders),
         ];
         let uses = uses.map(|(label, of)| (label, model(old, of), model(new, of)));
         let effects = [

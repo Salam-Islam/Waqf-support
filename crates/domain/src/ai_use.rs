@@ -10,10 +10,12 @@ pub enum AiUse {
     Translate,
     /// Résumer un échange.
     Summary,
+    /// Lire une phrase de « Demander » que l'outil ne reconnaît pas (P1-T25b).
+    Orders,
 }
 
 impl AiUse {
-    pub const ALL: [Self; 3] = [Self::Drafts, Self::Translate, Self::Summary];
+    pub const ALL: [Self; 4] = [Self::Drafts, Self::Translate, Self::Summary, Self::Orders];
 
     /// Son nom en base et au journal.
     #[must_use]
@@ -22,10 +24,11 @@ impl AiUse {
             Self::Drafts => "drafts",
             Self::Translate => "translate",
             Self::Summary => "summary",
+            Self::Orders => "orders",
         }
     }
 
-    /// Traduire et résumer lisent le message : ils restent chez nous (ADR 0026). Proposer une réponse se partage : le modèle du serveur
+    /// Traduire et résumer lisent le message, et un ordre tapé peut porter un nom : ils restent chez nous (ADR 0026). Proposer une réponse se partage : le modèle du serveur
     /// lit la demande, le service n'a qu'une fiche.
     #[must_use]
     pub const fn accepts(self, model: UseModel) -> bool {
@@ -39,6 +42,7 @@ impl AiUse {
             Self::Drafts => "ai_use_drafts",
             Self::Translate => "ai_use_translate",
             Self::Summary => "ai_use_summary",
+            Self::Orders => "ai_use_orders",
         }
     }
 }
@@ -98,6 +102,7 @@ pub struct AiUses {
     drafts: UseModel,
     translate: UseModel,
     summary: UseModel,
+    orders: UseModel,
 }
 
 impl AiUses {
@@ -107,6 +112,7 @@ impl AiUses {
             AiUse::Drafts => self.drafts,
             AiUse::Translate => self.translate,
             AiUse::Summary => self.summary,
+            AiUse::Orders => self.orders,
         }
     }
 
@@ -118,6 +124,7 @@ impl AiUses {
             AiUse::Drafts => self.drafts = model,
             AiUse::Translate => self.translate = model,
             AiUse::Summary => self.summary = model,
+            AiUse::Orders => self.orders = model,
         }
         self
     }

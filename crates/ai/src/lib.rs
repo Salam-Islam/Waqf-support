@@ -18,6 +18,7 @@
 //! - [`translate`] : traduction d'un texte pour un agent, vérifiée sans la comprendre ;
 //! - [`trial`] : essai d'un service extérieur, avec une phrase inventée ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
+//! - [`order`] : un ordre tapé par l'équipe, une ligne d'un menu fermé (P1-T25b) ;
 //! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.), seule I/O de la crate.
 
 pub mod budget;
@@ -29,6 +30,7 @@ pub mod guard;
 pub mod llm;
 pub mod openai;
 pub mod opinion;
+pub mod order;
 pub mod outside;
 pub mod personal;
 pub mod profile;

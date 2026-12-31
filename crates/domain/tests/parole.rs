@@ -90,9 +90,17 @@ fn ac_p1_t21_parole_gesture_ids_match_palette() {
 
 #[test]
 fn ac_p1_t21_parole_never_triggers_send() {
-    for text in
-        ["envoyer", "envoie la réponse", "send it", "publish the bot", "mettre en ligne", "أرسل", "résoudre et envoyer"]
-    {
+    for text in [
+        "envoyer",
+        "expédie-la",
+        "أرسلها",
+        "envoie la réponse",
+        "send it",
+        "publish the bot",
+        "mettre en ligne",
+        "أرسل",
+        "résoudre et envoyer",
+    ] {
         assert_eq!(interpret(text), Ok(Order::Refused), "{text}");
     }
 }
@@ -172,6 +180,8 @@ fn ac_p1_t21_parole_is_bounded() {
     assert_eq!(interpret(&exact), Ok(act(Gesture::Resolve)));
     let many = format!("résoudre{}", " x".repeat(PAROLE_MAX_WORDS));
     assert_eq!(interpret(&many), Err(NotUnderstood));
+    // « envoie » reste refusé dans une phrase trop longue : aucun modèle ne la lira.
+    assert_eq!(interpret(&format!("envoie{}", " x".repeat(PAROLE_MAX_WORDS))), Ok(Order::Refused));
     let enough = format!("résoudre{}", " x".repeat(PAROLE_MAX_WORDS - 1));
     assert_eq!(interpret(&enough), Ok(act(Gesture::Resolve)));
 }

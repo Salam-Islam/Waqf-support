@@ -1266,15 +1266,22 @@ fn ai_model(profile: ai::profile::Profile) -> web::AiModel {
     };
     web::AiModel::new(place, move |cards| jobs::ai_drafts::left_out(&profile, cards))
 }
+type LocalModel = (ai::profile::Profile, ai::openai::OpenAiCompatible, String);
 
 /// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
-fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+fn local_model(config: &Config) -> Result<Option<LocalModel>> {
     use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
     let Some(AiConfig { url, model }) = &config.ai else { return Ok(None) };
     let endpoint = Endpoint::parse(url).context("[ai] url")?;
     let profile = ai::profile::Profile::local();
     let client =
         OpenAiCompatible::new(&profile, endpoint, model, None, Reach::Direct, Dialect::LLAMA_CPP).context("[ai]")?;
+    Ok(Some((profile, client, model.clone())))
+}
+
+/// La tâche des brouillons, avec ce modèle.
+fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+    let Some((profile, client, model)) = local_model(config)? else { return Ok(None) };
     let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
     let allowed = allowed_links(config)?;
     // Sans relais, aucun service extérieur n'est joignable, quoi que dise l'écran (ADR 0031 §3).
@@ -1290,7 +1297,7 @@ fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>>
         pool: pool.clone(),
         profile,
         client,
-        model: model.clone(),
+        model,
         allowed,
         nonce,
         recheck: limits::AI_DRAFT_POLL_INTERVAL,
@@ -1301,6 +1308,17 @@ fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>>
 /// Le passage vers les services extérieurs, s'il est installé.
 fn ai_relay(config: &Config) -> Result<Option<ai::openai::Relay>> {
     config.ai_relay.as_deref().map(ai::openai::Relay::parse).transpose().context("ai_relay")
+}
+
+/// Lecture des phrases de « Demander » (P1-T25b), par le modèle des brouillons ; `None` sans `[ai]`.
+fn ai_orders(config: &Config, pool: &sqlx::PgPool) -> Result<Option<web::ReadOrder>> {
+    let Some((profile, client, model)) = local_model(config)? else { return Ok(None) };
+    let reader =
+        Arc::new(jobs::ai_orders::OrderReader::new(pool.clone(), profile, client, model, limits::AI_ORDER_TIMEOUT));
+    Ok(Some(Arc::new(move |menu: Vec<&'static str>, phrase: String, now| {
+        let reader = reader.clone();
+        Box::pin(async move { reader.read(&menu, &phrase, now).await })
+    })))
 }
 
 /// Enregistrer et essayer un service d'IA extérieur à l'écran ; l'essai passe par le relais, ou n'existe pas.
@@ -2267,6 +2285,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         copies,
         ai: drafts_with,
         ai_service: Some(ai_service(&config)?),
+        ai_orders: ai_orders(&config, &pool)?,
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version,
         mail_secrets: credentials_dir(),
