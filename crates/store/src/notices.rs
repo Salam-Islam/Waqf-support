@@ -102,7 +102,7 @@ impl Swept {
 
 /// Met en file, pour l'agent assigné (actif, pas lecteur), les avis « délai de première réponse proche » (P2-T12a) des
 /// demandes ouvertes sans réponse : il reste au plus `domain::sla::warning_lead` du délai, et l'échéance n'est pas
-/// atteinte. La règle de l'échéance reste celle de `conversation_sla` (migration 0090), résolution mise hors de portée :
+/// atteinte. La règle de l'échéance reste celle de `conversation_sla` (migration 0212), résolution mise hors de portée :
 /// échues avec le délai raccourci de la marge, moins celles déjà en retard. Au plus `SLA_WARNING_BATCH_MAX` par appel.
 ///
 /// Une seule fois par échéance et par agent, même à deux processus : la clé d'idempotence, unique en base, nomme la

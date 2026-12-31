@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -25,6 +25,8 @@ pub struct Tally {
     queries: AtomicU32,
     db_micros: AtomicU64,
     role: OnceLock<Role>,
+    /// Aucune connexion à la base obtenue à temps, au moins une fois.
+    crowded: AtomicBool,
 }
 
 impl Tally {
@@ -99,6 +101,28 @@ pub fn note_query(elapsed: Duration) {
             tally.db_micros.fetch_add(u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX), Ordering::Relaxed);
         }
     });
+}
+
+/// Signale une erreur de la base : seule est retenue l'attente d'une connexion qui n'est pas venue à temps (P2-T56b), parce
+/// que toutes sont prises ou que la base ne répond pas : sqlx ne dit pas lequel. Le même travail peut réussir plus tard.
+/// À appeler partout où une lecture du site rend une erreur brute de sqlx.
+pub fn note_error(error: &sqlx::Error) {
+    if matches!(error, sqlx::Error::PoolTimedOut) {
+        let _ = CURRENT.try_with(|current| {
+            if let Some(tally) = current.borrow().as_ref() {
+                tally.crowded.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+}
+
+/// Le travail en cours sur ce fil a-t-il manqué d'une connexion à la base (`note_error`) ?
+#[must_use]
+pub fn crowded() -> bool {
+    let read = |current: &RefCell<Option<Arc<Tally>>>| {
+        current.borrow().as_ref().is_some_and(|tally| tally.crowded.load(Ordering::Relaxed))
+    };
+    CURRENT.try_with(read).unwrap_or_default()
 }
 
 /// Signale le rôle de l'agent reconnu par sa session, pour la ligne de la requête web en cours.

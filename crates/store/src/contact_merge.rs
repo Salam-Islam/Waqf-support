@@ -41,6 +41,7 @@ pub enum MergeError {
 
 impl From<sqlx::Error> for MergeError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         match error.as_database_error().and_then(|e| e.code()).as_deref() {
             Some(code) if code == "55P03" || code.starts_with("40") => Self::Busy,
             _ => Self::Store(error.into()),

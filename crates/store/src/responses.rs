@@ -89,6 +89,7 @@ pub enum ResponsesError {
 
 impl From<sqlx::Error> for ResponsesError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         if matches!(error, sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) {
             return Self::Corrupt;
         }

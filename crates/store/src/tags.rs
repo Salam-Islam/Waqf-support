@@ -61,6 +61,7 @@ pub enum TagCatalogueError {
 
 impl From<sqlx::Error> for TagCatalogueError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         let code = error.as_database_error().and_then(|e| e.code()).map(|code| code.into_owned());
         TagCatalogueError::Database { code }
     }

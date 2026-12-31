@@ -68,6 +68,7 @@ pub enum SetupError {
 
 impl From<sqlx::Error> for SetupError {
     fn from(e: sqlx::Error) -> Self {
+        crate::tally::note_error(&e);
         Self::Database(sqlstate(&e))
     }
 }
