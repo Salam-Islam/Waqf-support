@@ -65,7 +65,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-SEARCH-2-4 | P1-T22 (lot T22j), P2-T5 | `ac_p1_t22_words_may_be_a_request_number`, `ac_p1_t22_search_finds_a_request_by_number`, `ac_p2_t5_search_page_normalizes_and_filters` |
 | AC-SEARCH-3-1 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_picks_parse_and_bound`, `ac_p1_t21_bulk_refuses_bad_requests` |
 | AC-SEARCH-3-2 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_tag_one_commit_each`, `ac_p1_t21_bulk_assign_one_commit_each`, `ac_p1_t21_bulk_hidden_from_viewer` |
-| AC-SEARCH-3-3 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_keyboard_and_mouse` (navigateur, FR clair et AR sombre, axe) |
+| AC-SEARCH-3-3 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_keyboard_and_mouse` (navigateur, FR clair et AR sombre, axe), `ac_p1_t21_bulk_count_true_after_going_back_e2e` (retour du navigateur) |
 | AC-NAV-1 | P1-T22 (lot T22e) | `ac_p1_t22_other_pages_share_the_navigation`, `ac_p1_t22_other_pages_share_the_navigation_e2e` (navigateur, FR et AR, clair et sombre, 1440, 1280×529 et 390 px, axe) |
 | AC-NAV-2 | P1-T22 (lot T22e) | `ac_p1_t22_team_page_in_plain_words`, `ac_p1_t22_days_are_written_out`, `ac_p1_t22_arabic_one_and_two_have_their_own_form` |
 | AC-NAV-3 | P1-T22 (lot T22e), P0-T8b | `ac_p1_t22_home_goes_to_requests_and_account_page_gathers`, `ac_p0_t8b_logout_other_sessions` |

@@ -1015,6 +1015,12 @@ test("ac_p1_t8d_shortcuts_do_not_fire_in_inputs", async () => {
   // Une touche tapée dans un champ reste du texte ; Ctrl, Alt ou Méta ne déclenchent rien.
   const number = urgentConversation("Raccourcis : champs de saisie");
   await page.goto(`/c/WS-${number}`);
+  // Sans réponse, « Résoudre » demande d'abord une confirmation : l'état en base ne change pas, même si la touche agit. On compte donc
+  // les clics que le raccourci donne au bouton.
+  await page.locator('button[data-shortcut="e"]').evaluate((button) =>
+    button.addEventListener("click", () => (document.body.dataset.clics = String(Number(document.body.dataset.clics ?? 0) + 1))),
+  );
+  const pressed = () => page.evaluate(() => Number(document.body.dataset.clics ?? 0));
   await page.locator("#reply-body").click();
   await page.keyboard.type("jerk? a");
   await expect(page.locator("#reply-body")).toHaveValue("jerk? a");
@@ -1031,6 +1037,14 @@ test("ac_p1_t8d_shortcuts_do_not_fire_in_inputs", async () => {
   await page.locator("#triage-priority").focus();
   await page.keyboard.press("e");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  expect(await pressed(), "ni dans un champ, ni avec Ctrl, ni dans un menu déroulant").toBe(0);
+  // Hors d'un champ, elle agit, une seule fois même si elle reste enfoncée.
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.down("e");
+  await page.keyboard.down("e");
+  await page.keyboard.up("e");
+  expect(await pressed()).toBe(1);
+  await expect(page.getByRole("button", { name: "Résoudre sans répondre" })).toBeFocused();
 });
 
 test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
