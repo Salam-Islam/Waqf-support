@@ -186,7 +186,13 @@ wait_ready() {
 }
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+loaded="" # sauvegarde chargée dont l'échange n'est pas encore demandé
+# Terminal fermé, Ctrl-C ou échec avant la demande : la base chargée ne reste pas dans le cluster.
+cleanup() {
+	[[ -z $loaded ]] || inside undo "$loaded" >/dev/null 2>&1 || true
+	rm -rf "$tmp"
+}
+trap cleanup EXIT
 from="" passwords=""
 if [[ ${2:-} == --from ]]; then
 	[[ $# -eq 3 ]] || usage
@@ -303,6 +309,7 @@ aucune | chargee | retenue)
 	fi
 	echo "Chargement et vérification, à côté de la base en service…"
 	summary=$(inside load "$dump") || die "sauvegarde refusée (raison plus haut)"
+		loaded=$dump
 	lacking=$(lacking_passwords) || die "mots de passe des boîtes illisibles ; rien n'a été changé"
 	for name in $lacking; do
 		summary+=$'\n'"ATTENTION : mot de passe « $name » absent, l'application ne démarrera pas sur cette base. S'arrêter ici et le poser : create-secrets.sh $NAMESPACE --mailbox $name"
@@ -336,6 +343,7 @@ TXT
 			die "secrets pas enregistrés ; relancer cette commande"
 		fi
 	fi
+	loaded=""
 	if ! inside want "$dump" || ! restart; then
 		# Une demande oubliée s'appliquerait à un redémarrage que personne n'attend.
 		inside undo "$dump" && settle_secrets back && die "redémarrage ou demande impossible (accès, réseau) ; rien n'a été changé"

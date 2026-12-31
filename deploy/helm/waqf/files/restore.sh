@@ -10,6 +10,7 @@
 #   want <nom>.dump      demande l'échange, fait au prochain démarrage du pod s'il a lieu dans l'heure
 #   undo <nom>.dump      demande la remise de la base d'avant, de même ; rien à remettre : oublie la sauvegarde chargée
 #   apply                au démarrage du pod seulement : fait ce qui a été demandé
+#   expire               oublie une sauvegarde chargée puis abandonnée (au démarrage du pod, et par backup.sh watch)
 #   confirm              l'application marche sur la base restaurée : l'ancienne est supprimée
 #   held | release       boîtes dont l'envoi est coupé depuis la restauration ; oublie cette liste
 #   check                exercice : dernière sauvegarde rejouée dans une base jetable (chaque semaine, par backup.sh watch)
@@ -28,6 +29,9 @@ readonly SPREAD=8 # une sauvegarde est compressée : place comptée pour la base
 readonly MARGIN_KIB=$((2 * 1024 * 1024))
 readonly DOT_SECONDS=20
 readonly WANTED_SECONDS=${WAQF_WANTED_SECONDS:-3600} # au-delà, une demande que personne n'a menée au bout ne vaut plus
+# Une sauvegarde chargée puis jamais échangée est une copie de la base, personnes effacées depuis comprises : elle ne reste pas. Un jour et
+# non une heure : avec --from, les fichiers des emails partent entre le chargement et la demande.
+readonly LOADED_SECONDS=${WAQF_LOADED_SECONDS:-86400}
 readonly RESULT=$DIR/restore-check.last
 readonly HEADS=$DIR/audit-heads.log
 readonly KEEP_HEADS=60
@@ -186,10 +190,25 @@ undo() {
 	esac
 }
 
+expire() {
+	exec 9>"$DIR/.restore.lock"
+	# Une restauration ou un exercice en cours : au prochain passage.
+	flock --nonblock 9 || return 0
+	read_state
+	[[ $state == chargee ]] && (($(date +%s) - since > LOADED_SECONDS)) || return 0
+	# Jamais d'arrêt ici : un ménage raté n'empêche pas l'application de démarrer.
+	if drop "$LOADED"; then
+		echo "restauration : sauvegarde chargée puis abandonnée, supprimée"
+	else
+		echo "restauration : sauvegarde chargée puis abandonnée pas supprimée, nouvel essai plus tard" >&2
+	fi
+}
+
 apply() {
 	local schema
 	read_state
 	case $state in
+	chargee) expire ;;
 	voulue)
 		if (($(date +%s) - since > WANTED_SECONDS)); then
 			drop "$LOADED" || die "demande trop ancienne, base chargée impossible à supprimer"
@@ -231,6 +250,8 @@ SQL
 			drop "$LOADED" || echo "restauration : base $LOADED pas supprimée, elle prend de la place" >&2
 		fi
 		echo "restauration : ANNULÉE, la base d'avant est remise"
+		# Sinon une sauvegarde de nuit faite pendant l'essai, de la base quittée, resterait la dernière.
+		bash "$HERE/backup.sh" now >/dev/null || echo "restauration : base remise pas encore sauvegardée, elle le sera cette nuit" >&2
 		;;
 	esac
 }
@@ -432,7 +453,7 @@ state:1)
 	;;
 receive:3) receive "$2" "$3" ;;
 load:2 | want:2 | undo:2) "$1" "$2" ;;
-apply:1 | confirm:1 | release:1 | check:1) "$1" ;;
+apply:1 | expire:1 | confirm:1 | release:1 | check:1) "$1" ;;
 held:1) held_boxes ;;
 passwords:1) needed_passwords ;;
 *) die "usage : voir l'en-tête de ce fichier" ;;
