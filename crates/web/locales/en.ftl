@@ -3777,10 +3777,13 @@ ai-topics-mosque = A mosque’s account or ownership
 ai-topics-yours = Added by your organisation
 ai-topics-field = Your topics, one per line
 ai-topics-example = Donations: donation, refund
-ai-topics-hint = The topic’s name, a colon, then the words that reveal it, separated by commas. Write them in every language of your requests, in the singular: regular plurals follow. Add verbs and irregular plurals yourself. Accents and capitals do not matter.
+ai-topics-hint = The topic’s name, a colon, then the words that reveal it, separated by commas. Write them in every language of your requests, in the singular and without “my” or “your”: regular plurals follow, and so do Arabic words with a possessive ending. Add verbs and irregular plurals yourself. Accents and capitals do not matter.
+ai-topics-read = What the AI recognises today
+ai-topics-name = Topic
+ai-topics-words = Words
 ai-topics-too-many = Too many topics: { $v } at most.
 ai-topics-too-long = Line { $v }: too long, or more than 20 words.
-ai-topics-too-short = Line { $v }: a word is missing, or has fewer than three letters.
+ai-topics-too-short = Line { $v }: the topic’s name or a word is missing, or a word has fewer than three letters.
 ai-topics-too-common = Line { $v }: this word is in almost every request. Choose a more precise one.
 ai-topics-sign = Line { $v }: it contains an invisible sign. Type it again.
 

@@ -8,7 +8,7 @@ use domain::ai_topics::Topics;
 use proptest::prelude::*;
 
 const LIST: &str =
-    "Dons : don, carte bancaire, aujourd'hui\nالزكاة : الزكاة، صندوق التبرعات\nTravaux : chantier\nNom : Zubayr";
+    "Dons : don, carte bancaire, aujourd'hui\nالبطاقة : البطاقة، صندوق التبرعات\nTravaux : chantier\nNom : Zubayr";
 
 fn reserved(text: &str, topics: &str) -> Result<Option<Reserved>, Box<dyn std::error::Error>> {
     let question = Question::prepare(&Profile::local(), text, &[Known::Name("Zubayr")])?;
@@ -24,6 +24,9 @@ fn ac_p6_t10_topic_forms() {
         ("Dons", "Où va mon don ?", true),
         ("don", "L'argent du don", true),
         ("don", "I don't see it", false),
+        ("متطوعة", "أنا متطوع عندكم", true),
+        ("قانونية", "سؤال قانوني", true),
+        ("مغربي", "خدمة مغربية", true),
         ("don", "We don’t know", false),
         ("don", "I don't see my don", true),
         ("foi", "Encore une fois", false),
@@ -38,11 +41,36 @@ fn ac_p6_t10_topic_forms() {
         ("إلغاء", "أريد لإلغاء الاشتراك", true),
         ("إلغاء", "للإلغاء", true),
         ("تبرع", "أين التبرعات؟", true),
-        ("تبرع", "سؤال عن تبرعي", false),
+        ("تبرع", "سؤال عن تبرعي", true),
+        ("تبرع", "أين تبرعاتكم؟", true),
+        ("تبرع", "تبرعاتنا", true),
+        ("تبرع", "بتبرعاتهم", true),
+        ("تبرع", "دفعت تبرعًا", true),
+        ("متطوع", "المتطوعين", true),
+        ("متطوع", "متطوعونا", true),
+        ("متطوع", "متطوعينا", true),
+        ("بطاقة", "كيف أدفع ببطاقتي؟", true),
+        ("البطاقة", "أين بطاقتكم", true),
+        ("بطاقة", "وببطاقتنا", true),
+        ("بطاقة", "أين بطاقته", true),
+        ("إلغاء", "طلبت إلغاءه ثم إلغائي", true),
+        ("إلغاء", "تم إلغاؤها", true),
+        ("شكوى", "أين شكواي؟", true),
+        ("شکوی", "شكوى", true),
+        ("صندوق التبرعات", "صندوق تبرعاتنا", true),
+        ("دين", "أدين لكم", false),
+        ("شهادة", "أشاهد الشاشة", false),
+        ("عمرة", "عمري", false),
+        ("بنك", "ابنك هنا", false),
+        ("بنك", "بنكي", true),
         ("صندوق التبرعات", "بصندوق التبرعات", true),
         ("صندوق التبرعات", "صندوق البريد", false),
-        ("زكاة", "وبالزكاة", true),
+        ("بطاقة", "وبالبطاقة", true),
         ("شاشة", "الشاشات", true),
+        // « es » ne s'enlève qu'après x, z, ch, sh ou ss : « portes » n'est pas « port ».
+        ("port", "Les portes sont fermées", false),
+        // Le « x » du pluriel ne suit qu'un « u » : « index » n'est pas « inde ».
+        ("inde", "Voir l'index", false),
     ];
     for (topic, text, wanted) in cases {
         assert_eq!(reserved(text, topic).unwrap(), wanted.then_some(Reserved::Topic), "{topic} : {text}");
@@ -56,8 +84,8 @@ fn ac_p6_t10_topic_recognised_in_a_question() {
         "Mes dons du mois",
         "J'ai changé de carte  bancaire.",
         "Rien ne marche aujourd’hui",
-        "كيف أدفع الزكاة؟",
-        "سؤال عن زكاةٍ",
+        "كيف أدفع بالبطاقة؟",
+        "سؤال عن بطاقةٍ",
         "أين صندوق التبرعات؟",
         // Masqué pour le modèle, mais entendu.
         "Je suis Zubayr",
