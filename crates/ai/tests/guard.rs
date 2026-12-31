@@ -360,6 +360,8 @@ fn ac_p6_t5_religious_guard_in_written_arabic() {
         "ما رأي المذاهب؟",
         "أحكام الصلاة",
         "كان حراماً",
+        // Un mot qui finit déjà par « ه » garde ses fins.
+        "وما مكروهه؟",
     ] {
         assert!(religious(text), "{text}");
         assert_eq!(question(text), Some(Reserved::Religious), "{text}");

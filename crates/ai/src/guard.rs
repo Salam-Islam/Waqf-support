@@ -182,8 +182,8 @@ pub(crate) fn any_said(words: &str, known: impl Fn(&str) -> bool) -> bool {
 }
 
 pub(crate) fn any_listed(words: &str, list: &str) -> bool {
-    // Un long message a des milliers de mots : la liste se lit une fois.
-    if words.len() > 200 {
+    // Un texte a des milliers de mots : la liste se lit une fois. Un mot seul ne paie pas la table.
+    if words.contains(' ') {
         let list: HashSet<&str> = list.split_whitespace().collect();
         return any_said(words, |form| list.contains(form));
     }
