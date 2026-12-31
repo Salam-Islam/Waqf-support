@@ -162,3 +162,17 @@ modifie encore. Chaque cible vérifie des **propriétés**, écrites une fois da
   après avoir vidé `fuzz/target/corpus/<cible>`. La graine aide sans garantir le même chemin (les tables de hachage de Rust sont
   tirées au hasard) : si rien ne sort, prolonger. Chaque nuit repart du corpus versionné, sans mémoire de la veille.
 - **Hors champ** : la fonction SQL `search_normalize` (comparée à la version Rust par `testkit/tests/search_normalize.rs`).
+
+## 8. Essai de charge du 31 déc. 2026 (P2-T56)
+En local, données fictives, jamais sur un site en service. Application et PostgreSQL sur 3 cœurs (base : 1 Gio), générateur sur le quatrième ; tâches de fond actives. Pages d'un agent : listes et demandes ouvertes au hasard. Temps en ms, p95.
+
+| Essai | Avant | Après |
+|---|---|---|
+| 36 000 demandes (2 158 ouvertes), 60 pages/s | 1 828 | 31 |
+| Même base, 60 agents sans pause | 1 295 (59 pages/s) | 224 (335 pages/s) |
+| 360 000 demandes (21 598 ouvertes), 20 pages/s | 6 600, une page sur deux en erreur 500 | 594, aucune erreur |
+| Même base, 60 pages/s | quatre pages sur cinq en erreur 500 | 794, aucune erreur |
+
+Sans correction nécessaire : 200 flux `/events` avec 20 changements par seconde (page relue en 149 ms, aucun refus), 1 000 emails traités en 14 s environ (73 par seconde) pendant que 20 pages/s restent à 36 ms, pages du bot et du formulaire à 600 requêtes/s (1 ms). **Limite connue** : avec 21 600 demandes ouvertes, NFR-2 (300 ms) n'est pas tenue ; ce qui reste est le compteur « En retard » (280 ms par calcul), qui lit toutes les demandes ouvertes. Non mesuré : serveur réel, réseau, envoi par un vrai fournisseur.
+
+Trois pièges : `jit = off` est posé par base, donc une base copiée d'un modèle ne l'a pas ; une requête nommée change de plan après cinq exécutions (`EXPLAIN` d'une requête isolée ne le montre pas, `plan_cache_mode = force_generic_plan` si) ; ne pas compiler pendant une mesure.

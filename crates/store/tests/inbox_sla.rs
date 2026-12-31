@@ -352,5 +352,60 @@ async fn ac_p2_t4_sla_rule_in_one_sql_function() -> TestResult {
     let source = include_str!("../src/inbox.rs");
     assert!(!source.contains("'public_reply' AND m.delivery IN ('queued', 'sent', 'held')"), "règle recopiée hors SQL");
     assert_eq!(source.matches("FROM conversation_sla(").count(), 2, "la liste et les compteurs lisent la règle");
+    // `conversation_due`, qui porte la règle (P2-T56a), n'a pas de réglage propre : PostgreSQL ne la fondrait plus dans la requête.
+    let (config, definer, grants): (Vec<String>, bool, Vec<String>) = sqlx::query_as(
+        "SELECT coalesce(p.proconfig, '{}'), p.prosecdef,
+                ARRAY(SELECT CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ' ' || g.privilege_type
+                      FROM aclexplode(p.proacl) g WHERE g.grantee <> p.proowner ORDER BY 1)
+         FROM pg_proc p WHERE p.proname = 'conversation_due'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((config, definer, grants), (vec![], false, vec!["app_rw EXECUTE".to_owned()]));
+    Ok(())
+}
+
+/// P2-T56a : la liste ne calcule les échéances de **toutes** les demandes ouvertes que pour les vues « En retard » et
+/// « Bientôt en retard » ; ailleurs, seulement celles de sa page. PostgreSQL compte les appels de fonctions : fondue dans
+/// la requête, `conversation_due` n'en est jamais un.
+#[tokio::test]
+async fn ac_p2_t56_deadlines_of_every_open_request_only_for_the_late_views() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, "live").await?;
+    let (_, late) = request(&pool, "normal", 100 * HOUR_S).await?;
+    let sla = clock(SlaPolicy::default())?;
+    for (view, expected) in [(InboxView::Open, 0), (InboxView::Unassigned, 0), (InboxView::Late, 1), (InboxView::Soon, 1)] {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET LOCAL track_functions = 'all'").execute(&mut *tx).await?;
+        let page = inbox::list(&mut tx, view, me()?, None, inbox::ListFilter::default(), sla).await?;
+        let calls: Vec<(String, i64)> =
+            sqlx::query_as("SELECT funcname::text, calls FROM pg_stat_xact_user_functions WHERE funcname LIKE 'conversation%'")
+                .fetch_all(&mut *tx)
+                .await?;
+        let all: i64 = calls.iter().filter(|(name, _)| name == "conversation_sla").map(|(_, calls)| calls).sum();
+        assert_eq!(all, expected, "{view:?} : {calls:?}");
+        assert!(calls.iter().all(|(name, _)| name != "conversation_due"), "{view:?} : pas fondue dans la requête");
+        let marks: Vec<_> = page.rows.iter().map(|row| (row.number, row.sla)).collect();
+        let seen = if view == InboxView::Soon { vec![] } else { vec![(late, SlaMark::Late)] };
+        assert_eq!(marks, seen, "{view:?} : la marque de la ligne ne change pas");
+    }
+    Ok(())
+}
+
+/// Une requête nommée peut recevoir après cinq exécutions un plan « générique », qui ignore la vue et relit toute la table.
+#[tokio::test]
+async fn ac_p2_t56_the_list_is_planned_for_the_view_it_shows() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool, "live").await?;
+    let mut conn = pool.acquire().await?;
+    let sla = clock(SlaPolicy::default())?;
+    let named = "SELECT count(*) FROM pg_prepared_statements";
+    let before: i64 = sqlx::query_scalar(named).persistent(false).fetch_one(&mut *conn).await?;
+    inbox::list(&mut conn, InboxView::Open, me()?, None, inbox::ListFilter::default(), sla).await?;
+    let after: i64 = sqlx::query_scalar(named).persistent(false).fetch_one(&mut *conn).await?;
+    assert_eq!(after, before, "aucun plan gardé d'une vue à l'autre");
+    inbox::counts(&mut conn, me()?, sla).await?;
+    let witness: i64 = sqlx::query_scalar(named).persistent(false).fetch_one(&mut *conn).await?;
+    assert_eq!(witness, before + 1, "témoin : une requête nommée se voit");
     Ok(())
 }
