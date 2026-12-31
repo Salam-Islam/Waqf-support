@@ -95,7 +95,8 @@ while IFS= read -r -d '' file; do
 	# Copie à côté puis renommage : jamais un fichier à moitié écrit. Droits posés ici, pas repris de l'archive : extraite
 	# sous un umask strict, elle donnerait un Caddyfile ou un pg_hba.conf illisible par son conteneur.
 	mode=644
-	[[ ! -x $file ]] || mode=755
+	# Les bits du fichier, pas « -x » : dans un /tmp monté en noexec, « -x » répond non et le script serait posé sans droit.
+	[[ $(stat -c %A "$file") != *x* ]] || mode=755
 	install -m "$mode" "$file" "$TARGET/$name.nouveau"
 	chown --reference="$TARGET" "$(dirname "$TARGET/$name")" "$TARGET/$name.nouveau"
 	mv -f "$TARGET/$name.nouveau" "$TARGET/$name"
