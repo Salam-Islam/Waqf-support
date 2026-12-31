@@ -3,6 +3,14 @@
 // l'aide (ouverte par un bouton visible) contient la case qui le fait. Le choix est gardé dans localStorage (`off`).
 "use strict";
 (() => {
+  // Touche d'un raccourci : la lettre écrite, ou, avec un clavier qui n'écrit pas en lettres latines (arabe), celle de la même place
+  // sur un clavier latin (« ت » est sur J, « ظ » sur « / »). Même règle dans waqf-search.js.
+  const keyOf = (event) => {
+    if (/^[\x00-\x7f]/.test(event.key)) return event.key;
+    if (event.key === "؟") return "?";
+    if (event.shiftKey) return "";
+    return event.code === "Slash" ? "/" : (/^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? "");
+  };
   const STORAGE_KEY = "waqf.shortcuts";
   function stored() {
     try {
@@ -246,7 +254,7 @@
       const target = event.target;
       if (target instanceof Element && (target.closest("input, textarea, select") || target.isContentEditable)) return;
       let acted = false;
-      switch (event.key) {
+      switch (keyOf(event)) {
         case "j":
           acted = move(1);
           break;
