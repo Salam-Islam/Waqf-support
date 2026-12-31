@@ -109,7 +109,11 @@ async fn ac_p6_t3_original_always_kept() -> R {
     assert_eq!(b.asked("fr", 1).await?, Asked::Already, "un collègue l'a déjà demandée");
     assert_eq!(b.seen("fr").await?, b.at_message(State::Waiting));
     let job = b.taken(2).await?;
-    assert_eq!(format!("{job:?}"), format!("Job({}, 23 octets)", job.id.as_uuid()), "ni message ni nom dans un journal");
+    assert_eq!(
+        format!("{job:?}"),
+        format!("Job({}, 23 octets)", job.id.as_uuid()),
+        "ni message ni nom dans un journal"
+    );
     assert_eq!((job.text.as_str(), job.lang), ("La pantalla está negra", Locale::parse("fr")?));
     assert_eq!((&job.names, &job.addresses), (&vec!["nadia".to_owned()], &vec!["nadia@example.net".to_owned()]));
     assert_eq!(b.seen("fr").await?, b.at_message(State::Running));
