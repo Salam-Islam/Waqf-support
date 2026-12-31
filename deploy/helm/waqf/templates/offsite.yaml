@@ -1,0 +1,109 @@
+{{- if .Values.offsite.url }}
+{{- $name := include "waqf.name" . }}
+{{- $labels := printf "app.kubernetes.io/name: waqf-offsite\napp.kubernetes.io/instance: %s" .Release.Name }}
+# Copie chiffrée hors du cluster (P2-T53b2). Un pod à part, sans accès à la base : c'est le seul qui sort vers le Web. Il lit les
+# sauvegardes et les fichiers des emails, et n'écrit que dans son dossier.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  # 52 caractères au plus pour un CronJob.
+  name: {{ $name | trunc 44 | trimSuffix "-" }}-offsite
+  labels:
+    {{- $labels | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  # La sauvegarde part dans les dix minutes qui suivent son heure ; si elle dure, la copie l'attend.
+  schedule: "17 {{ .Values.backupHour }} * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # Une copie coupée reprend la nuit suivante.
+      activeDeadlineSeconds: 21600
+      template:
+        metadata:
+          labels: {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            # Mêmes valeurs que le pod de l'application, dont il partage les disques.
+            fsGroup: 999
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile: { type: RuntimeDefault }
+          # Un disque ne s'attache qu'à une machine : celle de l'application.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {{- include "waqf.selector" . | nindent 22 }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: offsite
+              image: {{ .Values.offsite.image }}
+              command: [bash, /etc/waqf/offsite-job.sh]
+              env:
+                - { name: URL, value: {{ .Values.offsite.url | quote }} }
+                - { name: REGION, value: {{ .Values.offsite.region | quote }} }
+                - { name: RECIPIENT, value: {{ .Values.offsite.recipient | quote }} }
+                - { name: AGE_URL, value: {{ .Values.offsite.ageUrl | quote }} }
+                - { name: AGE_SHA256, value: {{ .Values.offsite.ageSha256 | quote }} }
+                - { name: WAQF_BACKUPS, value: /backups/waqf }
+                - { name: WAQF_KEPT_LIST, value: /backups/waqf/kept.list }
+                - { name: WAQF_BLOBS, value: /files/blobs }
+                - { name: WAQF_OFFSITE, value: /tmp/offsite.env }
+              # Utilisateur de l'application : ses fichiers sont fermés à tout autre.
+              {{- include "waqf.locked" 65532 | nindent 14 }}
+              resources: {{- toYaml .Values.resources.backup | nindent 16 }}
+              volumeMounts:
+                - { name: backups, mountPath: /backups, readOnly: true }
+                - { name: backups, mountPath: /backups/waqf/offsite, subPath: waqf/offsite }
+                - { name: files, mountPath: /files, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+                - { name: config, mountPath: /etc/waqf/offsite-job.sh, subPath: offsite-job.sh, readOnly: true }
+                - { name: config, mountPath: /etc/waqf/offsite.sh, subPath: offsite.sh, readOnly: true }
+                {{- include "waqf.secrets" (list "access_key" "secret_key") | nindent 16 }}
+          volumes:
+            {{- range $volume := list "files" "backups" }}
+            - name: {{ $volume }}
+              persistentVolumeClaim:
+                claimName: {{ (index $.Values.persistence $volume).existingClaim | default (printf "%s-%s" $name $volume) }}
+            {{- end }}
+            - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+            - name: config
+              configMap: { name: {{ $name }} }
+            - name: secrets
+              secret: { secretName: {{ .Values.offsite.secretName }}, defaultMode: 0440 }
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-offsite
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports:
+        {{- $port := regexFind ":[0-9]+" (trimPrefix "https://" .Values.offsite.url) | trimPrefix ":" }}
+        {{- range $open := list "443" $port | compact | uniq }}
+        - { port: {{ $open }}, protocol: TCP }
+        {{- end }}
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+{{- end }}
+{{- end }}

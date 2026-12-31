@@ -167,6 +167,9 @@ fn ac_p2_t53_doubtful_settings_refused() -> TestResult {
         "aiRelay.hosts=[\"api.example.org:80\"]",
         "aiRelay.hosts=[\"10.0.0.5\"]",
         "aiRelay.hosts=[\"--option\"]",
+        "offsite.url=\"http://s3.example.org/copie\"",
+        "offsite.url=\"https://s3.example.org/copie\"",
+        "offsite.recipient=\"AGE-SECRET-KEY-1\"",
     ] {
         let out = helm(&[&BASE[..], &[bad]].concat())?;
         assert!(!out.status.success(), "accepté : {bad}");
@@ -245,9 +248,17 @@ fn ac_p2_t53_chart_follows_the_stack() -> TestResult {
     let compose = read("stack/compose.yaml")?;
     // Images : celles de compose.yaml, à l'octet près.
     for image in read("helm/waqf/values.yaml")?.lines().filter_map(|l| l.trim().strip_prefix("image: ")) {
+        // La copie hors du cluster se fait, sur une machine, avec les outils de Debian.
+        if image.starts_with("buildpack-deps:") {
+            continue;
+        }
         assert!(compose.contains(&format!("image: {image}\n")), "image différente de compose.yaml : {image}");
     }
-    for (here, there) in [("pg_hba.conf", "stack/pg_hba.conf"), ("10-waqf.sql", "stack/initdb/10-waqf.sql")] {
+    for (here, there) in [
+        ("pg_hba.conf", "stack/pg_hba.conf"),
+        ("10-waqf.sql", "stack/initdb/10-waqf.sql"),
+        ("offsite.sh", "stack/offsite.sh"),
+    ] {
         assert_eq!(read(&format!("helm/waqf/files/{here}"))?, read(there)?, "{here} : recopier {there}");
     }
     // PostgreSQL : mêmes options de démarrage et de création.
@@ -605,5 +616,276 @@ fn ac_p2_t53_mailbox_password_read_without_echo() -> TestResult {
     // base64 de ` p"a s\n ` : espaces du bord gardés ; barre et lettre, pas un retour à la ligne.
     assert_eq!(fs::read_to_string(sandbox.0.join("sent"))?, "{\"data\":{\"mailbox-support\":\"IHAiYSBzXG4g\"}}");
     assert!(!sandbox.log().contains("IHAi") && !String::from_utf8_lossy(&out.stderr).contains("a s"));
+    Ok(())
+}
+
+const OFFSITE: [&str; 3] = [
+    "offsite.url=\"https://s3.example.org:9000/copie\"",
+    "offsite.region=\"nl-ams\"",
+    "offsite.recipient=\"age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\"",
+];
+
+/// Copie hors du cluster (P2-T53b2) : éteinte au départ ; allumée, un pod à part sort vers le Web, jamais celui de l'application.
+#[test]
+fn ac_p2_t53_offsite_runs_apart_from_the_application() -> TestResult {
+    let off = render(&[])?;
+    assert!(!off.contains("kind: CronJob") && container(&off, "backup")?.contains("WAQF_OFFSITE, value: \"false\""));
+    let on = render(&OFFSITE)?;
+    let documents = |kind: &str| -> Vec<&str> {
+        on.split("\n---\n").filter(|d| d.lines().any(|l| l == format!("kind: {kind}"))).collect()
+    };
+    let ports = |policy: &str| -> Vec<String> {
+        policy
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("- { port: ")?.split_once(',').map(|p| p.0.to_owned()))
+            .collect()
+    };
+    let policies = documents("NetworkPolicy");
+    let (apart, main): (Vec<&str>, Vec<&str>) =
+        policies.into_iter().partition(|p| p.contains("kubernetes.io/name: waqf-offsite"));
+    assert_eq!(main.iter().flat_map(|p| ports(p)).collect::<Vec<_>>(), ["465", "587", "993", "53", "53"]);
+    assert_eq!(apart.iter().flat_map(|p| ports(p)).collect::<Vec<_>>(), ["443", "9000", "53", "53"]);
+    assert!(!apart.concat().contains("ingress:"), "rien n'entre");
+    let job = documents("CronJob").concat();
+    for line in [
+        "schedule: \"17 3 * * *\"",
+        "concurrencyPolicy: Forbid",
+        "automountServiceAccountToken: false",
+        "runAsNonRoot: true",
+        "runAsUser: 65532",
+        "allowPrivilegeEscalation: false",
+        "readOnlyRootFilesystem: true",
+        "capabilities: { drop: [ALL] }",
+        "seccompProfile: { type: RuntimeDefault }",
+        "- topologyKey: kubernetes.io/hostname",
+        "- { name: backups, mountPath: /backups, readOnly: true }",
+        "- { name: files, mountPath: /files, readOnly: true }",
+    ] {
+        assert!(job.lines().any(|l| l.trim() == line), "{line}");
+    }
+    assert_eq!(secrets(&job), ["access_key", "secret_key"]);
+    assert!(job.contains("@sha256:") && !job.contains("waqf-pg"), "image épinglée, aucun accès à la base");
+    // L'application repart de préférence près d'une copie en cours, sans perdre l'affinité réglée.
+    let zone =
+        "affinity={\"nodeAffinity\":{\"requiredDuringSchedulingIgnoredDuringExecution\":{\"nodeSelectorTerms\":[]}}}";
+    let near = render(&[&OFFSITE[..], &[zone]].concat())?;
+    let pod = near.split("kind: StatefulSet").nth(1).and_then(|s| s.split("initContainers:").next()).ok_or("pod")?;
+    assert!(
+        pod.contains("weight: 100")
+            && pod.contains("kubernetes.io/name: waqf-offsite")
+            && pod.contains("nodeAffinity:")
+    );
+    // Le Service et la règle du pod de l'application ne doivent pas prendre celui-ci.
+    assert_eq!(job.matches("kubernetes.io/name: waqf\n").count(), 1, "voisin de l'application, sans porter son nom");
+    assert!(container(&on, "backup")?.contains("WAQF_OFFSITE, value: \"true\""));
+    let kept = |name: &str| -> Result<String, Box<dyn Error>> {
+        Ok(read(name)?.split("readonly KEPT=\"").nth(1).and_then(|s| s.split('"').next()).ok_or("KEPT")?.to_owned())
+    };
+    assert_eq!(kept("helm/waqf/files/backup.sh")?, kept("stack/offsite.sh")?, "même règle des fichiers gardés");
+    Ok(())
+}
+
+/// Un stockage S3 et le site de l'outil de chiffrement : `age` arrive par le réseau, comme en vrai.
+const CURL: &str = r#"
+echo "curl $*" >> "$BOX/log"
+[[ " $* " != *' --config - '* ]] || cat >> "$BOX/stdin"
+url=${!#}
+while (($# > 1)); do
+  case $1 in
+  --request) echo -n "${PROBE_CODE:-403}"; exit 0 ;;
+  --upload-file) from=$2 ;;
+  --dump-header) headers=$2 ;;
+  --output) to=$2 ;;
+  esac
+  shift
+done
+if [[ $url == */age.tgz ]]; then cp "$BOX/age.tgz" "$to"; exit; fi
+to="$BOX/far/${url#https://s3.example.org/copie/}"
+mkdir -p "${to%/*}"
+cp "$from" "$to"
+printf 'x-amz-version-id: v1\r\n' > "$headers""#;
+const AGE: &str = "#!/bin/bash\n{ echo age-encryption.org/v1; cat; } > \"$5\"\n";
+
+/// La sauvegarde (`backup.sh watch`) et la copie (`offsite-job.sh`) ne se parlent que par le disque des sauvegardes.
+#[test]
+fn ac_p2_t53_offsite_copy_leaves_without_the_database() -> TestResult {
+    let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; // empreinte de « abc »
+    let psql = "case \"$*\" in *' -c'*|*Xc*) echo t ;; *) [ -z \"${PSQL_FAIL:-}\" ] || exit 1; cat > \"$BOX/asked\"; echo 'days 90'; \
+                cat \"$BOX/kept\"; echo fin ;; esac";
+    let sandbox = Sandbox::new("offsite", &[("curl", CURL), ("psql", psql)])?;
+    let root = &sandbox.0;
+    // L'archive de l'outil, telle que publiée.
+    fs::create_dir_all(root.join("age"))?;
+    fs::write(root.join("age/age"), AGE)?;
+    fs::set_permissions(root.join("age/age"), fs::Permissions::from_mode(0o755))?;
+    assert!(Command::new("tar").current_dir(root).args(["czf", "age.tgz", "age/age"]).status()?.success());
+    let sum = Command::new("sha256sum").arg(root.join("age.tgz")).output()?.stdout;
+    let sum = String::from_utf8(sum)?.split(' ').next().ok_or("empreinte")?.to_owned();
+    let night = Command::new("date").args(["-u", "+waqf-%Y%m%dT%H%M%SZ"]).output()?.stdout;
+    let night = String::from_utf8(night)?.trim().to_owned();
+    sandbox.old(&night)?;
+    fs::write(root.join("kept"), format!("file {sha}\n"))?;
+    let blob = root.join("blobs/sha256/ba/78");
+    fs::create_dir_all(&blob)?;
+    fs::write(blob.join(sha), "abc")?;
+    fs::create_dir_all(root.join("etc"))?;
+    fs::create_dir_all(root.join("tmp"))?;
+    fs::create_dir_all(root.join("keys"))?;
+    fs::write(root.join("keys/access_key"), "CLE")?;
+    fs::write(root.join("keys/secret_key"), "tres-secret")?;
+    fs::copy(deploy().join("helm/waqf/files/offsite-job.sh"), root.join("etc/offsite-job.sh"))?;
+    fs::copy(deploy().join("helm/waqf/files/offsite.sh"), root.join("etc/offsite.sh"))?;
+    let path = |name: &str| root.join(name).display().to_string();
+    let (offsite, keys, list) = (path("tmp/offsite.env"), path("keys"), path("backups/kept.list"));
+    let blobs = path("blobs");
+    let copy = |extra: &[(&str, &str)]| {
+        let recipient = format!("age1{}", "q".repeat(58));
+        let mut env = vec![
+            ("URL", "https://s3.example.org/copie"),
+            ("REGION", "nl-ams"),
+            ("RECIPIENT", recipient.as_str()),
+            ("AGE_URL", "https://github.example/age.tgz"),
+            ("AGE_SHA256", sum.as_str()),
+            ("WAQF_OFFSITE", offsite.as_str()),
+            ("WAQF_KEYS", keys.as_str()),
+            ("WAQF_KEPT_LIST", list.as_str()),
+            ("WAQF_BLOBS", blobs.as_str()),
+            ("WAQF_LIST_WAIT_SECONDS", "20"),
+        ];
+        env.extend(extra);
+        sandbox.run(&path("etc/offsite-job.sh"), &[], &env, "")
+    };
+    let said = |out: &Output| String::from_utf8_lossy(&[&out.stdout[..], &out.stderr[..]].concat()).into_owned();
+    // Application jamais démarrée avec ce réglage.
+    let out = copy(&[])?;
+    assert!(!out.status.success() && said(&out).contains("pas encore démarré"), "{}", said(&out));
+
+    let mut watch = Command::new("bash")
+        .arg(deploy().join("helm/waqf/files/backup.sh"))
+        .arg("watch")
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display()))
+        .env("BOX", root)
+        .env("WAQF_BACKUPS", root.join("backups"))
+        .env("WAQF_SUPERUSER_SECRET", root.join("secret"))
+        .env("WAQF_BACKUP_HOUR", "24")
+        .env("WAQF_APP_PORT", "1")
+        .env("WAQF_OFFSITE", "true")
+        .spawn()?;
+    for _ in 0..50 {
+        if root.join("backups/offsite").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let results = (|| -> Result<[Output; 4], Box<dyn Error>> {
+        let forged = copy(&[("AGE_SHA256", &"0".repeat(64))])?;
+        let greedy = copy(&[("PROBE_CODE", "204")])?;
+        Ok([forged, greedy, copy(&[])?, copy(&[])?])
+    })();
+    let stopped = Command::new("kill").arg(watch.id().to_string()).status()?.success() && watch.wait()?.success();
+    let [forged, greedy, first, second] = results?;
+    assert!(stopped, "arrêt propre pendant l'attente");
+    assert!(!forged.status.success() && said(&forged).contains("n'a pas l'empreinte attendue"), "{}", said(&forged));
+    assert!(!greedy.status.success() && said(&greedy).contains("trop de droits"), "{}", said(&greedy));
+    assert!(first.status.success() && said(&first).contains("1 fichier(s) en 1 paquet(s)"), "{}", said(&first));
+    assert!(second.status.success() && said(&second).contains("0 fichier(s) en 0 paquet(s)"), "{}", said(&second));
+    assert!(root.join(format!("far/db/{night}.dump.age")).is_file() && root.join("far/files").is_dir());
+    let inventory = fs::read_dir(root.join("far/inventory"))?.next().ok_or("inventaire")??.path();
+    let inventory = fs::read_to_string(inventory)?;
+    assert!(inventory.contains(&format!("dump {night}.dump\nfile {sha}\n")), "{inventory}");
+    let log = sandbox.log();
+    assert_eq!(log.matches("--request GET").count(), 2, "clé essayée jusqu'à la réussite, puis plus");
+    // Le téléchargement refusé n'est jamais gardé ; le bon sert ensuite sans réseau.
+    assert_eq!(log.matches("github.example/age.tgz").count(), 2, "{log}");
+    assert!(!log.contains("tres-secret") && !said(&first).contains("tres-secret"));
+    assert!(fs::read_to_string(root.join("asked"))?.contains("UNION SELECT raw_sha256"));
+    let mode = |name: &str| -> Result<u32, Box<dyn Error>> {
+        Ok(fs::metadata(root.join("backups").join(name))?.permissions().mode() & 0o777)
+    };
+    assert_eq!((mode("")?, mode("offsite")?), (0o750, 0o770));
+    assert_eq!(
+        (mode(&format!("{night}.dump"))?, mode("kept.list")?),
+        (0o640, 0o640),
+        "lisibles par le groupe, sans plus"
+    );
+
+    // Contrôle : copie réglée, elle compte ; trop vieille ou jamais faite, elle échoue.
+    let on = [("WAQF_OFFSITE", "true")];
+    assert!(sandbox.backup(&["check"], &on)?.status.success());
+    let last = root.join("backups/offsite/last-ok");
+    assert!(Command::new("touch").args(["-d", "2 days ago"]).arg(&last).status()?.success());
+    assert!(!sandbox.backup(&["check"], &on)?.status.success() && sandbox.backup(&["check"], &[])?.status.success());
+    // Conteneur `backup` arrêté : la copie le dit au lieu d'attendre toujours.
+    let out = copy(&[("WAQF_LIST_WAIT_SECONDS", "2")])?;
+    assert!(!out.status.success() && said(&out).contains("ne répond pas"), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t53_offsite_key_kept_apart_and_never_shown() -> TestResult {
+    let sandbox = Sandbox::new("offsite-key", &[("kubectl", KUBECTL)])?;
+    let run =
+        |env: &[(&str, &str)], input: &str| sandbox.run("create-secrets.sh", &["support", "--offsite"], env, input);
+    for bad in ["\n", "CLE\n\n", "CLE\nun\"deux\n"] {
+        assert!(!run(&[], bad)?.status.success() && !sandbox.0.join("sent").exists(), "{bad:?}");
+    }
+    for (env, expected) in [
+        (&[][..], "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"waqf-offsite\"},"),
+        (&[("FOUND", "secret/waqf-offsite")], "{"),
+    ] {
+        let out = run(env, "CLE\nse/cr+et=\n")?;
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let sent = fs::read_to_string(sandbox.0.join("sent"))?;
+        assert_eq!(
+            sent.trim_end(),
+            format!("{expected}\"stringData\":{{\"access_key\":\"CLE\",\"secret_key\":\"se/cr+et=\"}}}}")
+        );
+        assert!(!sandbox.log().contains("se/cr") && !String::from_utf8_lossy(&out.stderr).contains("se/cr"));
+    }
+    Ok(())
+}
+
+/// Sauvegarde du jour pas encore faite, ou dossier créé par Kubernetes : la copie attend, les sauvegardes continuent.
+#[test]
+fn ac_p2_t53_offsite_never_gets_in_the_way_of_backups() -> TestResult {
+    // `sleep` s'arrête au premier tour ; PostgreSQL répond, l'application n'écoute pas.
+    let tools: Vec<_> = POSTGRES.iter().copied().chain([("sleep", "kill -TERM $PPID")]).collect();
+    let on = |hour: &'static str| [("WAQF_OFFSITE", "true"), ("WAQF_APP_PORT", "1"), ("WAQF_BACKUP_HOUR", hour)];
+    let sandbox = Sandbox::new("offsite-wait", &tools)?;
+    sandbox.old("waqf-20200101T030000Z")?;
+    let backups = sandbox.0.join("backups");
+    fs::create_dir_all(backups.join("offsite"))?;
+    fs::write(backups.join("offsite/ask"), "")?;
+    assert!(sandbox.backup(&["watch"], &on("0"))?.status.success());
+    assert!(!backups.join("kept.list").exists(), "la sauvegarde du jour manque encore");
+    let restoring = [&on("24")[..], &[("DAYS", "waqf-restauration essai waqf-20200101T030000Z.dump 1")]].concat();
+    assert!(sandbox.backup(&["watch"], &restoring)?.status.success());
+    assert!(!backups.join("kept.list").exists(), "restauration pas confirmée");
+    assert!(sandbox.backup(&["watch"], &on("24"))?.status.success());
+    assert!(fs::read_to_string(backups.join("kept.list"))?.starts_with("dump waqf-20200101T030000Z.dump\n"));
+    // Un dossier impossible à préparer (ici, un fichier à sa place) se dit et n'arrête rien.
+    fs::remove_dir_all(backups.join("offsite"))?;
+    fs::write(backups.join("offsite"), "")?;
+    let out = sandbox.backup(&["now"], &on("0"))?;
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stderr).contains("impossible à préparer"));
+    assert_eq!(sandbox.dumps("waqf-2")?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t53_offsite_name_fits_a_cronjob() -> TestResult {
+    let chart = deploy().join("helm/waqf").canonicalize()?;
+    let name = "a".repeat(53);
+    let mut command = Command::new("docker");
+    command.args(["run", "--rm", "--network", "none", "--volume", &format!("{}:/chart:ro", chart.display()), HELM]);
+    command.args(["template", &name, "/chart", "--kube-version", "1.33.0", "--show-only", "templates/offsite.yaml"]);
+    for setting in BASE.iter().chain(&OFFSITE) {
+        command.args(["--set-json", setting]);
+    }
+    let out = String::from_utf8(command.output()?.stdout)?;
+    let job = out.split("kind: CronJob").nth(1).ok_or("CronJob")?;
+    let name = job.lines().find_map(|l| l.strip_prefix("  name: ")).ok_or("nom")?;
+    assert!(name.len() <= 52 && name.ends_with("-offsite"), "{name}");
     Ok(())
 }

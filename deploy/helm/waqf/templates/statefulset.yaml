@@ -43,7 +43,14 @@ spec:
       {{- with .Values.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
+      {{- $affinity := deepCopy .Values.affinity }}
+      {{- if .Values.offsite.url }}
+      {{- /* Une copie en cours tient les disques : de préférence, repartir sur sa machine. */}}
+      {{- $near := dict "weight" 100 "podAffinityTerm" (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "waqf-offsite" "app.kubernetes.io/instance" .Release.Name))) }}
+      {{- $key := "preferredDuringSchedulingIgnoredDuringExecution" }}
+      {{- $affinity = mergeOverwrite $affinity (dict "podAffinity" (dict $key (append (dig "podAffinity" $key list $affinity) $near))) }}
+      {{- end }}
+      {{- with $affinity }}
       affinity: {{- toYaml . | nindent 8 }}
       {{- end }}
       initContainers:
@@ -97,6 +104,7 @@ spec:
           command: [bash, /etc/waqf/backup.sh, watch]
           env:
             - { name: WAQF_BACKUP_HOUR, value: {{ .Values.backupHour | quote }} }
+            - { name: WAQF_OFFSITE, value: {{ ne .Values.offsite.url "" | quote }} }
           {{- include "waqf.locked" $pg | nindent 10 }}
           resources: {{- toYaml .Values.resources.backup | nindent 12 }}
           volumeMounts:
