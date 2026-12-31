@@ -196,6 +196,42 @@ async fn ac_p6_t5_run_from_the_ask_to_the_draft() -> R {
     Ok(())
 }
 
+/// Un collègue écrit dans la demande d'une autre personne, depuis une adresse que sa fiche n'a pas : la tâche reçoit les noms et
+/// adresses des deux, et celle de l'en-tête. Sans eux, le masque les laisserait partir vers le modèle.
+#[tokio::test]
+async fn ac_p6_t9_run_knows_everyone_in_the_message() -> R {
+    let b = bench().await?;
+    let (owner, writer) = (b.request("nadia").await?, b.request("karim").await?);
+    b.message(owner, "Salam, karim à la place de nadia", None, 0).await?;
+    sqlx::query("UPDATE contacts SET former_names = '{karim z.}' WHERE display_name = 'karim'")
+        .execute(&b.pool)
+        .await?;
+    sqlx::query("UPDATE messages SET author_contact_id = (SELECT contact_id FROM conversations WHERE id = $1::uuid)")
+        .bind(writer.to_string())
+        .execute(&b.pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+         SELECT id, sha256('a'), sha256('b'), 'bureau@example.org', '{}', 'human' FROM messages",
+    )
+    .execute(&b.pool)
+    .await?;
+    assert_eq!(b.asked(owner, 1).await?, Asked::Queued);
+    let mut job = b.taken(2).await?.ok_or("passage")?;
+    job.names.sort();
+    job.addresses.sort();
+    assert_eq!(job.names, ["karim", "karim z.", "nadia"]);
+    let all = [
+        "bureau@example.org",
+        "karim-autre@example.com",
+        "karim@example.net",
+        "nadia-autre@example.com",
+        "nadia@example.net",
+    ];
+    assert_eq!(job.addresses, all);
+    Ok(())
+}
+
 /// La langue de la demande, sinon celle réglée pour une langue inconnue ; ni celle du message, ni celle des réponses de l'équipe.
 #[tokio::test]
 async fn ac_p6_t5_run_language() -> R {
