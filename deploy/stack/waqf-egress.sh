@@ -8,7 +8,7 @@
 # DOCKER-USER ne voit que ce qui traverse l'hôte : ce qui vise l'hôte lui-même (SSH, passerelle du pont) passe par INPUT,
 # où tout ce qui entre par ce pont est jeté. Le réseau `mail` n'a pas d'IPv6 ; par précaution, tout IPv6 venu de ce pont
 # est jeté aussi. L'antivirus (P1-T7c2, option) a de même son pont `waqf-av`, que seul `freshclam` rejoint : HTTPS et DNS, pour
-# ses signatures ; la règle est posée même sans l'option. Une erreur arrête le script, donc l'unité, donc Docker.
+# ses signatures. Le relais d'IA (P6-T11c2, option) a le sien, `waqf-ai`, aux mêmes ports. Ces règles sont posées même sans l'option. Une erreur arrête le script, donc l'unité, donc Docker.
 set -euo pipefail
 
 # Dit quels ponts sont filtrés (lu par deploy.sh) ; écrit seulement à la fin, une fois tout posé.
@@ -19,6 +19,7 @@ iptables-restore -w --noflush <<'RULES'
 *filter
 :WAQF-MAIL - [0:0]
 :WAQF-AV - [0:0]
+:WAQF-AI - [0:0]
 -A WAQF-MAIL -p tcp -m multiport --dports 465,587,993 -j RETURN
 -A WAQF-MAIL -p udp --dport 53 -j RETURN
 -A WAQF-MAIL -p tcp --dport 53 -j RETURN
@@ -27,6 +28,10 @@ iptables-restore -w --noflush <<'RULES'
 -A WAQF-AV -p udp --dport 53 -j RETURN
 -A WAQF-AV -p tcp --dport 53 -j RETURN
 -A WAQF-AV -j DROP
+-A WAQF-AI -p tcp --dport 443 -j RETURN
+-A WAQF-AI -p udp --dport 53 -j RETURN
+-A WAQF-AI -p tcp --dport 53 -j RETURN
+-A WAQF-AI -j DROP
 COMMIT
 RULES
 # Au tout premier démarrage, Docker n'a pas encore créé DOCKER-USER : la créer ici ne le gêne pas (il la réutilise).
@@ -40,5 +45,6 @@ filter() { # filter <pont> <chaîne>
 }
 filter waqf-mail WAQF-MAIL
 filter waqf-av WAQF-AV
-printf '%s\n' waqf-mail waqf-av >"$EGRESS"
+filter waqf-ai WAQF-AI
+printf '%s\n' waqf-mail waqf-av waqf-ai >"$EGRESS"
 chmod 644 "$EGRESS"

@@ -8,6 +8,17 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
+{{/* Le relais a son propre nom : ni le Service ni la règle réseau de l'application ne le prennent. */}}
+{{- define "waqf.relaySelector" -}}
+app.kubernetes.io/name: waqf-relay
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "waqf.relayLabels" -}}
+{{ include "waqf.relaySelector" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
 {{- define "waqf.image" -}}
 {{ .Values.image.repository }}@{{ .Values.image.digest }}
 {{- end }}

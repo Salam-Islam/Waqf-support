@@ -37,7 +37,7 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | Écart | Où |
 |---|---|
 | Seul le profil local se branche : un service extérieur s'enregistre et se teste à l'écran (P6-T11e), aucune fonction ne s'en sert. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
-| La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` ; le relais existe (crate `relay`, P6-T11c1), pas encore dans la pile (c2) |
+| La pile ne laisse sortir l'application que vers le courrier. Une API se joint par le relais, option éteinte d'office (P6-T11c2 et c3) ; un serveur dédié, pas encore | `deploy/stack/compose.relay.yaml`, `waqf-egress.sh`, chart `aiRelay` ; OPERATIONS §2 |
 | Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
 | Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help` (FR, AR, EN) |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |

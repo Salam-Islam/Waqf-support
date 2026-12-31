@@ -119,6 +119,7 @@ pub mod invitation;
 pub mod login;
 mod login_recovery;
 mod logo;
+mod mailbox_test;
 mod merge_person;
 mod message_action;
 mod missing_page;
@@ -251,6 +252,10 @@ struct AppState {
     kb_previews: Arc<tokio::sync::Semaphore>,
     /// Aperçus du bot en cours (P5-T5b), au plus `BOT_PREVIEWS_MAX`.
     bot_previews: Arc<tokio::sync::Semaphore>,
+    /// Essais de boîtes mail en cours (P2-T38b), au plus `MAILBOX_TESTS_MAX`.
+    mailbox_tests: Arc<tokio::sync::Semaphore>,
+    /// Essais de chaque boîte, comptés.
+    mailbox_tries: Arc<rate_limit::RateLimiter<domain::ids::MailboxId>>,
     /// Base lue au rôle `app_ro`, pour les chiffres de l'équipe (P2-T6b) ; sans elle, ils disent qu'ils ne sont pas servis.
     reports: Option<PgPool>,
     /// Exports CSV de ces chiffres, comptés par compte.
@@ -535,6 +540,8 @@ fn build(
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
+        mailbox_tests: Arc::new(tokio::sync::Semaphore::new(limits::MAILBOX_TESTS_MAX)),
+        mailbox_tries: Arc::new(rate_limit::RateLimiter::mailbox_tests()),
         exports: Arc::new(rate_limit::RateLimiter::report_export()),
     };
     let moved = from_fn_with_state(state.clone(), help_moved::or_moved);
@@ -1011,6 +1018,10 @@ fn build(
         )
         .route("/admin/mailboxes", get(admin_mailboxes::page))
         .route("/admin/mailboxes/edit", get(admin_mailboxes::edit))
+        .route(
+            "/admin/mailboxes/test",
+            post(mailbox_test::run).layer(DefaultBodyLimit::max(limits::MAILBOX_FORM_MAX_BYTES)),
+        )
         .route(
             "/admin/mailboxes/confirm",
             get(admin_mailboxes::confirm)

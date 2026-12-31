@@ -11,7 +11,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use data_encoding::BASE64URL_NOPAD;
-use domain::Timestamp;
+use domain::{Timestamp, limits};
 use sqlx::PgPool;
 use store::sessions::{ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
@@ -99,18 +99,22 @@ async fn get(app: &Router, path: &str, who: &str) -> R<(StatusCode, String)> {
     Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
-/// Ce que le script envoie une fois la clé touchée (`token`).
-async fn save(app: &Router, who: &str, form: &[(&str, &str)], token: bool) -> R<StatusCode> {
+/// Un envoi signé par la page : session, jeton anti-CSRF, origine.
+async fn signed(app: &Router, who: &str, path: &str) -> R<axum::http::request::Builder> {
     let res = app.clone().oneshot(Request::get("/login").header(header::COOKIE, who).body(Body::empty())?).await?;
     let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
     let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
     let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
-    let mut req = Request::post(CONFIRM)
+    Ok(Request::post(path)
         .header(header::COOKIE, format!("{cookie}; {who}"))
         .header("HX-CSRF", after.split('"').next().ok_or("jeton mal formé")?)
-        .header(header::ORIGIN, ORIGIN)
-        .header(header::CONTENT_TYPE, "application/json");
+        .header(header::ORIGIN, ORIGIN))
+}
+
+/// Ce que le script envoie une fois la clé touchée (`token`).
+async fn save(app: &Router, who: &str, form: &[(&str, &str)], token: bool) -> R<StatusCode> {
+    let mut req = signed(app, who, CONFIRM).await?.header(header::CONTENT_TYPE, "application/json");
     if token {
         req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
     }
@@ -120,10 +124,20 @@ async fn save(app: &Router, who: &str, form: &[(&str, &str)], token: bool) -> R<
     Ok(app.clone().oneshot(req.body(Body::from(body))?).await?.status())
 }
 
+/// « Tester » : l'état, et le résultat montré.
+async fn tried(app: &Router, who: &str, body: &str) -> R<(StatusCode, String)> {
+    let req = signed(app, who, &format!("{PAGE}/test")).await?;
+    let req =
+        req.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(Body::from(body.to_owned()))?;
+    let res = app.clone().oneshot(req).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
 /// Une boîte neuve, avec ces champs changés.
 fn form<'a>(changed: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     let mut form = vec![
-        ("id", ""),
+        ("box", ""),
         ("version", "0"),
         ("address", "support@example.org"),
         ("imap_host", "imap.example.org"),
@@ -177,9 +191,12 @@ async fn ac_p2_t38_mailboxes_read_by_admins_changed_by_owners() -> R {
     let id = stored(&pool).await?[0].0.clone();
     for language in ["fr", "ar", "en"] {
         let who = format!("{owner}; lang={language}");
-        for path in
-            [PAGE.to_owned(), EDIT.to_owned(), format!("{EDIT}?id={id}"), query(&form(&[("address", "b@example.org")]))]
-        {
+        for path in [
+            PAGE.to_owned(),
+            EDIT.to_owned(),
+            format!("{EDIT}?box={id}"),
+            query(&form(&[("address", "b@example.org")])),
+        ] {
             let (status, html) = get(&app, &path, &who).await?;
             assert_eq!(status, StatusCode::OK, "{path}");
             for key in
@@ -189,7 +206,7 @@ async fn ac_p2_t38_mailboxes_read_by_admins_changed_by_owners() -> R {
             }
         }
     }
-    for path in [format!("{EDIT}?id=x"), format!("{EDIT}?id=00000000-0000-0000-0000-000000000001")] {
+    for path in [format!("{EDIT}?box=x"), format!("{EDIT}?box=00000000-0000-0000-0000-000000000001")] {
         assert_eq!(get(&app, &path, &owner).await?.0, StatusCode::NOT_FOUND, "{path}");
     }
     Ok(())
@@ -229,14 +246,14 @@ async fn ac_p2_t38_mailbox_added_then_put_in_use() -> R {
     let (id, version) = (found[0].0.as_str(), found[0].4);
     assert_eq!((found[0].1.as_str(), found[0].2, found[0].3, version), ("imap.example.org", 465, false, 1));
     let (_, html) = get(&app, &format!("{PAGE}?saved=1"), &owner).await?;
-    for said in ["Enregistré.", "Hors service", command, &format!("{EDIT}?id={id}")] {
+    for said in ["Enregistré.", "Hors service", command, &format!("{EDIT}?box={id}")] {
         assert!(html.contains(said), "{said} : {html}");
     }
     let (_, home) = get(&app, "/admin?q=boites", &owner).await?;
     assert!(home.contains(r#"href="/admin/mailboxes""#) && !home.contains("1 en service"), "hors service : {home}");
     // Le mot de passe posé : la page le dit, sans jamais le montrer.
     put(&dir.join("mailboxes/mailbox-support"), "tres-secret")?;
-    let change = form(&[("id", id), ("version", "1"), ("address", ""), ("enabled", "1"), ("smtp_port", "587")]);
+    let change = form(&[("box", id), ("version", "1"), ("address", ""), ("enabled", "1"), ("smtp_port", "587")]);
     let (_, html) = get(&app, &query(&change), &owner).await?;
     assert!(html.contains(r#"id="mise-en-service""#) && html.contains("présent sur le serveur"), "{html}");
     assert!(html.contains("<bdi>465</bdi> → ") && html.contains("<strong><bdi>587</bdi></strong>"), "{html}");
@@ -256,10 +273,10 @@ async fn ac_p2_t38_mailbox_added_then_put_in_use() -> R {
     let (_, guide) = get(&app, "/admin/start", &owner).await?;
     assert!(guide.contains("support@example.org") && guide.contains(r#"href="/admin/sending""#), "{guide}");
     // Déjà en service : un autre changement n'annonce plus la mise en service ; rien de changé le dit.
-    let junk = form(&[("id", id), ("version", "2"), ("enabled", "1"), ("smtp_port", "587"), ("junk_folder", "Junk")]);
+    let junk = form(&[("box", id), ("version", "2"), ("enabled", "1"), ("smtp_port", "587"), ("junk_folder", "Junk")]);
     let (_, html) = get(&app, &query(&junk), &owner).await?;
     assert!(!html.contains(r#"id="mise-en-service""#) && html.contains("Junk"), "{html}");
-    let same = form(&[("id", id), ("version", "2"), ("enabled", "1"), ("smtp_port", "587")]);
+    let same = form(&[("box", id), ("version", "2"), ("enabled", "1"), ("smtp_port", "587")]);
     let (_, html) = get(&app, &query(&same), &owner).await?;
     assert!(html.contains("reglage-erreur") && !html.contains("settings-mailbox"), "{html}");
     Ok(())
@@ -306,14 +323,14 @@ async fn ac_p2_t38_refused_mailbox_keeps_what_was_typed() -> R {
         .execute(&pool)
         .await?;
     for (changed, said) in [
-        (vec![("id", "")], "a déjà sa boîte"),
+        (vec![("box", "")], "a déjà sa boîte"),
         (
-            vec![("id", ""), ("address", "b@example.org"), ("imap_host", "imap.example.net")],
+            vec![("box", ""), ("address", "b@example.org"), ("imap_host", "imap.example.net")],
             "déjà lié à un autre serveur",
         ),
-        (vec![("id", id.as_str()), ("version", "1")], "Le formulaire de contact ouvert"),
-        (vec![("id", id.as_str()), ("version", "2"), ("enabled", "1")], "Un collègue a changé"),
-        (vec![("id", id.as_str()), ("version", ""), ("enabled", "1")], "Un collègue a changé"),
+        (vec![("box", id.as_str()), ("version", "1")], "Le formulaire de contact ouvert"),
+        (vec![("box", id.as_str()), ("version", "2"), ("enabled", "1")], "Un collègue a changé"),
+        (vec![("box", id.as_str()), ("version", ""), ("enabled", "1")], "Un collègue a changé"),
     ] {
         let typed = form(&changed);
         let (status, html) = get(&app, &query(&typed), &owner).await?;
@@ -368,7 +385,7 @@ async fn ac_p2_t38_mailbox_of_the_server_form_stays_in_use() -> R {
     let found = stored(&pool).await?;
     let off = |i: usize, secret: &'static str| {
         let version = found[i].4.to_string();
-        query(&form(&[("id", &found[i].0), ("version", &version), ("secret", secret)]))
+        query(&form(&[("box", &found[i].0), ("version", &version), ("secret", secret)]))
     };
     let (status, html) = get(&app, &off(0, "mailbox-autre"), &owner).await?;
     assert_eq!(status, StatusCode::OK, "une autre boîte : {html}");
@@ -439,5 +456,61 @@ async fn ac_p2_t38_mailboxes_wait_with_a_locked_account() -> R {
     key(&pool).await?;
     assert_eq!(save(&app, &owner, &new, true).await?, StatusCode::CONFLICT);
     assert!(stored(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// AC-ADMIN-5-1 : « Tester » dit de chaque côté ce qui échoue, sans changer la boîte ni montrer le mot de passe. Un
+/// administrateur peut l'essayer ; un agent, non.
+#[tokio::test]
+async fn ac_p2_t38_mailbox_tested_from_the_page() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let dir = folder("essai")?;
+    let app = app(&pool, Some(&dir), true)?;
+    // `.invalid` n'existe jamais (RFC 2606) : aucune vraie machine n'est jointe.
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'example.org', 'imap.invalid', 993, 'smtp.invalid', 465, 'mailbox-support')",
+    )
+    .execute(&pool)
+    .await?;
+    let before = stored(&pool).await?;
+    let id = format!("box={}", before[0].0);
+    let (agent, admin) = (account(&pool, "agent", 1).await?, account(&pool, "admin", 2).await?);
+    assert_eq!(tried(&app, &agent, &id).await?.0, StatusCode::NOT_FOUND);
+    for unknown in ["", "box=x", "box=00000000-0000-0000-0000-000000000001"] {
+        assert_eq!(tried(&app, &admin, unknown).await?.0, StatusCode::NOT_FOUND, "{unknown}");
+    }
+    let (status, html) = tried(&app, &admin, &id).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(html.matches("absent du serveur ou illisible").count(), 2, "{html}");
+    put(&dir.join("mailboxes/mailbox-support"), "tres-secret")?;
+    let (_, html) = tried(&app, &admin, &id).await?;
+    assert_eq!((html.matches("injoignable").count(), html.matches("À corriger.").count()), (2, 2), "{html}");
+    assert!(!html.contains("tres-secret") && !html.contains("Réussi."), "{html}");
+    // Trop d'essais refusés feraient bloquer la boîte chez l'hébergeur : cinq, puis un quart d'heure.
+    for _ in 3..=limits::MAILBOX_TESTS_PER_WINDOW {
+        assert!(!tried(&app, &admin, &id).await?.1.contains("un quart d’heure"));
+    }
+    let (_, html) = tried(&app, &admin, &id).await?;
+    assert!(html.contains("un quart d’heure") && !html.contains("injoignable"), "{html}");
+    assert_eq!(stored(&pool).await?, before);
+    // La page offre l'essai, et dit qu'aucun email n'est passé.
+    let (_, html) = get(&app, PAGE, &admin).await?;
+    assert!(html.contains(r#"hx-post="/admin/mailboxes/test""#), "{html}");
+    assert_eq!(html.matches("jamais").count(), 2, "{html}");
+    // Le formulaire d'une boîte connue propose de lire ses dossiers ; une boîte neuve n'a rien à lire.
+    let owner = account(&pool, "owner", 3).await?;
+    let (_, known) = get(&app, &format!("{EDIT}?{id}"), &owner).await?;
+    let (_, new) = get(&app, EDIT, &owner).await?;
+    let reads = r#"id="dossiers-lus""#;
+    assert!(known.contains(reads) && known.contains(&before[0].0) && !new.contains(reads), "{known}");
+    sqlx::query(
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
+         SELECT id, 'inbox', 1, 1, 'stored', sha256('a'), 1, '2026-11-29 10:15:00+00' FROM mailboxes",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, PAGE, &admin).await?;
+    assert!(html.contains("2026-11-29 10:15 UTC") && html.matches("jamais").count() == 1, "{html}");
     Ok(())
 }

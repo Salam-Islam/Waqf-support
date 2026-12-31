@@ -18,6 +18,9 @@ data:
     render_dir = "/var/lib/waqf/render"
     {{- end }}
     reply_cancel_secs = 5
+    {{- if (.Values.aiRelay).enabled }}
+    ai_relay = "http://{{ include "waqf.name" . }}-relay:3128"
+    {{- end }}
     {{- .Values.extraConfig | nindent 4 }}
   {{- range $file := list "Caddyfile" "pg_hba.conf" "10-waqf.sql" "backup.sh" "app-ro.sh" }}
   {{ $file }}: |

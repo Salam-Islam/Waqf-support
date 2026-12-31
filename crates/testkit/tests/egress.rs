@@ -90,6 +90,7 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
         "*filter",
         ":WAQF-MAIL - [0:0]",
         ":WAQF-AV - [0:0]",
+        ":WAQF-AI - [0:0]",
         "-A WAQF-MAIL -p tcp -m multiport --dports 465,587,993 -j RETURN",
         "-A WAQF-MAIL -p udp --dport 53 -j RETURN",
         "-A WAQF-MAIL -p tcp --dport 53 -j RETURN",
@@ -98,6 +99,10 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
         "-A WAQF-AV -p udp --dport 53 -j RETURN",
         "-A WAQF-AV -p tcp --dport 53 -j RETURN",
         "-A WAQF-AV -j DROP",
+        "-A WAQF-AI -p tcp --dport 443 -j RETURN",
+        "-A WAQF-AI -p udp --dport 53 -j RETURN",
+        "-A WAQF-AI -p tcp --dport 53 -j RETURN",
+        "-A WAQF-AI -j DROP",
         "COMMIT",
     ];
     assert_eq!(rules.lines().collect::<Vec<_>>(), expected, "ports du courrier et DNS, puis tout est jeté");
@@ -114,12 +119,16 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
         "iptables -w -I INPUT -i waqf-av -j DROP",
         "ip6tables -w -I DOCKER-USER -i waqf-av -j DROP",
         "ip6tables -w -I INPUT -i waqf-av -j DROP",
+        "iptables -w -I DOCKER-USER -i waqf-ai -j WAQF-AI",
+        "iptables -w -I INPUT -i waqf-ai -j DROP",
+        "ip6tables -w -I DOCKER-USER -i waqf-ai -j DROP",
+        "ip6tables -w -I INPUT -i waqf-ai -j DROP",
     ] {
         assert!(has_line(&calls, rule), "{rule} attendu : {calls}");
     }
 
-    // Tout posé : les deux ponts filtrés sont nommés, pour `deploy.sh` (P1-T7c2).
-    assert_eq!(fs::read_to_string(dir.join("ponts"))?, "waqf-mail\nwaqf-av\n");
+    // Tout posé : les ponts filtrés sont nommés, pour `deploy.sh` (P1-T7c2, P6-T11c2).
+    assert_eq!(fs::read_to_string(dir.join("ponts"))?, "waqf-mail\nwaqf-av\nwaqf-ai\n");
 
     // Deuxième passage, sauts déjà posés (`-C` répond « présent ») : aucun doublon.
     let again =

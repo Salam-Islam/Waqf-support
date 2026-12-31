@@ -181,6 +181,37 @@ fn ac_p2_t22e_backup_waits_for_docker() -> TestResult {
     Ok(())
 }
 
+/// P6-T11c2 : `ai_relay` vers notre relais ajoute l'option, comme dans `deploy.sh`, et rien ne démarre sans le filtre de son pont.
+#[test]
+fn ac_p6_t11_waqf_compose_adds_the_relay_only_when_asked() -> TestResult {
+    let up = ["up", "--detach", "relay"];
+    for (name, config, added) in [
+        ("ours", "ai_relay = \"http://relay:3128\"\n", true),
+        ("literal", "  ai_relay='http://relay:3128' # essai\n", true),
+        ("off", "# ai_relay = \"http://relay:3128\"\n", false),
+        ("theirs", "ai_relay = \"http://proxy.example.org:3128\"\n", false),
+        ("near", "ai_relay = \"http://relay:31280\"\n", false),
+    ] {
+        let stack = Stack::new(&format!("relay-{name}"), Some(DIGEST), config)?;
+        assert!(stack.run(&["ps"])?.status.success());
+        assert_eq!(stack.calls().contains("/compose.relay.yaml ps"), added, "{name} : {}", stack.calls());
+        fs::write(stack.0.join("ponts"), "waqf-mail\nwaqf-av\n")?;
+        let out = stack.run(&up)?;
+        assert_eq!(out.status.success(), !added, "{name}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).contains("waqf-ai"), added, "{name}");
+        assert_eq!(stack.calls().contains(" up "), !added, "{name} : {}", stack.calls());
+        fs::write(stack.0.join("ponts"), "waqf-mail\nwaqf-av\nwaqf-ai\n")?;
+        assert!(stack.run(&up)?.status.success(), "{name}");
+        // Un guillemet rendrait toute commande illisible : refusé par son nom, seulement si le relais sert.
+        let env = stack.0.join("stack/waqf.env");
+        fs::write(&env, format!("{}WAQF_AI_HOSTS=\"api.example.org' b\"\n", fs::read_to_string(&env)?))?;
+        let out = stack.run(&["ps"])?;
+        assert_eq!(out.status.success(), !added, "{name}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).contains("WAQF_AI_HOSTS"), added, "{name}");
+    }
+    Ok(())
+}
+
 /// P2-T38a : l'option du fournisseur d'envoi suit `WAQF_SEND_SECRET` de `waqf.env` ; une faute de frappe arrête tout, au
 /// lieu de démarrer sans le secret.
 #[test]

@@ -1,0 +1,39 @@
+# Option de la pile : relais de sortie vers les services d'IA extérieurs (P6-T11c2, ADR 0031, OPERATIONS §2). Ajoutée à compose.yaml
+# par deploy.sh et waqf-compose quand la configuration règle `ai_relay = "http://relay:3128"` ; sans elle, l'application ne peut
+# joindre aucun service extérieur, même pour un test.
+services:
+  app:
+    networks: [relay]
+
+  # Même image, autre programme : ni secret, ni volume, ni port publié. Il ne voit que des octets chiffrés, et n'ouvre un passage que
+  # vers les services connus et les noms de WAQF_AI_HOSTS (waqf.env, séparés par des espaces), sur le port 443.
+  relay:
+    # Un refus écrit une ligne : le journal est borné comme les autres.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    image: ${WAQF_IMAGE:-ghcr.io/salam-islam/waqf-support}@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    entrypoint: ["/usr/local/bin/relay"]
+    command: "0.0.0.0:3128 ${WAQF_AI_HOSTS:-}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [relay, ai]
+    restart: unless-stopped
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+
+networks:
+  # Entre `app` et le relais seulement, sans sortie.
+  relay:
+    internal: true
+  # Pont au nom fixe, filtré sur l'hôte par waqf-egress.sh : HTTPS et DNS seulement.
+  ai:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: waqf-ai

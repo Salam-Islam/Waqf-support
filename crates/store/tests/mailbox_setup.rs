@@ -6,7 +6,7 @@ use domain::mailbox_setup::{MailboxSettings, Typed};
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::{PgConnection, PgPool};
 use store::bot_rules::RulesError;
-use store::mailbox_setup::{self, Mailbox, SetupError};
+use store::mailbox_setup::{self, Activity, Mailbox, SetupError};
 use store::service_settings::{Saved, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -134,8 +134,14 @@ async fn ac_p2_t38_mailbox_added_then_changed() -> R {
     let first = Typed { smtp_port: "587".into(), enabled: false, ..typed("example.org", "mailbox-support") };
     let id = add(&pool, "Support@aide.example.org", &first).await??;
     let seen = boxes(&pool).await?;
-    let expected =
-        Mailbox { id, address: "support@aide.example.org".into(), settings: first.clone(), held: false, version: 1 };
+    let expected = Mailbox {
+        id,
+        address: "support@aide.example.org".into(),
+        imap_port: 993,
+        settings: first.clone(),
+        held: false,
+        version: 1,
+    };
     assert_eq!(seen, [expected]);
     assert!(store::mailboxes::enabled(&pool).await?.is_empty(), "hors service : ni relève ni envoi");
     assert_eq!(change(&pool, id, &first, 1).await??, Saved::Unchanged);
@@ -262,7 +268,7 @@ async fn ac_p2_t38_older_mailboxes_still_changed() -> R {
     accounts(&pool).await?;
     sqlx::query(
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
-         VALUES ('a@example.org', 'example.org', 'IMAP.example.org', 993, 'SMTP.example.org', 465, 'mailbox-support'),
+         VALUES ('a@example.org', 'example.org', 'IMAP.example.org', 1993, 'SMTP.example.org', 465, 'mailbox-support'),
                 ('b@example.org', 'example.org', 'IMAP.example.net', 993, 'SMTP.example.net', 465, 'mailbox-support')",
     )
     .execute(&pool)
@@ -273,8 +279,9 @@ async fn ac_p2_t38_older_mailboxes_still_changed() -> R {
         let other = Typed { smtp_host: "smtp.example.com".into(), ..off };
         assert!(matches!(change(&pool, found.id, &other, 2).await?, Err(SetupError::OtherServer)), "{host}");
     }
-    let hosts: Vec<_> = boxes(&pool).await?.into_iter().map(|b| b.settings.imap_host).collect();
-    assert_eq!(hosts, ["imap.example.org", "imap.example.net"]);
+    // Le même serveur, écrit autrement, garde son port.
+    let places: Vec<_> = boxes(&pool).await?.into_iter().map(|b| (b.settings.imap_host, b.imap_port)).collect();
+    assert_eq!(places, [("imap.example.org".to_owned(), 1993), ("imap.example.net".to_owned(), 993)]);
     // En XOAUTH2, réglée en SQL seulement : la mettre en service arrêterait toutes les autres.
     sqlx::query("UPDATE mailboxes SET imap_auth = 'xoauth2' WHERE address = 'b@example.org'").execute(&pool).await?;
     assert_eq!(boxes(&pool).await?.len(), 1);
@@ -371,5 +378,38 @@ async fn ac_p2_t38_mailbox_in_use_and_limit() -> R {
     assert_eq!(change(&pool, id, &off, 2).await??, Saved::Changed);
     assert_eq!(change(&pool, extra, &on, 1).await??, Saved::Changed);
     assert_eq!(store::mailboxes::enabled(&pool).await?.len(), 50);
+    Ok(())
+}
+
+/// P2-T38b : dernier email reçu et dernière réponse partie, boîte par boîte ; ni un accusé, ni une réponse encore en file.
+#[tokio::test]
+async fn ac_p2_t38_last_received_and_sent_per_mailbox() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    let one = add(&pool, "a@example.org", &typed("example.org", "mailbox-a")).await??;
+    let two = add(&pool, "b@example.org", &typed("example.org", "mailbox-b")).await??;
+    let none = Activity { received: None, sent: None };
+    assert_eq!(mailbox_setup::activity(&pool).await?, [(one, none), (two, none)]);
+    sqlx::raw_sql(
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
+         SELECT id, 'inbox', 1, n, 'stored', sha256(n::text::bytea), 1, to_timestamp(n) FROM mailboxes, generate_series(10, 11) n
+         WHERE address = 'a@example.org';
+         WITH who AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+         asked AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+                   SELECT who.id, b.id, 'email', 'Test', 'open', now() FROM who, mailboxes b WHERE b.address = 'b@example.org' RETURNING id),
+         said AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                  SELECT asked.id, 'public_reply', '00000000-0000-0000-0000-0000000000a1', 'Salam', 'sent' FROM asked, generate_series(1, 3)
+                  RETURNING id, conversation_id),
+         line AS (SELECT *, row_number() OVER () AS n FROM said)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, sent_at)
+         SELECT (CASE n WHEN 3 THEN 'sent_copy' ELSE 'send_email' END)::outbox_kind, CASE n WHEN 3 THEN 'sent_copy:' ELSE 'send_email:' END || id,
+                jsonb_build_object('message_id', id, 'conversation_id', conversation_id), id,
+                CASE n WHEN 1 THEN to_timestamp(20) WHEN 3 THEN to_timestamp(30) END FROM line",
+    )
+    .execute(&pool)
+    .await?;
+    let at = |secs: i64| Timestamp::from_unix_micros(secs * 1_000_000).ok();
+    let want = [(one, Activity { received: at(11), sent: None }), (two, Activity { received: None, sent: at(20) })];
+    assert_eq!(mailbox_setup::activity(&pool).await?, want);
     Ok(())
 }

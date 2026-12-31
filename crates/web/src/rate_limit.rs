@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use domain::audit::IpHash;
+use domain::ids::MailboxId;
 use domain::{AgentId, Timestamp, limits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +95,13 @@ impl RateLimiter<AgentId> {
     /// Export du journal d'audit : `AUDIT_EXPORT_MAX_PER_WINDOW` par `AUDIT_EXPORT_WINDOW` et par compte.
     pub(crate) fn audit_export() -> Self {
         Self::new(limits::AUDIT_EXPORT_WINDOW, limits::AUDIT_EXPORT_MAX_PER_WINDOW)
+    }
+}
+
+impl RateLimiter<MailboxId> {
+    /// Essais d'une boîte mail : `MAILBOX_TESTS_PER_WINDOW` par `MAILBOX_TEST_WINDOW` et par boîte.
+    pub(crate) fn mailbox_tests() -> Self {
+        Self::new(limits::MAILBOX_TEST_WINDOW, limits::MAILBOX_TESTS_PER_WINDOW)
     }
 }
 
