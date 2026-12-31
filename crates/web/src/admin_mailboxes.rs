@@ -1,6 +1,6 @@
 //! Pages `/admin/mailboxes` (P2-T38c, SPEC AC-ADMIN-5-2) : les boîtes mail, ajoutées et changées sans redémarrer. Un
 //! administrateur les lit ; un propriétaire les change après une page de confirmation et sa clé (D20). Le mot de passe ne
-//! passe jamais par l'écran : il se tape sur le serveur (`mailbox-secret.sh`), et la page dit seulement s'il y est.
+//! passe jamais par l'écran : il se tape sur le serveur (`mailbox-secret.sh`) ou vers le cluster (`create-secrets.sh`), et la page dit seulement s'il y est.
 
 use std::collections::HashMap;
 
@@ -25,6 +25,7 @@ use store::sessions::ReauthPurpose;
 use crate::admin_bot_rules::{Moment, moment};
 use crate::admin_settings::internal;
 use crate::bot_switch::{Lock, lock};
+use crate::hosting::mailbox_command;
 use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
@@ -78,6 +79,9 @@ fn typed(form: &Form) -> Typed {
 struct Secret {
     name: String,
     present: bool,
+    command: String,
+    /// Où la lancer, en clé de traduction.
+    how: &'static str,
 }
 
 /// Le fichier est-il là, lisible et rempli ? Sa valeur n'est pas gardée.
@@ -87,7 +91,11 @@ fn present(state: &AppState, name: &SecretName) -> bool {
 
 fn secrets(state: &AppState, settings: &Typed) -> Vec<Secret> {
     let names = [&settings.secret, &settings.send_secret].into_iter().filter_map(|name| SecretName::parse(name).ok());
-    names.map(|name| Secret { present: present(state, &name), name: name.as_str().to_owned() }).collect()
+    let secret = |name: SecretName| {
+        let (command, how) = mailbox_command(state.cluster.as_deref(), name.as_str());
+        Secret { present: present(state, &name), name: name.as_str().to_owned(), command, how }
+    };
+    names.map(secret).collect()
 }
 
 /// Ce qui manque au serveur pour mettre cette boîte en service, en clé de traduction. Sans ce contrôle, l'application

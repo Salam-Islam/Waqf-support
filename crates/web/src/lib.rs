@@ -112,6 +112,7 @@ mod help_sitemap;
 mod help_steps;
 mod help_translate;
 mod history;
+mod hosting;
 mod i18n;
 mod inbox;
 mod installable;
@@ -183,6 +184,7 @@ use crate::inbox::Nav;
 pub use clock::SystemClock;
 pub use contact_form::{ContactForm, ContactFormError, FormGround, PrivacyUrls};
 pub use domain::public_site::HelpCenter;
+pub use hosting::{Cluster, HostingError};
 pub use i18n::I18nError;
 pub use settings::{BotSource, CsrfKey, IpHashKey, PublicOrigin, Settings, SettingsError};
 pub use version::{Version, VersionError};
@@ -276,6 +278,8 @@ struct AppState {
     version: Version,
     /// Dossier des secrets du serveur, pour dire si le mot de passe d'une boîte y est (P2-T38c).
     mail_secrets: Option<Arc<std::path::Path>>,
+    /// Installée dans un cluster (P2-T53d) : commandes et choix y sont autres.
+    cluster: Option<Arc<Cluster>>,
 }
 
 impl AppState {
@@ -341,6 +345,8 @@ pub struct Options {
     pub version: Version,
     /// Dossier des secrets du serveur (P2-T38c) ; sans lui, aucune boîte n'entre en service depuis l'écran.
     pub mail_secrets: Option<std::path::PathBuf>,
+    /// Le cluster où l'application est installée (P2-T53d) ; absent : une simple machine.
+    pub cluster: Option<Cluster>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -537,6 +543,7 @@ fn build(
         ai_service: options.ai_service,
         version: options.version,
         mail_secrets: options.mail_secrets.map(Arc::from),
+        cluster: options.cluster.map(Arc::new),
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),

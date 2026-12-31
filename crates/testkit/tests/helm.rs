@@ -60,29 +60,18 @@ fn secrets(container: &str) -> Vec<&str> {
 
 #[test]
 fn ac_p2_t53_every_container_is_locked_down() -> TestResult {
-    let manifest = render(&["mailboxSendSecret=true"])?;
+    let manifest = render(&[])?;
     for (name, user, expected) in [
         ("folders", 65532, vec![]),
         ("postgres", 999, vec!["superuser_password", "migrator_password", "db_password"]),
         ("restore", 999, vec!["superuser_password"]),
         ("files", 65532, vec![]),
+        ("mailboxes", 65532, vec![]),
         ("backup-before-change", 999, vec!["superuser_password"]),
         ("bootstrap", 65532, vec!["superuser_password"]),
         ("migrate", 65532, vec!["migrator_password"]),
         ("read-only-role", 999, vec!["superuser_password", "db_ro_password"]),
-        (
-            "app",
-            65532,
-            vec![
-                "csrf_key",
-                "db_password",
-                "db_ro_password",
-                "ip_hash_key",
-                "reply_key",
-                "mailbox-support",
-                "mailbox-send",
-            ],
-        ),
+        ("app", 65532, vec!["csrf_key", "db_password", "db_ro_password", "ip_hash_key", "reply_key", "mailboxes"]),
         ("caddy", 65532, vec![]),
         ("backup", 999, vec!["superuser_password"]),
         ("render", 65532, vec![]),
@@ -100,10 +89,17 @@ fn ac_p2_t53_every_container_is_locked_down() -> TestResult {
         assert!(body.contains("@sha256:") && body.contains("memory:"), "{name} : image épinglée et mémoire bornée");
     }
     // Aucun conteneur oublié par la liste ci-dessus.
-    assert_eq!(manifest.matches("readOnlyRootFilesystem: true").count(), 12);
-    assert_eq!(manifest.lines().filter(|l| l.trim_start().starts_with("image: ")).count(), 12);
+    assert_eq!(manifest.matches("readOnlyRootFilesystem: true").count(), 13);
+    assert_eq!(manifest.lines().filter(|l| l.trim_start().starts_with("image: ")).count(), 13);
     let files = container(&manifest, "files")?;
     assert!(!files.contains("waqf-pg") && !files.contains("name: backups"), "files : ni base ni sauvegardes");
+    let mounts = |body: &str| -> Vec<String> {
+        body.lines()
+            .filter_map(|l| l.trim().strip_prefix("- { name: ")?.split_once(", mount").map(|m| m.0.to_owned()))
+            .collect()
+    };
+    assert_eq!(mounts(&container(&manifest, "mailboxes")?), ["mailbox-secret", "mailboxes", "config"]);
+    assert_eq!(manifest.matches("{ name: mailbox-secret, mountPath").count(), 1, "lu par ce seul conteneur");
     let render = container(&manifest, "render")?;
     assert!(!render.contains("waqf-pg") && !render.contains("name: files"), "render : ni base ni emails");
     for line in
@@ -221,10 +217,10 @@ fn ac_p2_t53_chart_follows_the_stack() -> TestResult {
     // config.toml : mêmes réglages, sauf ce qui change dans un pod.
     let config =
         manifest.split("config.toml: |").nth(1).and_then(|s| s.split("Caddyfile: |").next()).ok_or("config")?;
-    let moved = |l: &&&str| ["listen", "public_origin", "blob_dir"].iter().any(|k| l.starts_with(k));
+    let moved = |l: &&&str| ["listen", "public_origin", "blob_dir", "cluster"].iter().any(|k| l.starts_with(k));
     let stack_config = read("stack/config.toml")?;
     let (mut ours, mut theirs) = (keys(config), keys(&stack_config));
-    assert_eq!(ours.iter().filter(moved).count(), 3);
+    assert_eq!(ours.iter().filter(moved).count(), 4);
     ours.retain(|l| !moved(&l));
     theirs.retain(|l| !moved(&l));
     assert_eq!(ours, theirs);
@@ -521,9 +517,7 @@ fn ac_p2_t53_secrets_created_once_and_never_shown() -> TestResult {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let sent: serde_json::Value = serde_json::from_str(&fs::read_to_string(sandbox.0.join("sent"))?)?;
     let data = sent.get("stringData").and_then(|d| d.as_object()).ok_or("stringData")?;
-    assert_eq!(data.get("mailbox-support"), Some(&serde_json::json!("")));
-    let mut random: Vec<&str> =
-        data.iter().filter(|(k, _)| *k != "mailbox-support").filter_map(|(_, v)| v.as_str()).collect();
+    let mut random: Vec<&str> = data.values().filter_map(|v| v.as_str()).collect();
     let shown =
         format!("{}{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr), sandbox.log());
     assert!(random.iter().all(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()) && !shown.contains(v)));
@@ -537,6 +531,9 @@ fn ac_p2_t53_secrets_created_once_and_never_shown() -> TestResult {
         (&["support"], &[("DOWN", "1")]),
         (&["--help"], &[]),
         (&["support", "--mailbox"], &[]),
+        (&["support", "--mailbox", "reply_key"], &[]),
+        (&["support", "--mailbox", "mailbox-a/b"], &[]),
+        (&["support", "--mailbox", "mailbox-a"], &[("DOWN", "1")]),
     ] {
         assert!(!sandbox.run("create-secrets.sh", args, env, "")?.status.success(), "{args:?} {env:?}");
         assert!(!sandbox.0.join("sent").exists(), "{args:?} {env:?}");
@@ -547,16 +544,98 @@ fn ac_p2_t53_secrets_created_once_and_never_shown() -> TestResult {
 #[test]
 fn ac_p2_t53_mailbox_password_read_without_echo() -> TestResult {
     let sandbox = Sandbox::new("mailbox", &[("kubectl", KUBECTL)])?;
-    let found = [("FOUND", "secret/waqf-secrets")];
-    assert!(
-        !sandbox.run("create-secrets.sh", &["support", "--mailbox"], &found, "\n")?.status.success(),
-        "vide refusé"
-    );
-    let out = sandbox.run("create-secrets.sh", &["support", "--mailbox"], &found, " p\"a s\\n \n")?;
-    assert!(out.status.success());
-    // base64 de ` p"a s\n ` : espaces du bord gardés ; barre et lettre, pas un retour à la ligne.
-    assert_eq!(fs::read_to_string(sandbox.0.join("sent"))?, "{\"data\":{\"mailbox-support\":\"IHAiYSBzXG4g\"}}");
-    assert!(!sandbox.log().contains("IHAi") && !String::from_utf8_lossy(&out.stderr).contains("a s"));
+    let args = ["support", "--mailbox", "mailbox-ventes.fr"];
+    let found = [("FOUND", "secret/waqf-secrets-mailboxes")];
+    for typed in ["", "\n\n", "un\n", "un\ndeux\n", " un\n un\n", "un \nun \n"] {
+        assert!(!sandbox.run("create-secrets.sh", &args, &found, typed)?.status.success(), "refusé : {typed:?}");
+        assert!(!sandbox.0.join("sent").exists(), "{typed:?}");
+    }
+    // La première boîte crée le Secret ; les suivantes s'y ajoutent, sans toucher aux autres mots de passe.
+    let new = "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"waqf-secrets-mailboxes\"},\
+               \"data\":{\"mailbox-ventes.fr\":\"cCJhIHNcbg==\"}}\n";
+    for (env, verb, expected) in [
+        (&[][..], "create -f -", new),
+        (
+            &found,
+            "patch secret waqf-secrets-mailboxes --type merge",
+            "{\"data\":{\"mailbox-ventes.fr\":\"cCJhIHNcbg==\"}}\n",
+        ),
+    ] {
+        // base64 de `p"a s\n` : barre et lettre, pas un retour à la ligne.
+        let out = sandbox.run("create-secrets.sh", &args, env, "p\"a s\\n\np\"a s\\n\n")?;
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(fs::read_to_string(sandbox.0.join("sent"))?, expected);
+        assert!(sandbox.log().contains(verb), "{}", sandbox.log());
+        let shown = format!("{}{:?}", sandbox.log(), out);
+        assert!(!shown.contains("cCJh") && !shown.contains("a s"), "{shown}");
+    }
+    Ok(())
+}
+
+/// P2-T53d : ce que Kubernetes range dans un Secret monté en dossier (liens symboliques, remplacés d'un coup) arrive à l'application en
+/// vrais fichiers, qu'elle accepte ; un mot de passe changé ou retiré suit, sans redémarrer.
+#[test]
+fn ac_p2_t53_mailbox_passwords_follow_the_secret() -> TestResult {
+    let sandbox = Sandbox::new("boites", &[])?;
+    let (from, to) = (sandbox.0.join("from"), sandbox.0.join("run/mailboxes"));
+    fs::create_dir_all(&from)?;
+    fs::create_dir_all(&to)?;
+    // Comme kubelet : un dossier daté, `..data` vers lui, et un lien par nom ; l'ancien dossier disparaît après l'échange.
+    let version = std::cell::Cell::new(0);
+    let publish = |keys: &[(&str, &str)]| -> TestResult {
+        let (old, new) = (format!("..{}", version.get()), format!("..{}", version.get() + 1));
+        version.set(version.get() + 1);
+        fs::create_dir(from.join(&new))?;
+        for (key, value) in keys {
+            fs::write(from.join(&new).join(key), value)?;
+            let _ = std::os::unix::fs::symlink(format!("..data/{key}"), from.join(key));
+        }
+        std::os::unix::fs::symlink(&new, from.join("..data_tmp"))?;
+        fs::rename(from.join("..data_tmp"), from.join("..data"))?;
+        let _ = fs::remove_dir_all(from.join(old));
+        Ok(())
+    };
+    let mut child = Command::new("bash")
+        .arg(deploy().join("helm/waqf/files/mailboxes.sh"))
+        .envs([("WAQF_FROM", &from), ("WAQF_TO", &to)])
+        .env("WAQF_WATCH_SECONDS", "0.1")
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let read = |name: &str| -> Option<String> {
+        // Les contrôles de l'application (`mail::secret`) : ni lien, ni fichier ouvert à tous.
+        let meta = fs::symlink_metadata(to.join(name)).ok()?;
+        assert!(meta.is_file() && meta.permissions().mode() & 0o7 == 0, "{name} : {meta:?}");
+        fs::read_to_string(to.join(name)).ok()
+    };
+    let until = |what: &str, done: &dyn Fn() -> bool| -> TestResult {
+        for _ in 0..100 {
+            if done() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Err(format!("jamais vu : {what}").into())
+    };
+    // Aucun mot de passe : l'application démarre quand même.
+    until("prêt", &|| to.join(".ready").exists())?;
+    publish(&[
+        ("mailbox-support", "un"),
+        ("mailbox-ventes.fr", "deux"),
+        ("avant.mailbox-support", "x"),
+        ("reply_key", "y"),
+    ])?;
+    until("deux boîtes", &|| {
+        read("mailbox-support").is_some() && read("mailbox-ventes.fr").as_deref() == Some("deux")
+    })?;
+    assert_eq!(fs::read_dir(&to)?.count(), 3, "rien d'autre que les deux boîtes et `.ready`");
+    assert_eq!(fs::metadata(to.join("mailbox-support"))?.permissions().mode() & 0o777, 0o600);
+    publish(&[("mailbox-support", "trois")])?;
+    until("changé et retiré", &|| {
+        read("mailbox-support").as_deref() == Some("trois") && !to.join("mailbox-ventes.fr").exists()
+    })?;
+    assert!(child.try_wait()?.is_none(), "toujours en marche");
+    child.kill()?;
+    child.wait()?;
     Ok(())
 }
 
@@ -820,13 +899,19 @@ fn ac_p2_t53_offsite_name_fits_a_cronjob() -> TestResult {
     let name = "a".repeat(53);
     let mut command = Command::new("docker");
     command.args(["run", "--rm", "--network", "none", "--volume", &format!("{}:/chart:ro", chart.display()), HELM]);
-    command.args(["template", &name, "/chart", "--kube-version", "1.33.0", "--show-only", "templates/offsite.yaml"]);
+    command.args(["template", &name, "/chart", "--kube-version", "1.33.0"]);
     for setting in BASE.iter().chain(&OFFSITE) {
         command.args(["--set-json", setting]);
     }
     let out = String::from_utf8(command.output()?.stdout)?;
-    let job = out.split("kind: CronJob").nth(1).ok_or("CronJob")?;
-    let name = job.lines().find_map(|l| l.strip_prefix("  name: ")).ok_or("nom")?;
-    assert!(name.len() <= 52 && name.ends_with("-offsite"), "{name}");
+    let names: Vec<&str> = out
+        .split("kind: CronJob")
+        .skip(1)
+        .filter_map(|job| job.lines().find_map(|l| l.strip_prefix("  name: ")))
+        .collect();
+    assert_eq!(names.len(), 1);
+    for (name, end) in names.iter().zip(["-offsite"]) {
+        assert!(name.len() <= 52 && name.ends_with(end), "{name}");
+    }
     Ok(())
 }

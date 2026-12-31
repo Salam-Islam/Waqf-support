@@ -47,7 +47,8 @@ par l'entrée du cluster (Ingress).
    bash deploy/helm/create-secrets.sh support
    ```
 
-   Gardez-en une copie dans votre coffre de mots de passe (`kubectl -n support get secret waqf-secrets -o yaml`). Tant que l'image est
+   Gardez-en une copie dans votre coffre de mots de passe (`kubectl -n support get secret waqf-secrets -o yaml`), et plus tard une de
+   `waqf-secrets-mailboxes`, où vont les mots de passe des boîtes. Tant que l'image est
    privée, ajoutez l'accès : `kubectl -n support create secret docker-registry waqf-registry --docker-server=ghcr.io
    --docker-username=… --docker-password=…`, et `pullSecrets` ci-dessous.
 
@@ -113,18 +114,23 @@ kubectl -n support exec waqf-0 -c backup -- bash -c 'getent hosts github.com >/d
   if timeout 5 bash -c "</dev/tcp/github.com/443" 2>/dev/null; then echo OUVERT; else echo bloqué; fi'
 ```
 
-## Brancher la boîte mail
+## Brancher une boîte mail
 
-```sh
-bash deploy/helm/create-secrets.sh support --mailbox      # demande le mot de passe, sans l'afficher
-kubectl -n support exec -i waqf-0 -c postgres -- sh -c 'PGPASSWORD=$(cat /run/secrets/migrator_password) psql -v ON_ERROR_STOP=1 -h /run/waqf-pg -U migrator -d waqf' <<'SQL'
-INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
-VALUES ('support@mon-association.org', 'mon-association.org', 'imap.hebergeur.example', 993, 'smtp.hebergeur.example', 587, 'mailbox-support', true);
-SQL
-kubectl -n support rollout restart statefulset/waqf
-```
+Autant de boîtes que vous voulez, sans redémarrer :
 
-La suite (envoi, dossiers) est la même que sur une machine : [`INSTALLER.md`](INSTALLER.md). Un secret changé n'est lu qu'après ce redémarrage.
+1. À l'écran, avec un compte propriétaire : « Boîtes mail », « Ajouter une boîte ». Donner à son mot de passe un nom, par exemple
+   `mailbox-support`.
+2. La page montre alors la commande à lancer sur votre poste, depuis le dossier de l'outil. Elle demande le mot de passe deux fois, sans l'afficher :
+
+   ```sh
+   bash deploy/helm/create-secrets.sh support --mailbox mailbox-support
+   ```
+
+3. Attendre deux minutes environ, puis « Tester » à l'écran, et mettre la boîte en service.
+
+La même commande remplace un mot de passe. Changer d'hébergeur, ou envoyer par un autre fournisseur, demande un **nouveau** nom : l'ancien
+continue de servir jusqu'à la fin du changement. Ces mots de passe sont dans un Secret à part, `waqf-secrets-mailboxes` : gardez-en aussi une copie dans votre coffre.
+La suite (envoi, dossiers) est la même que sur une machine : [`INSTALLER.md`](INSTALLER.md).
 
 ## Mettre à jour, revenir en arrière
 
@@ -143,8 +149,12 @@ L'application précédente revient avec les données d'aujourd'hui. **Seulement 
 sinon, l'ancienne application tournerait sur une base qu'elle ne comprend pas. Dans ce cas, prenez un instantané des disques avant la
 mise à jour : c'est lui qui permet de revenir. Même règle pour `--rollback-on-failure` (Helm 4) ou `--atomic` (Helm 3), qui font ce retour seuls.
 
+**Installé depuis `main` avant janvier 2027** : le mot de passe de la boîte a changé de Secret. Le poser **avant** `helm upgrade`, sinon
+l'application ne redémarre pas : `create-secrets.sh support --mailbox mailbox-support` (et `mailbox-send` s'il existe). Retirer `mailboxSendSecret` de vos réglages.
+
 **Agrandir un disque** se fait à part d'une mise à jour : un disque ne rétrécit pas, donc `helm rollback` vers une révision où il était plus
-petit est refusé. Pour revenir quand même, relancez `helm upgrade` avec l'ancienne empreinte et la nouvelle taille.
+petit est refusé. Pour revenir quand même, relancez `helm upgrade` avec l'ancienne empreinte et la nouvelle taille, après
+vous être replacé sur l'étiquette de cette ancienne version (`git checkout v…`) : le chart et l'image vont ensemble.
 
 **« base vide alors que des sauvegardes existent »** dans le journal de `backup-before-change` : l'application refuse de démarrer, car la vraie
 base n'est pas sur le disque monté. Vérifiez `persistence.database` avant tout ; `acceptEmptyDatabase: true` repart de zéro, exprès.
@@ -202,7 +212,7 @@ Chaque nuit, la dernière sauvegarde et les fichiers des emails partent, chiffr�
 La copie demande 4 Gio libres de plus que les sauvegardes sur le disque `backups`. Un essai raté se refait seul deux fois, puis la nuit suivante. La commande `backup.sh check` ci-dessus échoue aussi quand la dernière copie
 réussie a plus de 36 h : branchez-la sur votre surveillance. Pour arrêter la copie, vider `offsite.url`.
 
-**Ce que cela change dans le cluster.** La copie tourne dans un pod à part, le seul qui sort vers le Web (port 443, et celui du stockage) ;
+**Ce que cela change dans le cluster.** La copie tourne dans un pod à part, qui sort vers le Web (port 443, et celui du stockage) ;
 la règle du pod de l'application ne bouge pas. Il lit les sauvegardes et les fichiers des emails sans pouvoir les modifier, et ne joint ni la base
 ni ses mots de passe. Pris en défaut, il pourrait remplir le disque des sauvegardes, donc les faire échouer. La règle réseau peut prendre quelques secondes à s'appliquer à un pod qui démarre. Il tourne sur la même machine
 que l'application, dont il partage les disques (`ReadWriteOnce` ; `ReadWriteOncePod` ne marche pas). Avec plusieurs machines, une mise à
@@ -254,9 +264,9 @@ Il faut la clé **privée** de la copie, une clé d'accès de **lecture** au sto
 2. **Télécharger et ouvrir la copie** sur votre ordinateur : [`OPERATIONS.md`](OPERATIONS.md) §3, « Relire la copie », étapes 1 et 2. Le dossier
    obtenu est en clair.
 3. **Remettre les secrets de l'ancien cluster** dans l'espace de noms du nouveau, à la place de `create-secrets.sh` :
-   `kubectl -n support apply -f <votre copie de waqf-secrets>`. S'ils sont perdus, ou si l'ancien serveur était une machine : lancer
-   `create-secrets.sh`, puis ranger ceux que vous avez (`reply_key`, `ip_hash_key`, `mailbox-support`, `mailbox-send`), un par fichier, dans
-   `secrets/` du dossier ouvert ; la commande de l'étape 5 les enregistre.
+   `kubectl -n support apply -f <votre copie de waqf-secrets>`, puis la même commande avec celle de `waqf-secrets-mailboxes`. S'ils sont perdus, ou si l'ancien serveur était une machine : lancer
+   `create-secrets.sh`, puis ranger ceux que vous avez (`reply_key`, `ip_hash_key`), un par fichier, dans
+   `secrets/` du dossier ouvert, et les mots de passe des boîtes (`mailbox-…`) dans `secrets/mailboxes/` ; la commande de l'étape 5 les enregistre.
 4. **Installer** comme la première fois, avec le **même domaine** (sinon les clés d'accès de l'équipe ne marchent plus) et la même version ou une
    plus récente. Sans le réglage `offsite` pour l'instant, et sans demander le lien du premier compte.
 5. **Restaurer**, en une commande :

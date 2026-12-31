@@ -3593,6 +3593,7 @@ mailbox-held = Its replies are held (parallel running, set on the server).
 mailbox-secret-present = Password “{ $v }”: present on the server.
 mailbox-secret-absent = Password “{ $v }”: missing from the server or unreadable.
 mailbox-secret-how = To set it, log in to the server and run this command. It asks for the password without showing it.
+mailbox-secret-how-cluster = To set it, run this command from the computer that has access to the cluster, in the project folder. It asks for the password without showing it; it reaches this page in about two minutes.
 mailbox-edit-intro = Your email provider gives these details in its help pages, often under “IMAP and SMTP”.
 mailbox-more = Optional settings
 mailbox-wrong = To correct: { $v }. The help below that field says what is expected.
