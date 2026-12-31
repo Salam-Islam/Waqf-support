@@ -17,7 +17,7 @@ impl Sandbox {
         let dir = std::env::temp_dir().join(format!("waqf-backup-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("bin"))?;
-        // `docker ps` donne un identifiant ; `exec … pg_dump` écrit un faux export (ou échoue : FAKE_DUMP_FAIL) ;
+        // `docker ps` donne un identifiant ; `exec … pg_dump` écrit un faux export (vide : FAKE_DUMP_EMPTY ; coupé en route : FAKE_DUMP_FAIL) ;
         // `exec … pg_restore --list` lit l'export et échoue s'il est vide ou marqué FAKE_RESTORE_FAIL.
         let log = dir.join("calls.log");
         let body = format!(
@@ -25,8 +25,8 @@ impl Sandbox {
              case \"$*\" in\n\
              'ps '*) echo cid123 ;;\n\
              *psql*) [ -z \"${{FAKE_PSQL_FAIL:-}}\" ] || exit 1; printf '%s\\n' \"${{FAKE_BACKUP_DAYS:-}}\" ;;\n\
-             *pg_dumpall*) [ -z \"${{FAKE_ROLES_FAIL:-}}\" ] || exit 1; printf 'CREATE ROLE app_rw;' ;;\n\
-             *pg_dump*) [ -z \"${{FAKE_DUMP_FAIL:-}}\" ] || exit 1; printf 'PGDMP-fake'; [ -z \"${{FAKE_DUMP_EMPTY:-}}\" ] || true ;;\n\
+             *pg_dumpall*) [ -z \"${{FAKE_ROLES_FAIL:-}}\" ] || exit 1; [ -n \"${{FAKE_ROLES_EMPTY:-}}\" ] || printf 'CREATE ROLE app_rw;' ;;\n\
+             *pg_dump*) [ -n \"${{FAKE_DUMP_EMPTY:-}}\" ] || printf 'PGDMP-fake'; [ -z \"${{FAKE_DUMP_FAIL:-}}\" ] ;;\n\
              *pg_restore*) grep -q PGDMP && [ -z \"${{FAKE_RESTORE_FAIL:-}}\" ] ;;\n\
              esac\n",
             log = log.display()
@@ -115,6 +115,8 @@ fn ac_p0_t9c_backup_failure_keeps_old_and_leaves_nothing() -> TestResult {
         ("FAKE_DUMP_FAIL", "export en échec"),
         ("FAKE_RESTORE_FAIL", "export illisible"),
         ("FAKE_ROLES_FAIL", "export des rôles en échec"),
+        ("FAKE_DUMP_EMPTY", "export vide"),
+        ("FAKE_ROLES_EMPTY", "export des rôles vide"),
     ] {
         let sandbox = Sandbox::new(var)?;
         fs::create_dir_all(sandbox.backups())?;
@@ -122,11 +124,35 @@ fn ac_p0_t9c_backup_failure_keeps_old_and_leaves_nothing() -> TestResult {
         fs::write(&old, "PGDMP-old")?;
         let out = sandbox.run(&[(var, "1")])?;
         assert!(!out.status.success(), "{case} : le script doit échouer");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(case), "{case} : la raison est dite");
         assert_eq!(
             sandbox.files()?,
             ["waqf-20260101T000000Z.dump"],
             "{case} : ni fichier partiel, ni ancienne sauvegarde perdue"
         );
+    }
+    Ok(())
+}
+
+/// Des nuits d'échecs de suite n'usent pas les anciennes sauvegardes : ni la rotation ni l'âge annoncé ne passent avant une
+/// sauvegarde réussie. Ici 20 nuits et une sauvegarde trop vieille attendaient leur tour.
+#[test]
+fn ac_p0_t9c_failed_backup_removes_no_old_one() -> TestResult {
+    for var in ["FAKE_DUMP_FAIL", "FAKE_RESTORE_FAIL", "FAKE_ROLES_FAIL"] {
+        let sandbox = Sandbox::new(&format!("none-lost-{var}"))?;
+        for day in 1..=20 {
+            aged(&sandbox, "waqf", day)?;
+        }
+        aged(&sandbox, "avant-migration", 90)?;
+        let before = sandbox.files()?;
+        assert_eq!(before.len(), 42);
+        for args in [&[][..], &["--before-migration"][..]] {
+            let out = sandbox.run_with(args, &[(var, "1"), ("FAKE_BACKUP_DAYS", "30")])?;
+            assert!(!out.status.success(), "{var} {args:?}");
+            assert_eq!(sandbox.files()?, before, "{var} {args:?}");
+        }
+        assert!(sandbox.run(&[("FAKE_BACKUP_DAYS", "30")])?.status.success());
+        assert_eq!(sandbox.files()?.len(), 28, "réussie, elle range : 14 et leurs rôles");
     }
     Ok(())
 }
@@ -301,6 +327,8 @@ fn ac_p0_t9c_backup_check_alerts_after_36h() -> TestResult {
     fs::create_dir_all(sandbox.backups())?;
     let file = sandbox.backups().join("waqf-20260101T000000Z.dump");
     fs::write(&file, "PGDMP-old")?;
+    // Des livraisons répétées ne cachent pas une nuit en panne : seule la nocturne compte (et part hors du serveur).
+    fs::write(sandbox.backups().join("avant-migration-20260101T000000Z.dump"), "PGDMP-old")?;
     let touch = |age: &str| Command::new("touch").args(["-d", age]).arg(&file).status();
     assert!(touch("35 hours ago")?.success());
     let fresh = sandbox.run_with(&["--check"], &[])?;

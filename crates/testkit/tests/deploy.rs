@@ -35,7 +35,7 @@ impl Sandbox {
             // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
             (
                 "docker",
-                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-} av=${WAQF_ANTIVIRUS_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'inspect '*) echo x >> \"$(dirname \"$0\")/../seen\"; if [ \"${FAKE_RELAY:-}\" = boucle ]; then echo \"running $(wc -l < \"$(dirname \"$0\")/../seen\")\"; else echo \"${FAKE_RELAY:-running 0}\"; fi;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *psql*) cat \"$(dirname \"$0\")/../schema\";; *' run --rm migrate') [ -z \"${FAKE_MIGRATE:-}\" ] || echo 200 > \"$(dirname \"$0\")/../schema\";; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-} av=${WAQF_ANTIVIRUS_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in *\"${FAKE_DOCKER_FAIL:-aucune}\") exit 1;; 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'inspect '*) echo x >> \"$(dirname \"$0\")/../seen\"; if [ \"${FAKE_RELAY:-}\" = boucle ]; then echo \"running $(wc -l < \"$(dirname \"$0\")/../seen\")\"; else echo \"${FAKE_RELAY:-running 0}\"; fi;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *psql*) cat \"$(dirname \"$0\")/../schema\";; *' run --rm migrate') [ -z \"${FAKE_MIGRATE:-}\" ] || echo 200 > \"$(dirname \"$0\")/../schema\";; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
@@ -290,6 +290,31 @@ fn ac_p0_t9b_deploy_refuses_when_backup_fails() -> TestResult {
         "ni migration ni démarrage de l'application : {calls:?}"
     );
     assert_eq!(sandbox.current(), Some(previous), "digest en service inchangé");
+    Ok(())
+}
+
+/// Une étape ratée arrête la livraison là : ni migration sans image, ni démarrage sur une base à moitié migrée. La version en
+/// service n'est pas touchée et reste notée.
+#[test]
+fn ac_p0_t9b_deploy_stops_at_the_failed_step() -> TestResult {
+    let (previous, new) = (digest('5'), digest('6'));
+    for (failing, reason, never) in [
+        ("pull app", "image non tirée", "backup "),
+        ("--no-recreate postgres", "base non démarrée", "backup "),
+        ("run --rm migrate", "migrations en échec", "app caddy render"),
+    ] {
+        let sandbox = Sandbox::new(&format!("step-{}", failing.len()))?;
+        fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+        let env = [("FAKE_HEALTHY", new.as_str()), ("FAKE_POSTGRES", "1"), ("FAKE_DOCKER_FAIL", failing)];
+        let out = sandbox.run(&new, &env)?;
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success() && said.contains(reason), "{failing} : {said}");
+        assert!(said.contains("version en service inchangée"), "{failing} : {said}");
+        let calls = sandbox.calls();
+        assert!(calls.iter().any(|c| c.ends_with(failing)), "{failing} : {calls:?}");
+        assert!(!calls.iter().any(|c| c.contains(never) || c.contains("app caddy render")), "{failing} : {calls:?}");
+        assert_eq!(sandbox.current(), Some(previous.clone()), "{failing}");
+    }
     Ok(())
 }
 
