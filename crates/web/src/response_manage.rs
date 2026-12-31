@@ -14,7 +14,7 @@ use store::responses::{self, ResponseState, ResponsesError};
 use crate::AppState;
 use crate::admin_tags::field;
 use crate::response_edit::{self, Shown};
-use crate::response_list::reopened;
+use crate::response_list::{in_service, reopened};
 use crate::responses_page::{Rights, internal};
 
 enum Action {
@@ -68,6 +68,7 @@ pub(crate) async fn manage(
     let kb_only = matches!(action, Action::Owner(_) | Action::Scope(..));
     let is_actions = matches!(action, Action::Actions(_));
     let setting = kb_only || is_actions;
+    let restores = matches!(action, Action::State(ResponseState::Active));
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         let now = state.clock.now();
@@ -86,6 +87,7 @@ pub(crate) async fn manage(
     let refuse =
         |status, key| response_edit::refuse(&state, &headers, &rights, id, status, Shown::Managed(key, setting));
     match done.await {
+        Ok(()) if restores => in_service(&headers, id),
         Ok(()) => reopened(&headers, id, None),
         Err(ResponsesError::Denied) if kb_only => refuse(StatusCode::FORBIDDEN, "responses-error-manage-denied").await,
         Err(ResponsesError::Denied) => refuse(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,

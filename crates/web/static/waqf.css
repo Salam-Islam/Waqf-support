@@ -297,6 +297,9 @@ bdi { overflow-wrap: anywhere; }
 .liste-onglets a[aria-current] { background: var(--papier); box-shadow: inset 0 0 0 1px var(--trait-doux); color: var(--encre); font-weight: var(--gras-titre); }
 .liste-onglets .count { margin: 0; font-size: inherit; font-weight: inherit; }
 .liste-retard a { display: flex; align-items: center; gap: 6px; min-block-size: 32px; margin: 0 var(--u2) var(--u2); padding: 0 var(--u3); border-radius: var(--angle); background: var(--alerte-fond); color: var(--alerte); font-weight: var(--gras-nom); }
+/* Demandes d'un collègue absent (P1-T24) : à reprendre, sans l'alerte d'un retard. */
+.liste-absent a { display: flex; align-items: center; gap: 6px; min-block-size: 32px; margin: 0 var(--u2) var(--u2); padding: 0 var(--u3); border-radius: var(--angle); background: var(--trait-doux); color: var(--encre); font-weight: var(--gras-nom); }
+.absent { color: var(--encre-3); font-weight: var(--gras-texte); }
 /* Incidents en cours (P4-T4d) : une ligne, le détail au clic, au-dessus des demandes. */
 .incidents { flex: none; margin: 0 var(--u2) var(--u2); border-radius: var(--angle); background: var(--prudence-fond); color: var(--prudence); }
 .incidents > summary { display: flex; align-items: center; gap: 6px; min-block-size: 32px; padding: 0 var(--u3); font-weight: var(--gras-nom); list-style: none; }
@@ -996,10 +999,22 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .reglages-form input[type="number"] { inline-size: min(8rem, 100%); }
 .reglages-form :is(select, input[type="file"]) { max-inline-size: 100%; }
 .reglages-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
+/* Logo de l'organisation (P2-T35b) : sur un fond sombre, une plaque blanche, car un logo est souvent dessiné pour du papier. */
+.logo { box-sizing: border-box; max-inline-size: min(12rem, 100%); max-block-size: 2.5rem; border-radius: 0.25rem; background: light-dark(transparent, white); object-fit: contain; vertical-align: middle; }
 /* Couleur de l'organisation (P2-T35b) : ses deux teintes, montrées sans style en ligne. */
 .teintes { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u6); }
 .teintes span { display: inline-flex; align-items: center; gap: var(--u2); }
 .teintes svg { inline-size: var(--u6); block-size: var(--u6); border: 1px solid var(--trait); border-radius: var(--angle-signe); }
+.fonds { display: flex; flex-wrap: wrap; gap: var(--u4) var(--u6); margin: var(--u3) 0 0; padding: 0; list-style: none; }
+.fond { display: grid; place-content: center; margin-block-start: var(--u1); padding: var(--u4); min-inline-size: 10rem; min-block-size: 4.5rem; border: 1px solid var(--trait); border-radius: var(--angle); background: Canvas; }
+.fond.clair { color-scheme: light; }
+.fond.sombre { color-scheme: dark; }
+/* Service d'IA extérieur (P6-T11e2) : l'adresse n'est à taper que pour « Autre ». */
+#choix-service:not(:has(option[value="other"]:checked)) .autre-service { display: none; }
+#choix-service input:not([type="checkbox"]) { inline-size: min(28rem, 100%); }
+#choix-service select { display: block; }
+.service-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); }
+.service-gestes form { margin: 0; }
 /* Fichier des réglages (P2-T42b) : la clé n'est demandée qu'une fois ce qui change montré. */
 #revue:not(:has([form="settings-file"])) ~ #revue-cle { display: none; }
 .tableau { position: relative; overflow-x: auto; }
@@ -1009,6 +1024,16 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .semaines tr > :first-child { position: sticky; inset-inline-start: 0; min-inline-size: min(14rem, 30vw); background: var(--bg); }
 .tags th[scope="rowgroup"] { vertical-align: top; }
 @media (max-width: 47.9375rem) { .tableau :is(th, td) { padding-inline: var(--u1); font-size: var(--t-13); } .tableau time { white-space: normal; } }
+/* Journal au téléphone : une ligne se lit de haut en bas, chaque case précédée de son nom. Les rôles sont dans la page : `display`
+   retire ceux du tableau. */
+@media (max-width: 47.9375rem) {
+  .journal thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .journal, .journal tbody, .journal tr { display: block; }
+  .journal tr { padding-block: var(--u3); border-block-end: 1px solid var(--trait); }
+  .journal td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: var(--u2); padding: var(--u1) 0; border: 0; overflow-wrap: anywhere; }
+  .journal td:empty { display: none; }
+  .journal td::before { content: attr(data-nom); color: var(--encre-2); }
+}
 :where(.seule) h2 { font-size: var(--t-15); }
 :where(.seule) h3 { font-size: var(--t-14); }
 .seule > main > section + section { margin-block-start: var(--u9); }

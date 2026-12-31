@@ -121,9 +121,13 @@ if ! as_deploy "$TARGET/deploy.sh" "$DIGEST"; then
 	fi
 	die "PAS LIVRÉ (voir le message de deploy.sh) ; fichiers d'avant remis depuis $copy"
 fi
-# Ce qu'il faut à « waqf rollback » (P2-T54a) : la version remplacée, ses fichiers, et celle qui la remplace. Livrée de nouveau à
-# l'identique, une version n'est pas sa propre version d'avant.
-[[ $previous == "$DIGEST" ]] || as_deploy tee "$STATE/previous" <<<"$previous $(basename "$copy") $DIGEST" >/dev/null
+# Ce qu'il faut à « waqf rollback » (P2-T54a) : la version remplacée, ses fichiers, celle qui la remplace, et la sauvegarde que la
+# première sait lire, notée par deploy.sh. Livrée de nouveau à l'identique, une version n'est pas sa propre version d'avant.
+if [[ $previous != "$DIGEST" ]]; then
+	readable=-
+	if [[ -r $STATE/replaced && $(<"$STATE/replaced") == "$previous "* ]]; then readable=$(awk '{ print $3 }' "$STATE/replaced"); fi
+	as_deploy tee "$STATE/previous" <<<"$previous $(basename "$copy") $DIGEST ${readable:--}" >/dev/null
+fi
 
 step "4/5 Preuves"
 failures=0

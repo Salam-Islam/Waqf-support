@@ -7,9 +7,9 @@ use sha2::{Digest, Sha256};
 use super::{
     CanChangeSensitiveSettings, Live, Loaded, PgConnection, RepoError, SaveError, Saved, SettingsReauth, Timestamp,
     accent, languages, load, load_locked, organisation, owner_confirmed, session_rule, signatures, time_zone,
-    tool_name, write_accent, write_bot_review, write_everyday, write_languages, write_lasting, write_organisation,
-    write_pauses, write_reminders, write_routing, write_session_rule, write_signatures, write_time_zone,
-    write_tool_name,
+    tool_name, write_accent, write_bot_review, write_everyday, write_follow_ups, write_languages, write_lasting,
+    write_organisation, write_pauses, write_reminders, write_routing, write_session_rule, write_signatures,
+    write_time_zone, write_tool_name,
 };
 use domain::settings_copy::SettingsCopy;
 use domain::time_zone::TimeZone;
@@ -46,6 +46,7 @@ async fn beside(conn: &mut PgConnection, loaded: &Loaded) -> Result<SettingsCopy
         organisation: organisation(conn).await?.organisation,
         signatures: signatures(conn).await?.0,
         routing: crate::routing::state(conn).await?,
+        follow_ups: crate::routing::follow_ups(conn).await?,
         everyday: settings.everyday(),
         reminders: settings.reminders,
         pauses: settings.pauses,
@@ -104,6 +105,7 @@ pub async fn apply(
         write_signatures(&mut tx, agent, (&old.signatures, &new.signatures)).await?;
     }
     write_routing(&mut tx, agent, new.routing).await?;
+    write_follow_ups(&mut tx, agent, new.follow_ups).await?;
     if new.everyday != old.everyday {
         let first = loaded.versions.0 == 0;
         write_everyday(&mut tx, agent, first, (old.everyday.values(), new.everyday.values())).await?;

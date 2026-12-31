@@ -139,11 +139,29 @@ if [[ -n $postgres ]]; then
 else
 	echo "deploy.sh : aucune base encore créée, pas de sauvegarde" >&2
 fi
+# Pour « waqf rollback » quand la version en service ne lira plus la base (P2-T54h) : la dernière sauvegarde encore à son schéma. Une
+# livraison ratée a pu changer la base ; la sauvegarde de la suivante est alors trop tardive, et rien d'autre ne le verrait. Noté
+# avant de migrer, sous « version, schéma, sauvegarde ». Livrer de nouveau la même version n'y change rien.
+readonly LEAVING=$STATE/leaving
+if [[ -n $previous && $previous != "$DIGEST" && -n $postgres ]]; then
+	# shellcheck disable=SC2016 # développé dans le conteneur
+	schema=$(compose exec -T postgres sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec psql -h /run/waqf-pg -U postgres -X -q -At -v ON_ERROR_STOP=1 -d waqf' \
+		<<<'SELECT max(version) FROM public._sqlx_migrations WHERE success') && [[ $schema =~ ^[1-9][0-9]*$ ]] || schema=0
+	known=$schema readable=-
+	if [[ -r $LEAVING && $(<"$LEAVING") =~ ^$previous\ ([0-9]+)\ (-|avant-migration-[0-9TZ]+\.dump)$ ]]; then
+		known=${BASH_REMATCH[1]} readable=${BASH_REMATCH[2]}
+	fi
+	if ((schema > 0 && schema == known)); then
+		readable=$(find "$WAQF_BACKUPS" -maxdepth 1 -name 'avant-migration-*.dump' -printf '%f\n' | sort | tail -1) || readable=""
+	fi
+	printf '%s\n' "$previous $known ${readable:--}" >"$LEAVING.tmp" && mv "$LEAVING.tmp" "$LEAVING" || die "$LEAVING pas écrit, version en service inchangée"
+fi
 compose run --rm migrate || die "migrations en échec, version en service inchangée"
 # `render` (copie reconstruite des images, P1-T7b2) tourne avec la même image que `app` : démarré et rétabli avec elle.
 if compose up --detach --wait app caddy render && smoke; then
 	printf '%s\n' "$DIGEST" >"$STATE/current-digest.tmp"
 	mv "$STATE/current-digest.tmp" "$STATE/current-digest"
+	[[ $previous == "$DIGEST" || ! -e $LEAVING ]] || mv "$LEAVING" "$STATE/replaced" || true
 	echo "déployé : $DIGEST"
 	# Sans lui, les originaux restent fermés : un échec se dit, sans annuler la livraison.
 	[[ $antivirus == non ]] || compose up --detach clamd freshclam ||

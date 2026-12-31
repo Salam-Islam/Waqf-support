@@ -15,7 +15,7 @@ use domain::authz::{Principal, can_change_sensitive_settings, can_change_setting
 use domain::bot::review::ReviewEvery;
 use domain::limits;
 use domain::pause::Pauses;
-use domain::routing::Routing;
+use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{ANONYMISE, BOT_REVIEW, Everyday, Field, Lasting, Reminders, SettingError};
 use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
@@ -124,6 +124,7 @@ struct SettingsPage<'a> {
     csrf_token: String,
     notice: Option<Notice>,
     routing: Routing,
+    follow_ups: FollowUps,
     version: i64,
     /// Résolution automatique et annulation d'une réponse.
     everyday: Vec<Input>,
@@ -158,6 +159,20 @@ struct Effect {
     /// Éléments déjà au-delà de la nouvelle durée : ils partent en premier, par lots. `None` : seul le serveur de
     /// messagerie peut les compter.
     now: Option<i64>,
+    /// Ce qu'il faut savoir avant (clé de traduction).
+    warning: Option<&'static str>,
+}
+
+/// Ce qu'il faut savoir avant de changer cette durée ; l'anonymisation a son propre avertissement, en rouge.
+fn warning(name: &str) -> Option<&'static str> {
+    match name {
+        "auto_close_hours" => Some("settings-warn-close"),
+        "raw_days" => Some("settings-warn-raw"),
+        "sent_file_days" => Some("settings-warn-sent"),
+        "received_file_days" => Some("settings-warn-received"),
+        "mailbox_archive_months" => Some("settings-warn-archive"),
+        _ => None,
+    }
 }
 
 #[derive(Template)]
@@ -167,12 +182,15 @@ struct ConfirmPage<'a> {
     nav: Nav,
     csrf_token: String,
     purpose: &'static str,
+    /// Les durées qui changent ; toutes, si aucune ne change (jamais enregistrées).
     effects: Vec<Effect>,
+    /// Il y a d'autres durées, qui ne changent pas.
+    partial: bool,
     version: i64,
     values: Vec<(&'static str, u32)>,
     /// Fichiers envoyés à durée limitée, mais clôture automatique éteinte : aucune demande ne se ferme, rien ne part.
     never_closed: bool,
-    /// Les vieilles demandes deviendront anonymes.
+    /// Les vieilles demandes deviendront anonymes, ce qu'elles ne faisaient pas, ou pas au même âge.
     anonymise: bool,
 }
 
@@ -259,12 +277,13 @@ pub(crate) async fn show(
         let mut conn = state.pool.acquire().await?;
         let routing = store::routing::state(&mut conn).await?;
         let every = store::bot_reviews::every(&mut conn).await?;
-        Ok::<_, RepoError>((signatures(&mut conn).await?, routing, every))
+        let shared = (routing, store::routing::follow_ups(&mut conn).await?);
+        Ok::<_, RepoError>((signatures(&mut conn).await?, shared, every))
     };
-    let ((signed, signature_version), routing, every) = match read.await {
-        Ok(((signed, current), routing, every)) => {
+    let ((signed, signature_version), (routing, follow_ups), every) = match read.await {
+        Ok(((signed, current), shared, every)) => {
             let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
-            ((typed.1, typed.0), routing, every)
+            ((typed.1, typed.0), shared, every)
         }
         Err(error) => return internal(&error),
     };
@@ -323,6 +342,7 @@ pub(crate) async fn show(
             csrf_token,
             notice,
             routing,
+            follow_ups,
             version,
             everyday,
             targets,
@@ -403,6 +423,26 @@ pub(crate) async fn save_routing(
     let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(to) = Routing::parse(&field(&form, "routing")) else { return StatusCode::BAD_REQUEST.into_response() };
     let saved = async { store::service_settings::save_routing(&mut *state.pool.acquire().await?, &cap, to).await };
+    let notice = match saved.await {
+        Ok(Saved::Changed) => Notice::Saved,
+        Ok(Saved::Unchanged) => Notice::Unchanged,
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, StatusCode::OK, Some(notice), Draft::default()).await
+}
+
+/// Suite d'une demande fermée (P1-T24) : un bouton la rend à la même personne, ou la donne comme une demande nouvelle.
+pub(crate) async fn save_follow_ups(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(to) = FollowUps::parse(&field(&form, "follow_ups")) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let saved = async { store::service_settings::save_follow_ups(&mut *state.pool.acquire().await?, &cap, to).await };
     let notice = match saved.await {
         Ok(Saved::Changed) => Notice::Saved,
         Ok(Saved::Unchanged) => Notice::Unchanged,
@@ -602,16 +642,21 @@ pub(crate) async fn confirm(
     let [close, _, sent, ..] = new.values();
     let never_closed = close == 0 && sent > 0;
     let (before, after) = (old.settings.lasting().values(), new.values());
+    let partial = before != after;
+    let anonymise = new.kept().anonymise();
+    let anonymise = anonymise.is_some() && anonymise != old.settings.lasting().kept().anonymise();
     with_nav(&state, &headers, &principal, "/admin/settings", |tr, csrf_token, nav| {
         let effects = LASTING
             .iter()
             .zip(before.into_iter().zip(after))
             .zip(touched)
+            .filter(|((_, (before, after)), _)| !partial || before != after)
             .map(|((field, (before, after)), now)| Effect {
                 label: label(field.name),
                 before: spoken(&tr, field, before),
                 after: spoken(&tr, field, after),
                 now,
+                warning: warning(field.name),
             })
             .collect();
         let values = LASTING.iter().map(|field| field.name).zip(after).collect();
@@ -620,10 +665,11 @@ pub(crate) async fn confirm(
             csrf_token,
             purpose: "sensitive_settings",
             effects,
+            partial,
             version,
             values,
             never_closed,
-            anonymise: new.kept().anonymise().is_some(),
+            anonymise,
             tr,
         })
     })

@@ -47,14 +47,19 @@ impl Server {
         fs::create_dir_all(this.0.join("bin"))?;
         let log = this.0.join("calls.log").display().to_string();
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/waqf");
-        fs::copy(repo, root.join("stack/waqf"))?;
+        fs::copy(&repo, root.join("stack/waqf"))?;
+        fs::copy(repo.with_file_name("domain.sh"), root.join("stack/domain.sh"))?;
         for (dir, version) in [("stack", "neuf"), (COPY, "ancien")] {
             let dir = root.join(dir);
             fs::write(dir.join("compose.yaml"), format!("{version}\n"))?;
             fs::write(dir.join("config.local.toml"), format!("réglages {version}\n"))?;
             fs::write(
                 dir.join("waqf.env"),
-                format!("WAQF_DOMAIN=support.example.org\nWAQF_STATE={}\n", root.join("state").display()),
+                format!(
+                    "WAQF_DOMAIN=support.example.org\nWAQF_STATE={}\nWAQF_CONFIG={}\n",
+                    root.join("state").display(),
+                    root.join("stack/config.local.toml").display()
+                ),
             )?;
             script(
                 &dir.join("deploy.sh"),
@@ -65,11 +70,14 @@ impl Server {
             for (tool, body) in [
                 (
                     "waqf-compose",
-                    "case \"$*\" in *tasksz) printf %s \"${FAKE_TASKS:-ok}\" ;; *psql*c@example.org) echo live ;; *psql*d@example.org) ;; *psql*) echo parallel ;; esac",
+                    "case \"$*\" in *tasksz) printf %s \"${FAKE_TASKS:-ok}\" ;; *psql*c@example.org) echo live ;; *psql*d@example.org) ;; *psql*chef@example.org) echo 1 ;; *psql*) echo parallel ;; esac",
                 ),
                 ("backup.sh", "exit \"${FAKE_BACKUP:-0}\""),
                 ("offsite.sh", "exit \"${FAKE_OFFSITE:-0}\""),
-                ("restore.sh", "exit 7"),
+                (
+                    "restore.sh",
+                    "echo \"retour $WAQF_BACK_FILES $WAQF_BACK_DIGEST\"; [ -n \"${FAKE_RESTORE:-}\" ] || exit 7; TARGET=${BASH_SOURCE[0]%/*}; place \"$WAQF_BACK_FILES\"; echo \"$WAQF_BACK_DIGEST\" > \"$WAQF_STATE/current-digest\"",
+                ),
                 ("update.sh", "echo 'Nouvelle version : 1.1.0'; exit \"${FAKE_UPDATE:-0}\""),
             ] {
                 script(&dir.join(tool), &format!("echo \"{tool} $*\" >> '{log}'\n{body}"))?;
@@ -87,7 +95,12 @@ impl Server {
                     "case \"$*\" in *'image inspect'*@{NEW}) echo \"WAQF_VERSION=${{FAKE_NEW-1.1.0}}\" ;; *'image inspect'*@{OLD}) echo \"WAQF_VERSION=${{FAKE_OLD-1.0.0}}\" ;; ps*service=\"${{FAKE_DOWN:-aucun}}\"*) ;; ps*) echo c1 ;; pull*) exit \"${{FAKE_PULL:-0}}\" ;; esac"
                 ),
             ),
-            ("curl", "printf %s \"${FAKE_HEALTH:-ok}\"".to_owned()),
+            (
+                "curl",
+                "case \"$*\" in *\"${FAKE_SILENT:-aucun}/healthz\") ;; *) printf %s \"${FAKE_HEALTH:-ok}\" ;; esac"
+                    .to_owned(),
+            ),
+            ("getent", "[ \"$2\" != inconnu.example.org ] && echo 192.0.2.10".to_owned()),
             ("systemctl", "case \"$*\" in *\"${FAKE_INACTIVE:-aucune}\"*) exit 3 ;; esac".to_owned()),
             ("df", "echo Avail; echo \"${FAKE_FREE:-9999999}\"".to_owned()),
         ] {
@@ -186,7 +199,7 @@ fn ac_p2_t54_rollback_returns_and_can_be_undone() -> TestResult {
     assert_eq!(server.read("stack/config.local.toml")?, "réglages neuf\n");
     assert_eq!(server.read("state/update-tried")?, "1.1.0\n", "la minuterie remettrait la version quittée");
     let noted = server.read("state/previous")?;
-    assert!(noted.starts_with(&format!("{NEW} stack.avant-")) && noted.ends_with(&format!(" {OLD}\n")), "{noted}");
+    assert!(noted.starts_with(&format!("{NEW} stack.avant-")) && noted.ends_with(&format!(" {OLD} -\n")), "{noted}");
 
     // Le nom d'une copie porte la seconde où elle est faite.
     std::thread::sleep(std::time::Duration::from_millis(1100));
@@ -198,6 +211,45 @@ fn ac_p2_t54_rollback_returns_and_can_be_undone() -> TestResult {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let said = server.run(&["rollback"], "oui\n", &[("FAKE_TASKS", "retard")])?;
     assert!(said.code == Some(2) && said.text.contains("REVENU"), "{}", said.text);
+    Ok(())
+}
+
+/// La version d'avant ne marche plus sur la base : elle revient avec la sauvegarde faite juste avant sa mise à jour, jamais une autre.
+#[test]
+fn ac_p2_t54_rollback_with_its_backup_when_the_base_changed() -> TestResult {
+    let server = Server::new("chaine")?;
+    fs::write(server.root().join("stack/VERSIONS.md"), versions(&[("1.1.0", "impossible, base changée.")]))?;
+    let right = "avant-migration-20270101T000009Z.dump";
+    for name in ["avant-migration-20261231T235959Z.dump", right, "avant-migration-20270102T000000Z.dump"] {
+        fs::write(server.root().join("backups").join(name), "PGDMP")?;
+    }
+    let previous = format!("{OLD} {COPY} {NEW} {right}\n");
+    fs::write(server.root().join("state/previous"), &previous)?;
+    let refused = server.run(&["rollback"], "", &[])?;
+    assert_eq!(refused.code, Some(1), "{}", refused.text);
+    assert!(refused.text.contains("ne marche plus sur la base"), "{}", refused.text);
+    assert!(refused.calls.contains(&format!("restore.sh {right}")), "{}", refused.calls);
+    assert_eq!(server.read("state/previous")?, previous);
+    // Effacée depuis, ou jamais notée : refus, même si une autre plus récente est là.
+    for lost in
+        [format!("{OLD} {COPY} {NEW} avant-migration-20270101T000008Z.dump\n"), format!("{OLD} {COPY} {NEW} -\n")]
+    {
+        fs::write(server.root().join("state/previous"), &lost)?;
+        let said = server.run(&["rollback"], "", &[("FAKE_RESTORE", "1")])?;
+        assert!(said.code == Some(1) && said.text.contains("n'est plus là"), "{lost} : {}", said.text);
+        assert!(!said.calls.contains("restore.sh"), "{lost} : {}", said.calls);
+    }
+    fs::write(server.root().join("state/previous"), &previous)?;
+
+    let said = server.run(&["rollback"], "", &[("FAKE_RESTORE", "1")])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(said.text.contains("REVENU") && said.text.contains("sans rendre les données"), "{}", said.text);
+    let back = format!("retour {} {OLD}", server.root().join(COPY).display());
+    assert!(said.text.contains(&back) && !said.calls.contains("deploy.sh"), "{} {}", said.text, said.calls);
+    assert_eq!(server.read("stack/compose.yaml")?, "ancien\n");
+    let noted = server.read("state/previous")?;
+    assert!(noted.starts_with(&format!("{NEW} stack.avant-")) && noted.ends_with(&format!(" {OLD} -\n")), "{noted}");
+    assert_eq!(server.read("state/update-tried")?, "1.1.0\n");
     Ok(())
 }
 
@@ -224,9 +276,9 @@ fn ac_p2_t54_rollback_stops_before_changing_anything() -> TestResult {
         &list,
         versions(&[("1.1.0", "possible."), ("1.0.5", "impossible, base changée."), ("1.0.0", "possible.")]),
     )?;
-    refused("retour impossible en chemin", "oui\n", &[], "ne marche plus sur la base")?;
+    refused("retour impossible en chemin", "oui\n", &[], "n'est plus là")?;
     fs::write(&list, "## 1.1.0 (1 janvier 2027)\n\n- **Sécurité** : non.\n")?;
-    refused("ligne oubliée", "oui\n", &[], "ne marche plus sur la base")?;
+    refused("ligne oubliée", "oui\n", &[], "ne dit pas si")?;
     fs::write(&list, versions(&[("1.0.0", "possible.")]))?;
     refused("version absente de la liste", "non\n", &[], "rien ne garantit")?;
     // Une image sans numéro est d'avant toutes les autres : ce que dit chaque version compte.
@@ -360,5 +412,75 @@ fn ac_p2_t54_backup_update_and_help() -> TestResult {
     }
     let setup = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/setup-server.sh"))?;
     assert!(setup.lines().any(|l| l == "ln -sfn /srv/waqf/stack/waqf /usr/local/bin/waqf"), "commande pas posée");
+    Ok(())
+}
+
+/// P2-T54g : l'adresse change partout à la fois, un propriétaire reçoit de quoi entrer, et rien ne bouge avant « oui ».
+#[test]
+fn ac_p2_t54_domain_changes_everywhere_or_nowhere() -> TestResult {
+    const CONFIG: &str = "# réglages\npublic_origin = \"https://support.example.org\"\nlog_level = \"info\"\n";
+    let site = |name: &str| -> Result<Server, Box<dyn Error>> {
+        let server = Server::new(name)?;
+        fs::write(server.root().join("stack/config.local.toml"), CONFIG)?;
+        Ok(server)
+    };
+    let server = site("domaine")?;
+    let env_before = server.read("stack/waqf.env")?;
+    let answers = "chef@example.org\noui\n";
+    let said = server.run(&["domain", "aide.example.net"], answers, &[])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(said.text.contains("clés d'accès") && said.text.contains("CHANGÉ : https://aide.example.net"));
+    assert_eq!(server.read("stack/config.local.toml")?, CONFIG.replace("support.example.org", "aide.example.net"));
+    assert_eq!(server.read("stack/waqf.env")?, env_before.replace("support.example.org", "aide.example.net"));
+    let restarted = said.calls.find("waqf-compose up --detach --wait app caddy").ok_or("redémarrage")?;
+    let link = "waqf-compose run --rm app agent-reset --email chef@example.org /etc/waqf/config.toml";
+    assert!(restarted < said.calls.find(link).ok_or("lien")?, "{}", said.calls);
+
+    // Connexion coupée après le changement : la même commande donne le lien, après avoir fini un passage coupé entre les deux fichiers.
+    fs::write(server.root().join("stack/config.local.toml"), CONFIG)?;
+    let said = server.run(&["domain", "aide.example.net"], answers, &[])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(said.text.contains("déjà l'adresse en service") && said.calls.contains(link), "{}", said.text);
+    assert_eq!(server.read("stack/config.local.toml")?, CONFIG.replace("support.example.org", "aide.example.net"));
+    let muet = [("FAKE_SILENT", "aide.example.net"), ("WAQF_DOMAIN_ATTEMPTS", "1")];
+    let said = server.run(&["domain", "aide.example.net"], answers, &muet)?;
+    assert!(said.code == Some(1) && !said.calls.contains("agent-reset"), "{}", said.text);
+
+    // Le second fichier ne peut pas être préparé : le premier n'est pas remplacé.
+    let server = site("domaine-plein")?;
+    fs::create_dir(server.root().join("stack/config.local.toml.nouveau"))?;
+    fs::create_dir(server.root().join("stack/config.local.toml.nouveau/config.local.toml"))?;
+    let said = server.run(&["domain", "aide.example.net"], answers, &[("WAQF_DOMAIN_ATTEMPTS", "1")])?;
+    assert!(said.code == Some(1) && said.text.contains("rien n'a été changé"), "{}", said.text);
+    assert!(server.read("stack/waqf.env")?.contains("support.example.org"));
+
+    // La nouvelle adresse ne répond pas : l'ancienne revient, et aucun accès n'est remis à zéro.
+    let server = site("domaine-muet")?;
+    let silent = [("FAKE_SILENT", "aide.example.net"), ("WAQF_DOMAIN_ATTEMPTS", "1")];
+    let said = server.run(&["domain", "aide.example.net"], answers, &silent)?;
+    assert!(said.code == Some(1) && said.text.contains("https://support.example.org est remise"), "{}", said.text);
+    assert_eq!(server.read("stack/config.local.toml")?, CONFIG);
+    assert_eq!(server.read("stack/waqf.env")?, env_before.replace("domaine-", "domaine-muet-"));
+    assert!(
+        !said.calls.contains("agent-reset") && said.calls.matches("\nwaqf-compose up --detach").count() == 2,
+        "{}",
+        said.calls
+    );
+
+    for (args, answers) in [
+        (vec!["domain"], answers),
+        (vec!["domain", "https://aide.example.net"], answers),
+        (vec!["domain", "aide.example.net/&x"], answers),
+        (vec!["domain", "inconnu.example.org"], answers),
+        (vec!["domain", "aide.example.net"], "pas-une-adresse\noui\n"),
+        (vec!["domain", "aide.example.net"], "chef@example.org\nnon\n"),
+        (vec!["domain", "aide.example.net"], "autre@example.org\noui\n"),
+    ] {
+        let server = site("domaine-refus")?;
+        let said = server.run(&args, answers, &[])?;
+        assert_eq!(said.code, Some(1), "{args:?} : {}", said.text);
+        assert_eq!(server.read("stack/config.local.toml")?, CONFIG, "{args:?}");
+        assert!(!said.calls.contains("compose up"), "{args:?} : {}", said.calls);
+    }
     Ok(())
 }

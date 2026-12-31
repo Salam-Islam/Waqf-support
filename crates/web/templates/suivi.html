@@ -25,7 +25,7 @@
 </head>
 <body>
 <header>
-<p class="marque"><bdi>{{ tr.app_name() }}</bdi></p>
+<p class="marque">{% if let Some(logo) = tr.logo() %}<img class="logo" src="{{ logo }}" alt=""> {% endif %}<bdi>{{ tr.app_name() }}</bdi></p>
 {%- if !number.is_empty() %}
 <p class="marque" dir="ltr">{{ number }}</p>
 {%- endif %}

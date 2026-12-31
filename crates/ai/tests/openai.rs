@@ -8,7 +8,8 @@ use ai::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
 use ai::openai::{ConfigError, Dialect, Endpoint, OpenAiCompatible, OutputLimit, Reach, Relay, Thinking};
 use ai::profile::{Hosting, Profile, ProfileError};
 use ai::redact::redact;
-use domain::ai_service::ServiceHost;
+use ai::trial::TrialError;
+use domain::ai_service::{ApiKey, ModelName, ServiceAddress, ServiceHost};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -167,7 +168,8 @@ async fn ac_p6_t1_openai_errors_are_typed() -> TestResult {
         (http("429 Too Many Requests", "{}"), LlmError::Unavailable),
         // Contexte dépassé, modèle inconnu, clé refusée : pas une panne.
         (http("400 Bad Request", "{}"), LlmError::Rejected),
-        (http("401 Unauthorized", "{}"), LlmError::Rejected),
+        (http("401 Unauthorized", "{}"), LlmError::KeyRefused),
+        (http("403 Forbidden", "{}"), LlmError::KeyRefused),
         // Connexion coupée au milieu de la réponse : le modèle a travaillé.
         ("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{".to_owned(), LlmError::Interrupted),
         (http("200 OK", "pas du json"), LlmError::Malformed),
@@ -349,6 +351,23 @@ async fn ac_p6_t11_relay_answers_are_typed() -> TestResult {
         assert_eq!(client.complete(&sent).await, Err(expected), "{answer}");
         assert_eq!(relay.await?, "CONNECT api.example.org:443 HTTP/1.1\r\nhost: api.example.org:443\r\n\r\n");
     }
+    Ok(())
+}
+
+/// « Tester » passe par le relais, vers l'adresse enregistrée, et son échec se rend tel quel.
+#[tokio::test]
+async fn ac_p6_t11_test_goes_through_the_relay() -> TestResult {
+    let (port, relay) = serve(Some("HTTP/1.1 403 Forbidden\r\n\r\n".to_owned())).await?;
+    let (address, model) = (ServiceAddress::parse("https://api.example.org/v1")?, ModelName::parse("m")?);
+    let tried = ai::trial::run(
+        Relay::parse(&format!("http://127.0.0.1:{port}"))?,
+        &address,
+        &model,
+        &ApiKey::parse("cle-de-test")?,
+    )
+    .await;
+    assert!(matches!(tried, Err(TrialError::Model(LlmError::NotOnRelayList))), "{tried:?}");
+    assert_eq!(relay.await?, "CONNECT api.example.org:443 HTTP/1.1\r\nhost: api.example.org:443\r\n\r\n");
     Ok(())
 }
 

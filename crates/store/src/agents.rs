@@ -116,13 +116,15 @@ pub async fn create_with_passkey(
 pub struct Assignable {
     pub id: String,
     pub display_name: String,
+    /// Faux : en absence.
+    pub available: bool,
 }
 
 /// Les agents assignables, par nom puis identifiant, au plus `ASSIGNABLE_AGENTS_MAX` (un `viewer` ou un compte
 /// désactivé n'y figure jamais). Même liste pour le choix de l'écran et pour la vérification de l'assignation.
 pub async fn assignable(conn: &mut PgConnection) -> Result<Vec<Assignable>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id::text AS id, display_name FROM agents
+        "SELECT id::text AS id, display_name, available FROM agents
          WHERE disabled_at IS NULL AND role IN ('owner', 'admin', 'agent', 'kb_editor') ORDER BY display_name, id LIMIT $1",
     )
     .bind(i64::try_from(domain::limits::ASSIGNABLE_AGENTS_MAX).unwrap_or(i64::MAX))

@@ -274,6 +274,7 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
         Event::ConversationOpened { id: ConversationId::parse(AGENT)? },
         Event::InternalNoteAdded { author: agent },
         Event::Assigned { agent, rule: None },
+        Event::GivenBack { agent },
         Event::Unassigned { agent },
         Event::Tagged { tag: TagId::from_uuid(agent.as_uuid())? },
         Event::Untagged { tag: TagId::from_uuid(agent.as_uuid())? },

@@ -2,6 +2,7 @@
 // leur sortie, zoom, « Tout voir », déplacement à la souris et au clavier, mini-carte ; bot d'exemple puis 150 blocs.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
@@ -667,11 +668,31 @@ test("ac_p5_t3_import_screen_e2e", async ({ page, context }, info) => {
     await check("fait");
     await page.getByRole("link", { name: "Le voir dans l’éditeur" }).click();
     await expect(page.locator(".page-tete")).not.toContainText("exemple");
+    // P5-T3g : ce qui vient d'entrer ressort en un fichier, avec une autre signature.
+    await page.getByText("Gérer le bot", { exact: true }).click();
+    await page.getByRole("link", { name: "Exporter dans un fichier" }).click();
+    const take = page.locator("#bot-export button");
+    await expect(take).toBeHidden();
+    await check("export-fr");
+    await confirm.click();
+    await expect(take).toBeFocused();
+    await check("export-pret");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+    expect(download.suggestedFilename()).toBe("bot-en-attente.json");
+    expect(JSON.parse(readFileSync(await download.path(), "utf8")).flows.length).toBeGreaterThan(0);
+    await expect(status).toBeFocused();
+    await expect(status).toContainText("dans vos téléchargements");
+    await expect(take).toBeHidden();
+    await check("export-fait");
     await speak(context, "ar");
+    await page.goto("/bot/export");
+    await check("export-ar-1440");
     await page.setViewportSize({ width: 320, height: 640 });
-    await page.goto("/bot/import");
-    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-    await check("ar-320");
+    for (const [name, address] of [["ar-320", "/bot/import"], ["export-ar-320", "/bot/export"]]) {
+      await page.goto(address);
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+      await check(name);
+    }
     // Le refus du serveur (422) est écrit par le navigateur dans sa console, rien d'autre.
     expect(problems.filter((line) => !line.includes("422"))).toEqual([]);
   } finally {

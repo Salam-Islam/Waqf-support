@@ -143,8 +143,15 @@ impl SmtpSender {
             return Err(SendFailure::Permanent { code: None });
         }
         let (from, to) = (address(mail.from.as_str())?, address(mail.to.as_str())?);
+        let mut conn = self.connect().await?;
+        let result = self.dialogue(&mut conn, from, to, &mail.raw, content_started).await;
+        Ok((conn, result))
+    }
+
+    /// La connexion, chiffrée (sauf boucle locale des tests), sans identifiant encore.
+    async fn connect(&self) -> Result<AsyncSmtpConnection, SendFailure> {
         let connect_timeout = Some(Duration::from_secs(limits::SMTP_TIMEOUT_SECS));
-        let mut conn = match &self.route {
+        match &self.route {
             Route::Tls { host, port, implicit, tls, .. } => {
                 let wrapper = implicit.then(|| (**tls).clone());
                 let mut conn = AsyncSmtpConnection::connect_tokio1(
@@ -159,7 +166,8 @@ impl SmtpSender {
                 if !*implicit {
                     // Sans STARTTLS, rien ne part : ni identifiant ni message.
                     if !conn.can_starttls() {
-                        return Ok((conn, Err(SendFailure::Tls)));
+                        close(conn).await;
+                        return Err(SendFailure::Tls);
                     }
                     // Ici, toute erreur qui n'est pas une réponse du serveur est un échec de la poignée de main TLS
                     // (lettre la range parfois sous « réseau »).
@@ -168,16 +176,42 @@ impl SmtpSender {
                         other => other,
                     })?;
                 }
-                conn
+                Ok(conn)
             }
             Route::Loopback(addr) => {
                 AsyncSmtpConnection::connect_tokio1(*addr, connect_timeout, &self.hello, None, None)
                     .await
-                    .map_err(|e| before_content(&e))?
+                    .map_err(|e| before_content(&e))
             }
+        }
+    }
+
+    async fn login(&self, conn: &mut AsyncSmtpConnection) -> Result<(), SendFailure> {
+        if let Route::Tls { credentials, .. } = &self.route {
+            // Défense en profondeur : jamais d'identifiant sur une connexion non chiffrée.
+            if !conn.is_encrypted() {
+                return Err(SendFailure::Tls);
+            }
+            conn.auth(&[Mechanism::Plain, Mechanism::Login], credentials).await.map_err(|e| at_login(&e))?;
+        }
+        Ok(())
+    }
+
+    /// Essai de la boîte (P2-T38b) : connexion et mot de passe, rien d'autre. Aucun message n'est commencé.
+    pub async fn try_out(&self) -> Result<(), SendFailure> {
+        let attempt = async {
+            let mut conn = self.connect().await?;
+            let result = self.login(&mut conn).await;
+            Ok((conn, result))
         };
-        let result = self.dialogue(&mut conn, from, to, &mail.raw, content_started).await;
-        Ok((conn, result))
+        match tokio::time::timeout(session_timeout(self.session_timeout, 0), attempt).await {
+            Ok(Ok((conn, result))) => {
+                close(conn).await;
+                result
+            }
+            Ok(Err(failure)) => Err(failure),
+            Err(_) => Err(SendFailure::Network),
+        }
     }
 
     async fn dialogue(
@@ -188,13 +222,7 @@ impl SmtpSender {
         raw: &[u8],
         content_started: &AtomicBool,
     ) -> Result<(), SendFailure> {
-        if let Route::Tls { credentials, .. } = &self.route {
-            // Défense en profondeur : jamais d'identifiant sur une connexion non chiffrée.
-            if !conn.is_encrypted() {
-                return Err(SendFailure::Tls);
-            }
-            conn.auth(&[Mechanism::Plain, Mechanism::Login], credentials).await.map_err(|e| at_login(&e))?;
-        }
+        self.login(conn).await?;
         conn.command(Mail::new(Some(from), vec![])).await.map_err(|e| before_content(&e))?;
         conn.command(Rcpt::new(to, vec![])).await.map_err(|e| before_content(&e))?;
         conn.command(Data).await.map_err(|e| before_content(&e))?;

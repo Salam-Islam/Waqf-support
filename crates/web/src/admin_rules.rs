@@ -214,6 +214,8 @@ pub(crate) fn trial(facts: &Facts, tr: &Tr<'_>, query: &[u8]) -> Trial {
         channel,
         tags: filters.tag.into_iter().collect(),
         product: filters.product,
+        // L'essai porte sur une demande nouvelle.
+        before: None,
     });
     let rules = playing(&facts.rules);
     let named = |id| facts.rules.iter().find(|r| r.id == id).map(|r| r.name.clone());

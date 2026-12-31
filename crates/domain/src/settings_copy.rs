@@ -7,7 +7,7 @@ use crate::bot::review::ReviewEvery;
 use crate::languages::Languages;
 use crate::organisation::Organisation;
 use crate::pause::Pauses;
-use crate::routing::Routing;
+use crate::routing::{FollowUps, Routing};
 use crate::service_settings::{Everyday, Lasting, Reminders, SessionRule};
 use crate::signature::Signatures;
 use crate::time_zone::TimeZone;
@@ -24,6 +24,7 @@ pub struct SettingsCopy {
     pub organisation: Option<Organisation>,
     pub signatures: Signatures,
     pub routing: Routing,
+    pub follow_ups: FollowUps,
     pub everyday: Everyday,
     pub reminders: Reminders,
     pub pauses: Pauses,

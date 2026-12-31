@@ -863,6 +863,10 @@ CREATE TABLE service_settings (
   -- illisible ; lue ainsi en base, celle d'origine vaut. Journal : jamais la valeur.
   accent_version     bigint NOT NULL DEFAULT 0,
   accent             text,                           -- `#rrggbb`, en minuscules
+  -- Logo de l'organisation (migration 0199, P2-T35b) : la copie faite par `render`, prise dans `article_images` au moment du choix, sans lien avec
+  -- elle. Sa version fait son adresse, `/logo/{version}`. NULL : aucun. Jamais dans le fichier des réglages.
+  logo_version       bigint NOT NULL DEFAULT 0,
+  logo               bytea,                          -- PNG, 512 Kio au plus
   -- Ce que le public trouve (migrations 0155 et 0157, P2-T37a). Version 0 : jamais enregistré, la configuration du serveur vaut.
   -- Journal : `help_center` ou `contact_form`, état avant et après, et le nom de ce qui change (`mailbox`, `sites`, `disposable`), jamais un site ni un domaine.
   help_version       bigint NOT NULL DEFAULT 0,
@@ -883,6 +887,7 @@ CREATE TABLE service_settings (
   links_version      bigint NOT NULL DEFAULT 0,
   allowed_links      text[],                         -- « hôte/début-de-chemin », 50 au plus ; NULL avec la version 0
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
+  follow_up_same_person boolean NOT NULL DEFAULT true, -- la suite d'une demande fermée revient à qui la suivait (0198, P1-T24)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.
   org_version        bigint NOT NULL DEFAULT 0,

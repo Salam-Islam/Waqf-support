@@ -52,7 +52,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-pAr+12rPt2Gi3uu1on6UQraAJmkXq5/WZpuy5+g8TanbdyiHYnQ1ZrxTckLB4R9c",
+        integrity: "sha384-LlPSUWm8jWt2/GOUJNXHZHRpDDutZUknXjngn1RsMsYyfGrZ9kdIcCP0lrKytsLG",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -123,6 +123,13 @@ pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
+/// Envoi du logo (P2-T35b), seul sur « Organisation ».
+pub(crate) const LOGO_SCRIPT: Asset = Asset {
+    name: "waqf-logo.js",
+    integrity: "sha384-nTRhtBQh7B5DSCd/OFd09iJiKANli28aMjchPICu3cxHiAdKFGutLPX54fsB/DE+",
+    body: include_bytes!("../static/waqf-logo.js"),
+};
+
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
 pub(crate) const HOME_SCRIPT: Asset = Asset {
     name: "waqf-accueil.js",
@@ -134,7 +141,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-UTOw05m5agzKeNjSV0UFh5wQ/X70OHfLy5dxZ4bEk3fsGpbbHmUu3NJrOKhHPtXK",
+    integrity: "sha384-0enkqR1GCt2npqHD0t7z/ErGrM3YCFRIBo6AR1h3Tn2mGU/gmbVPRfHEq39V6tSU",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -150,7 +157,7 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-bBfTa4F7D+6xiIYezqNezS8fEBO7odeuLDyZ5GuDKKLv7qcYygKG1mKHUH5ioVrf",
+    integrity: "sha384-fqUIN7zi05Ri4YTtFhLJZO+4/6bqREbIBLbaNliZWcROx6jFuqw3/01VIr2i+KWP",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 
@@ -285,6 +292,7 @@ fn file_of(file: &str) -> Response {
             &SHAPES_SCRIPT,
             &GROUP_SCRIPT,
             &HOME_SCRIPT,
+            &LOGO_SCRIPT,
             &SITE_SCRIPT,
             &RIGHTS_SCRIPT,
         ])

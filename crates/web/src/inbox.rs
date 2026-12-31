@@ -40,6 +40,8 @@ pub(crate) struct Row {
     /// Date et heure UTC complètes (infobulle), puis ISO 8601 pour l'attribut `datetime`.
     pub(crate) updated: String,
     pub(crate) datetime: Option<String>,
+    /// Le collègue absent qui a cette demande (P1-T24).
+    pub(crate) absent: Option<String>,
     /// Marques d'exception écrites en mots : (variante de style, clé de traduction).
     pub(crate) marks: Vec<(&'static str, &'static str)>,
     /// Signes de la file (P1-T21b) : priorité haute ou urgente (clé du texte lu par les lecteurs d'écran), réponse prête.
@@ -114,6 +116,7 @@ impl Row {
             when_date: row.updated.get(..10).unwrap_or_default().to_owned(),
             datetime: iso_minute(&row.updated),
             updated: row.updated,
+            absent: row.absent.then(|| neutralize_bidi(row.assignee.as_deref().unwrap_or_default())),
             marks: marks.into_iter().flatten().collect(),
             priority,
             ready: row.reply_ready,
@@ -277,6 +280,7 @@ fn assignee_label(assignee: AssigneeFilter) -> Option<&'static str> {
     match assignee {
         AssigneeFilter::Me => Some("filter-assignee-me"),
         AssigneeFilter::Unassigned => Some("details-unassigned"),
+        AssigneeFilter::Away => Some("filter-assignee-away"),
         AssigneeFilter::Agent(_) => None,
     }
 }
@@ -497,6 +501,9 @@ pub(crate) struct Screen {
     pub(crate) tabs: Vec<NavView>,
     /// « En retard », en tête de la liste dès qu'il y en a ; sinon avec les autres vues.
     pub(crate) late: Option<NavView>,
+    /// Demandes à traiter d'un collègue absent (P1-T24) : leur nombre et si la liste les montre déjà. `None` : aucune, ou un
+    /// lecteur, qui ne peut pas les reprendre.
+    pub(crate) absent: Option<(String, bool)>,
     /// Vues de « Trier et filtrer » : sans entrée dans la navigation ni onglet.
     pub(crate) others: Vec<NavView>,
     pub(crate) rows: Vec<Row>,
@@ -657,6 +664,10 @@ pub(crate) async fn load_screen(
     let tabs = view.tabs().into_iter().flatten().zip(["tab-open", "tab-pending", "tab-snoozed"]);
     let tabs: Vec<NavView> = tabs.map(|(v, label)| NavView { label: label.to_owned(), ..link(v) }).collect();
     let late = (counts.late > 0).then(|| link(InboxView::Late));
+    let absent = (counts.absent > 0 && domain::authz::can_assign(principal).is_ok()).then(|| {
+        let here = view == InboxView::Open && filters.assignee == Some(AssigneeFilter::Away);
+        (domain::inbox::count_label(counts.absent), here)
+    });
     let mut others = vec![InboxView::Late, InboxView::Soon, InboxView::Resolved, InboxView::Spam];
     others.retain(|v| late.is_none() || *v != InboxView::Late);
     let heading = if tabs.is_empty() { view } else { view.place() };
@@ -686,6 +697,7 @@ pub(crate) async fn load_screen(
         heading: format!("view-{}", heading.as_str()),
         tabs,
         late,
+        absent,
         others: others.into_iter().map(link).collect(),
         rows,
         next,
@@ -749,7 +761,10 @@ impl Screen {
             all.assignee.and_then(|a| assignee_label(a).map(|key| tr.msg(key)).or(self.assignee_name.clone()));
         if !self.priority_options.is_empty() {
             let chosen = all.assignee.map(AssigneeFilter::param);
-            let fixed = AssigneeFilter::FIXED.into_iter().filter_map(|a| Some((a.param(), tr.msg(assignee_label(a)?))));
+            // Seul, personne d'autre ne peut être absent : ce choix ne s'offre pas.
+            let alone = self.agents.is_empty() && all.assignee != Some(AssigneeFilter::Away);
+            let fixed = AssigneeFilter::FIXED.into_iter().filter(|a| *a != AssigneeFilter::Away || !alone);
+            let fixed = fixed.filter_map(|a| Some((a.param(), tr.msg(assignee_label(a)?))));
             let named = self.agents.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name)));
             let mut options: Vec<(String, String)> = fixed.chain(named).collect();
             // Le choix en cours reste offert même s'il n'est plus assignable (compte désactivé) ou si c'est moi.

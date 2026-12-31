@@ -22,7 +22,7 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 /// Routes servies sans session, et rien d'autre. En ajouter une se décide (SECURITY §3), une par une.
-const PUBLIC: [&str; 39] = [
+const PUBLIC: [&str; 40] = [
     "GET /",
     // Démonstration du site d'essai (P5-T4d) : 404 sans le bot d'exemple, comme ici.
     "GET /demo",
@@ -35,6 +35,8 @@ const PUBLIC: [&str; 39] = [
     "GET /sw.js",
     // Centre d'aide public (P4-T2a) : 404 tant que `help_center = "off"`, comme ici.
     "GET /media/{id}",
+    // Logo de l'organisation (P2-T35b) : le seul en service ; 404 sans logo, comme ici.
+    "GET /logo/{version}",
     // Politique de confidentialité (P2-T34) : 404 tant que l'association n'est pas remplie.
     "GET /privacy/{lang}",
     "GET /readyz",
@@ -78,7 +80,8 @@ const PUBLIC: [&str; 39] = [
 const RECOVERY: [&str; 3] = ["GET /passkeys/new", "POST /passkeys/new/options", "POST /passkeys/new/passkey"];
 
 /// Routes que seule la page appelle d'elle-même : leur refus ne change pas la page.
-const BACKGROUND: [&str; 3] = ["GET /events", "GET /kb/images/{id}", "POST /c/{number}/presence"];
+const BACKGROUND: [&str; 4] =
+    ["GET /events", "GET /admin/organisation/logo/{id}", "GET /kb/images/{id}", "POST /c/{number}/presence"];
 
 fn app(pool: &PgPool) -> R<Router> {
     let settings = Settings {

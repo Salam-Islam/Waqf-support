@@ -12,7 +12,7 @@ use std::time::Duration;
 use domain::limits;
 use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SentMessageId, SourceError, UidValidity};
 use domain::ports::{InboundMailSource, MailboxArchive, MailboxListing, SentDeposit, SentLookup};
-use mail::imap::tls_with_roots;
+use mail::imap::{Folder, FolderRole, tls_with_roots};
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -61,6 +61,8 @@ struct Mailbox {
     /// Recherches demandées, et commandes qui changent la boîte, sans leur étiquette.
     searched: Vec<String>,
     changes: Vec<String>,
+    /// `LOGIN` est refusé par `NO`.
+    refused_login: bool,
 }
 
 /// Ce que fait le serveur d'une commande `IDLE`.
@@ -185,7 +187,7 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
                 if let Ok(mut m) = mailbox.lock() {
                     m.logins += 1;
                 }
-                (String::new(), true)
+                (String::new(), !mailbox.lock().is_ok_and(|m| m.refused_login))
             }
             Some("LIST") => match mailbox.lock().map(|m| m.list).unwrap_or_default() {
                 "" => return,
@@ -750,4 +752,45 @@ async fn ac_p2_t16_nothing_moves_when_unsure() -> R<()> {
     source.archive(seven, &uids).await?;
     assert_eq!(server.lock().map_err(|_| "verrou")?.logins, logins);
     Ok(())
+}
+
+/// P2-T38b : l'essai rend les dossiers qui s'ouvrent, avec ce que le serveur en dit, sans rien lire ; un mot de passe refusé,
+/// une boîte fermée et une coupure restent distincts.
+#[tokio::test]
+async fn ac_p2_t38_reception_try_out_reads_the_folders() -> R<()> {
+    let list = "* LIST () \"/\" INBOX\r\n* LIST (\\Noselect) \"/\" Archives\r\n* LIST (\\Junk) \"/\" Spam\r\n\
+                * LIST (\\HasNoChildren \\Sent) \"/\" Envoyes\r\n";
+    let folder = |name: &str, role| Folder { name: name.to_owned(), role };
+    let (mut source, _) = serve("essai-ok", Mailbox { list, ..mailbox([11], &[], &[]) }).await?;
+    let want =
+        vec![folder("INBOX", None), folder("Spam", Some(FolderRole::Junk)), folder("Envoyes", Some(FolderRole::Sent))];
+    assert_eq!(source.try_out().await, Ok(want));
+    for (test, server, error) in [
+        ("essai-mdp", Mailbox { refused_login: true, list, ..Mailbox::default() }, SourceError::AuthFailed),
+        ("essai-ferme", Mailbox { refused_folder: true, list, ..Mailbox::default() }, SourceError::FolderMissing),
+        ("essai-coupe", Mailbox::default(), SourceError::Unavailable),
+    ] {
+        let (mut source, _) = serve(test, server).await?;
+        assert_eq!(source.try_out().await, Err(error), "{test}");
+    }
+    Ok(())
+}
+
+/// AC-ADMIN-5-1 : un dossier accentué ou arabe se lit ; un nom mal codé reste tel quel.
+#[test]
+fn ac_p2_t38_folder_names_are_readable() {
+    for (name, shown) in [
+        ("INBOX", "INBOX"),
+        ("Envoy&AOk-s", "Envoyés"),
+        ("&BicGRAZFBjEGMwZE-", "ا\u{644}\u{645}\u{631}\u{633}\u{644}"),
+        ("&ZeVnLIqe-/&U,BTFw-", "日本語/台北"),
+        ("A&-B &- C", "A&B & C"),
+        ("&2D3eAA-", "😀"),
+        ("&A+A-", "Ϡ"),
+        ("Reste & seul", "Reste & seul"),
+        ("&*-", "&*-"),
+        ("&2D0-", "&2D0-"),
+    ] {
+        assert_eq!(mail::imap::readable(name), shown, "{name}");
+    }
 }

@@ -24,8 +24,10 @@ use store::inbound::{self, InboundError};
 use store::service_settings::{Overview, overview, updates};
 
 use crate::admin_bot_rules::{delay, in_force, second_key};
+use crate::admin_mailboxes;
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
+use crate::admin_team::owner_warning;
 use crate::admin_updates::{mode_key, still_waiting};
 use crate::bot_page::{Source, today};
 use crate::first_setup;
@@ -58,6 +60,8 @@ struct HomePage<'a> {
     too_long: bool,
     topics: Vec<Topic>,
     version: Version,
+    /// Avertissement G13, pour qui gère l'équipe.
+    owner_warning: Option<&'static str>,
 }
 
 /// Une de ces pages au moins s'ouvre pour cette personne.
@@ -90,12 +94,16 @@ struct Read {
     profile: Option<Profile>,
     /// Sites que les réponses et le bot peuvent citer.
     links: usize,
+    /// Boîtes mail en service.
+    mailboxes: usize,
     /// Durée des connexions.
     sessions: SessionRule,
     /// Mises à jour : le choix, et la version qui attend.
     updates: (UpdateMode, Option<Waiting>),
     /// État des brouillons de l'IA, en clé de traduction.
     ai: &'static str,
+    /// Avertissement G13, pour qui gère l'équipe.
+    owner_warning: Option<&'static str>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -128,9 +136,15 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         (updates::rule(&mut conn).await?.0.mode(), still_waiting(updates::seen(&mut conn).await?, &state.version));
     let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
     let links = state.links(&mut conn).await?.entries().len();
+    let owner_warning = match can_manage_team(principal) {
+        Ok(cap) => owner_warning(store::team::owners(&mut conn, &cap).await.map_err(RepoError::from)?),
+        Err(_) => None,
+    };
     drop(conn);
     Ok(Read {
+        owner_warning,
         links,
+        mailboxes: admin_mailboxes::in_use(state).await?,
         settings,
         overview: overview(&state.pool).await?,
         unprocessed,
@@ -226,12 +240,14 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let updates = waiting
         .map_or_else(|| tr.msg(&mode_key(mode)), |waiting| tr.with("updates-waiting", waiting.release.to_string()));
     let colour = tr.accent().map_or_else(|| tr.msg("org-accent-original"), |sheet| sheet.colour);
+    let logo = if tr.logo().is_some() { "org-logo-on" } else { "org-logo-none" };
     let groups = [
         (
             "hub-organisation",
             vec![
                 link(can_change_sensitive_settings(principal).is_ok(), first_setup::PATH, "start-title", guide),
                 link(everyday, "/admin/organisation#nom-outil", "tool-name", neutralize_bidi(&tr.app_name())),
+                link(everyday, "/admin/organisation#logo", "org-logo", tr.msg(logo)),
                 link(everyday, "/admin/organisation#couleur", "org-accent", colour),
                 link(everyday, "/admin/organisation#langues", "org-languages", offered.join(" · ")),
                 link(everyday, "/admin/organisation#fuseau", "org-zone", read.zone.spoken()),
@@ -277,6 +293,12 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         (
             "hub-emails",
             vec![
+                link(
+                    everyday,
+                    admin_mailboxes::PATH,
+                    "mailboxes-title",
+                    active(i64::try_from(read.mailboxes).unwrap_or(i64::MAX)),
+                ),
                 link(everyday, "/admin/sending", "sending-title", tr.msg(sending)),
                 link(
                     everyday,
@@ -356,7 +378,8 @@ pub(crate) async fn page(
             topics = matching(topics, words);
         }
         let found = words.is_some().then(|| topics.iter().map(|topic| topic.items.len()).sum());
-        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics, version: state.version.clone() })
+        let (version, owner_warning) = (state.version.clone(), read.owner_warning);
+        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics, version, owner_warning })
     })
     .await
 }

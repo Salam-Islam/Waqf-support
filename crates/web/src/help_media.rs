@@ -40,7 +40,7 @@ use crate::bot_page::Source;
 use crate::client_ip::{client_ip, ip_hash, ip_prefix_hash};
 use crate::contact_page::{HomeEntries, Products};
 use crate::frame::OwnPolicy;
-use crate::help_public::{Cache, Rendered};
+use crate::help_public::{Cache, Online, Rendered};
 use crate::help_shelf::Lists;
 use crate::rate_limit::{RateLimiter, Verdict};
 use crate::{AppState, HelpCenter, no_store, session};
@@ -63,6 +63,8 @@ pub(crate) struct Help {
     pub(crate) cache: Arc<Rendered>,
     /// Accueils, collections et plan du site, gardés `HELP_LISTS_KEPT`.
     pub(crate) lists: Lists,
+    /// Langues qui ont un article en ligne, pour la page « introuvable », gardées autant.
+    pub(crate) online: Cache<(), (Timestamp, Online)>,
     /// Ce que montre l'accueil du cadre, dans chaque langue, gardé autant.
     pub(crate) homes: Cache<Locale, (Timestamp, Arc<HomeEntries>)>,
     /// Produits que propose le formulaire, dans chaque langue, gardés autant.
@@ -90,6 +92,7 @@ impl Help {
             feedback: Gate { ips: RateLimiter::feedback(), networks: RateLimiter::feedback_prefix() },
             cache: Arc::new(Cache::new(|page| page.html.as_str().len())),
             lists: Cache::new(|(_, page)| page.body.len()),
+            online: Cache::new(|_| 0),
             // Une entrée par langue de l'outil : le nombre suffit.
             homes: Cache::new(|_| 0),
             products: Cache::new(|_| 0),
@@ -320,6 +323,23 @@ async fn public_image(
     Ok(png.and_then(|png| picture(png, place)).map(|picture| cached(headers, &tag, picture)))
 }
 
+/// Une image publique qui ne dépend ni du centre d'aide ni du bot (le logo, P2-T35b) : mêmes limites, mêmes places.
+pub(crate) async fn public_png<E: fmt::Display + Send + 'static>(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Peer,
+    tag: &str,
+    read: impl for<'a> FnOnce(&'a mut PgConnection) -> BoxFuture<'a, Result<Option<Vec<u8>>, E>> + Send + 'static,
+) -> Result<Option<Response>, StatusCode> {
+    let network = state.help.images.hit(state, headers, peer)?;
+    if known(headers, tag) {
+        return Ok(Some(cached(headers, tag, ())));
+    }
+    let place = state.help.sending.place(network).await?;
+    let png = state.help.read(&state.pool, read).await?;
+    Ok(png.and_then(|png| picture(png, place)).map(|picture| cached(headers, tag, picture)))
+}
+
 async fn draft_image(
     state: &AppState,
     headers: &HeaderMap,
@@ -338,7 +358,7 @@ async fn draft_image(
 }
 
 /// Une image enfermée, comme la copie d'une pièce jointe (`attachment`) ; seul un PNG part.
-fn picture(png: Vec<u8>, place: impl Send + 'static) -> Option<Response> {
+pub(crate) fn picture(png: Vec<u8>, place: impl Send + 'static) -> Option<Response> {
     if FileKind::sniff(&png) != FileKind::Png {
         failed(&"la copie rangée n'est pas un PNG");
         return None;

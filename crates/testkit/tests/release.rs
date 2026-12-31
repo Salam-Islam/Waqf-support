@@ -179,7 +179,7 @@ fn ac_p2_t22k_release_copies_deploys_and_proves() -> TestResult {
     // Ce que lit `waqf rollback` (P2-T54a) : version remplacée, ses fichiers, version livrée ; et la liste des versions.
     let noted = fs::read_to_string(sandbox.0.join("server/srv/waqf/state/previous"))?;
     let copy_name = copy.file_name().ok_or("nom")?.to_string_lossy();
-    assert_eq!(noted, format!("{OLD} {copy_name} {DIGEST}\n"));
+    assert_eq!(noted, format!("{OLD} {copy_name} {DIGEST} -\n"));
     assert_eq!(fs::read_to_string(sandbox.target().join("VERSIONS.md"))?, "# Versions\n");
     // La sortie reste lisible sur le serveur si la connexion est coupée.
     assert!(fs::read_to_string(sandbox.0.join("server/srv/waqf/stack.log"))?.contains("LIVRÉ : "));
@@ -272,6 +272,25 @@ fn ac_p2_t22k_release_never_announces_a_failure_as_done() -> TestResult {
         assert_eq!(out.status.code(), Some(2), "{key} : {said}");
         let failed: Vec<&str> = said.lines().filter(|l| l.contains("ÉCHEC")).collect();
         assert!(matches!(failed.as_slice(), [one] if one.contains(proof)), "{key} : {said}");
+    }
+    Ok(())
+}
+
+/// La sauvegarde promise pour un retour est celle que `deploy.sh` a notée pour la version remplacée, jamais celle d'une autre.
+#[test]
+fn ac_p2_t54_release_keeps_the_backup_noted_for_the_replaced_version() -> TestResult {
+    let backup = "avant-migration-20270101T000000Z.dump";
+    for (name, replaced, expected) in [
+        ("bonne", format!("{OLD} 190 {backup}\n"), backup),
+        ("autre", format!("{DIGEST} 190 {backup}\n"), "-"),
+        ("rien", String::new(), "-"),
+    ] {
+        let sandbox = Sandbox::new(name)?;
+        let state = sandbox.0.join("server/srv/waqf/state");
+        fs::write(state.join("replaced"), replaced)?;
+        assert!(sandbox.run(&[])?.status.success(), "{name}");
+        let previous = fs::read_to_string(state.join("previous"))?;
+        assert_eq!(previous.split_whitespace().nth(3), Some(expected), "{name}");
     }
     Ok(())
 }

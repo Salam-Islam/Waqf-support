@@ -72,7 +72,17 @@ fn app_linked(
     pool: &PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     form: bool,
+    how: (web::Options, AllowedLinks),
+) -> R<Router> {
+    app_sharing(pool, clock, form, how, web::Shared::default())
+}
+
+fn app_sharing(
+    pool: &PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    form: bool,
     (options, allowed_links): (web::Options, AllowedLinks),
+    shared: web::Shared,
 ) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
@@ -95,16 +105,23 @@ fn app_linked(
     );
     let options = web::Options { contact_form: form.then_some(desk), ..options };
     let tasks = Arc::new(Healthy);
-    Ok(web::router_with_tasks(settings, pool.clone(), clock, tasks, web::Shared::default(), options)?)
+    Ok(web::router_with_tasks(settings, pool.clone(), clock, tasks, shared, options)?)
 }
 
 /// L'application telle qu'en service : `app_rw`, et `app_ro` pour le journal d'audit.
 async fn in_service(pool: &PgPool) -> R<Router> {
+    in_service_with(pool, web::Shared::default()).await
+}
+
+async fn in_service_with(pool: &PgPool, shared: web::Shared) -> R<Router> {
     let as_role = async |role: &'static str| {
         let options = pool.connect_options().as_ref().clone().options([("role", role)]);
         sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(options).await
     };
-    app(&as_role("app_rw").await?, Some(as_role("app_ro").await?))
+    let options =
+        web::Options { bot: BotSource::Live, reports: Some(as_role("app_ro").await?), ..web::Options::default() };
+    let how = (options, AllowedLinks::default());
+    app_sharing(&as_role("app_rw").await?, Arc::new(web::SystemClock), true, how, shared)
 }
 
 async fn get(app: &Router, uri: &str) -> R<(StatusCode, String)> {
@@ -493,6 +510,15 @@ async fn ac_p5_t15_image_shown_with_the_running_bot() -> R {
     let app = in_service(&plain).await?;
     assert_eq!(allows(&head(&app, BOT).await?)?, "img-src data:");
     assert_eq!(head(&app, &uri).await?.status, StatusCode::NOT_FOUND, "aucun bloc ne la montre");
+    // Le logo de l'organisation (P2-T35b), lui aussi servi par l'outil.
+    sqlx::query("UPDATE service_settings SET logo = 'x', logo_version = 1").execute(&plain).await?;
+    let live = store::service_settings::Live::new(domain::service_settings::ServiceSettings::default());
+    live.reload(&plain).await?;
+    let shared = web::Shared { service: Some(live), ..web::Shared::default() };
+    let app = in_service_with(&plain, shared).await?;
+    assert_eq!(allows(&head(&app, BOT).await?)?, "img-src 'self' data:");
+    let html = get(&app, BOT).await?.1;
+    assert!(html.contains(r#"<img class="logo" src="/logo/1" alt="">"#), "{html}");
 
     let shows = testkit::bot::image(&[Locale::parse("fr")?], IMAGE, "Écran d'accueil", 3)?;
     let start = BlockKind::Start { next: Some(BlockId::new(2)?) };

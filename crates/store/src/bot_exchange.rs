@@ -21,7 +21,7 @@ use sqlx::{Connection, PgConnection};
 use crate::bot::{self, BotStoreError, Live};
 use crate::bot_key::{self, BotKey};
 use crate::bot_live::{locked, record};
-use crate::bot_review::content_of;
+use crate::bot_review::{content_of, record_digest};
 use crate::responses::{self, Editor, Response, ResponseState, ResponsesError};
 use crate::sessions::ReauthPurpose;
 
@@ -138,8 +138,8 @@ pub async fn import(
 
 /// Réponses que cite cette version. Illisible, elle n'en cite aucune : aucune réponse n'est alors modifiée.
 async fn cited_by(tx: &mut PgConnection, version: u64) -> Result<Vec<ResponseId>, BotStoreError> {
-    let (_, texts, _) = version_at(tx, version).await?.ok_or(BotStoreError::Corrupt)?;
-    let read = bot_format::read_graph_for_compare(texts.as_bytes());
+    let (_, row) = version_at(tx, version).await?.ok_or(BotStoreError::Corrupt)?;
+    let read = bot_format::read_graph_for_compare(row.texts.as_bytes());
     Ok(read.map(|(_, cited, _)| cited.into_iter().map(|(id, _)| id).collect()).unwrap_or_default())
 }
 
@@ -259,13 +259,11 @@ pub async fn export(
             (bytes, Vec::new())
         }
         ExportOf::Version(version) => {
-            let (languages, texts, content) = version_at(&mut tx, version).await?.ok_or(BotStoreError::NoVersion)?;
-            let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
-            if content_of(&codes, texts.as_bytes()).as_bytes().as_slice() != content.as_slice() {
+            let (number, row) = version_at(&mut tx, version).await?.ok_or(BotStoreError::NoVersion)?;
+            if !row.intact(number) {
                 return Err(BotStoreError::Corrupt);
             }
-            let number = i64::try_from(version).map_err(|_| BotStoreError::NoVersion)?;
-            (texts.into_bytes(), vec![("version", AuditValue::Int(number))])
+            (row.texts.into_bytes(), vec![("version", AuditValue::Int(number))])
         }
     };
     record(&mut tx, AuditActor::Agent(admin.agent()), "bot.exported", details).await?;
@@ -303,20 +301,40 @@ pub(crate) async fn with_library(tx: &mut PgConnection, draft: GraphDraft) -> Re
     GraphExchange::new(draft, cited.chain(missing).collect()).map_err(|_| BotStoreError::Corrupt)
 }
 
-/// Langues, textes et empreinte du contenu d'une version ; `Redacted` si elle est caviardée.
-async fn version_at(
-    tx: &mut PgConnection,
-    version: u64,
-) -> Result<Option<(Vec<String>, String, Vec<u8>)>, BotStoreError> {
+/// Une version telle qu'en base.
+#[derive(sqlx::FromRow)]
+struct Row {
+    origin: String,
+    languages: Vec<String>,
+    texts: String,
+    note: String,
+    content_digest: Vec<u8>,
+    record_digest: Vec<u8>,
+    redacted: bool,
+}
+
+impl Row {
+    /// Les deux empreintes de la ligne correspondent, comme l'historique l'exige pour la montrer.
+    fn intact(&self, number: i64) -> bool {
+        let codes: Vec<&str> = self.languages.iter().map(String::as_str).collect();
+        let content = content_of(&codes, self.texts.as_bytes());
+        content.as_bytes().as_slice() == self.content_digest
+            && record_digest(number, &self.origin, &content, &self.note).as_slice() == self.record_digest
+    }
+}
+
+/// `Redacted` si la version est caviardée.
+async fn version_at(tx: &mut PgConnection, version: u64) -> Result<Option<(i64, Row)>, BotStoreError> {
     let number = i64::try_from(version).map_err(|_| BotStoreError::NoVersion)?;
-    let row: Option<(Vec<String>, String, Vec<u8>, bool)> = sqlx::query_as(
-        "SELECT languages, texts, content_digest, redacted_at IS NOT NULL FROM bot_versions WHERE number = $1",
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT origin, languages, texts, note, content_digest, record_digest, redacted_at IS NOT NULL AS redacted
+         FROM bot_versions WHERE number = $1",
     )
     .bind(number)
     .fetch_optional(tx)
     .await?;
     match row {
-        Some((.., true)) => Err(BotStoreError::Redacted),
-        row => Ok(row.map(|(languages, texts, content, _)| (languages, texts, content))),
+        Some(row) if row.redacted => Err(BotStoreError::Redacted),
+        row => Ok(row.map(|row| (number, row))),
     }
 }

@@ -20,6 +20,7 @@ use store::conversation::RepoError;
 use store::send::{self, MailboxSmtp};
 
 use crate::outbox::{Outcome, send_capability};
+use crate::send_log::{self, Kind};
 
 /// Quand la borne horaire des accusés a été signalée (microsecondes UTC, 0 : jamais), en mémoire seulement : un afflux
 /// n'écrit pas une alerte par email.
@@ -117,7 +118,7 @@ where
         prepare(&claimed, link.as_deref(), signer, prefix, &tool, now)
     };
     let Some(mail) = composed else {
-        tracing::warn!("accusé de réception abandonné : composition impossible");
+        tracing::warn!(outbox_id = %claimed.claimed.outbox_id, "accusé de réception abandonné : composition impossible");
         ack::finish(pool, &cap, &claimed, Some(("compose_failed", None)), now).await?;
         return Ok(Outcome::Failed);
     };
@@ -128,14 +129,12 @@ where
     };
     let opened = traced
         .map_err(|error| {
-            tracing::error!(%error, "trace de remise non écrite : accusé non envoyé, nouvel essai plus tard");
+            tracing::error!(%error, outbox_id = %claimed.claimed.outbox_id, "trace de remise non écrite : accusé non envoyé, nouvel essai plus tard");
             SendFailure::Network
         })
         .and_then(|()| open(&claimed.mailbox));
-    let sent = match opened {
-        Ok(sender) => sender.send(&mail).await,
-        Err(failure) => Err(failure),
-    };
+    let (id, attempts) = (&claimed.claimed.outbox_id, claimed.claimed.attempts);
+    let sent = send_log::deliver(Kind::Ack, id, attempts, opened, &mail).await;
     // L'envoi peut durer des minutes : l'issue et la reprise partent de sa fin.
     let now = clock.now();
     let Err(failure) = sent else {
@@ -151,7 +150,6 @@ where
     } else {
         failure.retry_after(claimed.claimed.attempts)
     };
-    tracing::warn!(code = %code, attempts = claimed.claimed.attempts, "envoi d'un accusé de réception échoué");
     ack::finish(pool, &cap, &claimed, Some((&code, retry)), now).await?;
     if matches!(failure, SendFailure::Auth { .. }) {
         crate::outbox::password_refused(pool, &claimed.mailbox.address, failure, now).await?;

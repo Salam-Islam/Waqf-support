@@ -31,6 +31,9 @@
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
 {%- endif %}
 </form>
+{%- if let Some(s) = service %}
+{% include "admin_ai_service.html" %}
+{%- endif %}
 {%- if let Some(c) = cards %}
 <h2 id="fiches">{{ tr.msg("ai-cards") }}</h2>
 <p>{{ tr.with("ai-cards-known", c.known) }}{% if c.known == 0 && c.missing.is_empty() %} {{ tr.msg("ai-cards-write") }}{% endif %}</p>

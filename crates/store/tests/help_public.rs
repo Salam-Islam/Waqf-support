@@ -343,6 +343,18 @@ async fn ac_p4_t2_lists_follow_shelf_order() -> R {
     // Copie de travail corrigée : le titre en ligne reste.
     let from = desk.revision(ids[1]).await?;
     articles::revise(&mut desk.conn, &desk.editor, from, &text("Secret", "secret")?, None, at(0)?).await?;
+    // La période d'un article compte aussi pour les langues en ligne ; un brouillon, jamais.
+    let late = desk.write(Place::Original(first), "en", "e").await?;
+    desk.describe(late, &soon).await?;
+    desk.publish(late, &text("E", "x")?, None).await?;
+    for (micros, live) in [(9, "ar fr"), (10, "ar en fr"), (19, "ar en fr"), (20, "ar fr")] {
+        let codes = help_public::languages(&mut desk.conn, at(micros)?).await?;
+        assert_eq!(codes.iter().map(Locale::to_string).collect::<Vec<_>>().join(" "), live, "{micros}");
+    }
+    sqlx::query("UPDATE articles SET status = 'archived', live_version = NULL WHERE id = $1::uuid")
+        .bind(late.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
     for (lang, only, micros, expected, languages) in [
         ("fr", None, 0, "ecran:A compte:C", "ar fr"),
         ("fr", None, 10, "ecran:AB compte:C", "ar fr"),

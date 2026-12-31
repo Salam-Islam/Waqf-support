@@ -41,6 +41,8 @@ impl Server {
         fs::create_dir_all(this.0.join("bin"))?;
         let bases = this.0.join("bases").display().to_string();
         let log = this.0.join("calls.log").display().to_string();
+        let (cid, stack) = (this.0.join("cid").display().to_string(), root.join("stack").display().to_string());
+        fs::write(this.0.join("cid"), "cid\n")?;
         fs::write(this.0.join("bases"), "waqf service\n")?;
         for name in [NIGHT, BEFORE_UPDATE] {
             fs::write(root.join("backups").join(name), format!("PGDMP {name}"))?;
@@ -61,6 +63,10 @@ impl Server {
             &format!(
                 "echo \"compose $*\" >> '{log}'
                 case \"$*\" in
+                *'up --detach --wait --force-recreate app') grep -qx ancien '{stack}/compose.yaml' 2>/dev/null && echo cid2 > '{cid}' || echo cid > '{cid}' ;;
+                *'run --rm migrate') [ -z \"${{FAKE_HUP:-}}\" ] || pkill -HUP -f '{stack}/waqf rollback' ;;
+                esac
+                case \"$*\" in
                 *readyz) [ \"${{FAKE_BROKEN:-}}\" = \"$(sed -n 's/^waqf //p' '{bases}')\" ] || printf ready ;;
                 *\"${{FAKE_FAIL:-aucune}}\"*) exit 1 ;;
                 esac"
@@ -76,7 +82,12 @@ impl Server {
                 "docker",
                 format!(
                     "case \"$*\" in
-                    ps*) echo cid ;;
+                    ps*) cat '{cid}' ;;
+                    'image inspect'*bbb) echo WAQF_VERSION=1.1.0 ;;
+                    'image inspect'*aaa) echo WAQF_VERSION=1.0.0 ;;
+                    'exec -i '*) [ \"$3\" = \"$(cat '{cid}')\" ] || exit 1 ;;
+                    esac
+                    case \"$*\" in
                     *pg_restore*) [ -z \"${{FAKE_UNREADABLE:-}}\" ] || exit 1; sed -i \"s/^waqf_restauration .*/waqf_restauration $(cut -d' ' -f2)/\" '{bases}' ;;
                     *psql*) q=$(cat); echo \"sql ${{*: -1}} $q\" | tr '\\n' ' ' >> '{log}'; echo >> '{log}'
                       case \"$q\" in
@@ -101,7 +112,7 @@ impl Server {
                     .to_owned(),
             ),
             // Propriétaire et groupe demandent root.
-            ("install", "exec /usr/bin/install -m \"$2\" \"${@: -2}\"".to_owned()),
+            ("install", "[ \"$1\" != -d ] || exec mkdir -p \"${@: -1}\"; exec /usr/bin/install -m \"$2\" \"${@: -2}\"".to_owned()),
             ("df", "echo Avail; echo \"${FAKE_FREE:-9999999}\"".to_owned()),
         ] {
             script(&this.0.join("bin").join(tool), &body)?;
@@ -122,9 +133,14 @@ impl Server {
     }
 
     fn run(&self, args: &[&str], answer: &str, env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
+        let restore = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/restore.sh");
+        self.start(&restore, args, answer, env)
+    }
+
+    fn start(&self, program: &Path, args: &[&str], answer: &str, env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
         let _ = fs::remove_file(self.0.join("calls.log"));
         let mut child = Command::new("bash")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack/restore.sh"))
+            .arg(program)
             .args(args)
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", self.0.join("bin").display()))
@@ -203,6 +219,11 @@ fn ac_p2_t54_restore_checks_then_swaps_and_holds_replies() -> TestResult {
     let said = quiet.run(&[NIGHT], &format!("{DOMAIN}\n"), &[("FAKE_LIVE", "")])?;
     assert_eq!(said.code, Some(0), "{}", said.text);
     assert!(!quiet.root().join("state/send-held").exists());
+    assert!(said.text.contains("rien à rallumer"), "{}", said.text);
+    // Le chemin complet, celui que montre « ls », est accepté.
+    let path = quiet.root().join("backups").join(NIGHT);
+    let said = quiet.run(&[&path.display().to_string()], &format!("{DOMAIN}\n"), &[])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
     Ok(())
 }
 
@@ -251,6 +272,71 @@ fn ac_p2_t54_restore_failure_brings_the_service_back() -> TestResult {
     Ok(())
 }
 
+/// Retour arrière avec sa sauvegarde, du vrai `waqf` au vrai `restore.sh` : base, fichiers et image d'avant posés ensemble, et remis
+/// ensemble à tout échec, même si PostgreSQL a été recréé en chemin.
+#[test]
+fn ac_p2_t54_rollback_with_its_backup_moves_base_files_and_image_together() -> TestResult {
+    let (now, before) = (format!("sha256:{}", "b".repeat(64)), format!("sha256:{}", "a".repeat(64)));
+    let kept = "stack.avant-20270103T085959Z";
+    let noted = format!("{before} {kept} {now} {BEFORE_UPDATE}\n");
+    for (what, fail) in [
+        ("réussi", None),
+        ("coupure", Some(("FAKE_HUP", "1"))),
+        ("sauvegarde", Some(("FAKE_BACKUP", "1"))),
+        ("fichiers", Some(("FAKE_HOOK", "1"))),
+        ("migration", Some(("FAKE_FAIL", "run --rm migrate"))),
+        ("caddy", Some(("FAKE_FAIL", "wait caddy render"))),
+        ("redémarrage", Some(("FAKE_BROKEN", BEFORE_UPDATE))),
+    ] {
+        let server = Server::new(&format!("retour-{what}"))?;
+        let (root, stack) = (server.root(), server.root().join("stack"));
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/stack");
+        fs::copy(scripts.join("waqf"), stack.join("waqf"))?;
+        fs::copy(scripts.join("restore.sh"), stack.join("restore.sh"))?;
+        fs::write(stack.join("compose.yaml"), "neuf\n")?;
+        fs::write(stack.join("VERSIONS.md"), "## 1.1.0 (x)\n\n- **Retour arrière** : impossible, base changée.\n")?;
+        fs::create_dir(root.join(kept))?;
+        fs::write(root.join(kept).join("compose.yaml"), "ancien\n")?;
+        script(&root.join(kept).join("deploy.sh"), "exit 9")?;
+        fs::write(root.join("state/current-digest"), format!("{now}\n"))?;
+        fs::write(root.join("state/previous"), &noted)?;
+        let hook = server.0.join("server/srv/extra-sites");
+        fs::create_dir_all(&hook)?;
+        script(&hook.join("reapply.sh"), "[ \"$(umask)\" = 0022 ] && [ -z \"${FAKE_HOOK:-}\" ]")?;
+
+        let env: Vec<_> = fail.into_iter().collect();
+        let waqf = stack.join("waqf");
+        let said = server.start(&waqf, &["rollback"], "non\n", &env)?;
+        assert!(said.code == Some(1) && said.text.contains("rien n'a été changé"), "{what} : {}", said.text);
+        let copies = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with("stack.avant-");
+        let kept_now = fs::read_dir(&root)?.filter_map(Result::ok).filter(|e| copies(&e.file_name())).count();
+        assert_eq!(kept_now, 1, "{what} : une copie de plus");
+
+        let said = server.start(&waqf, &["rollback"], &format!("{DOMAIN}\n"), &env)?;
+        let state = (server.read("state/current-digest")?, server.read("stack/compose.yaml")?, server.bases()?);
+        if matches!(fail, None | Some(("FAKE_HUP", _))) {
+            // Code 2 : ce faux serveur n'a ni minuterie ni sauvegarde récente.
+            assert!(said.code == Some(2) && said.text.contains("REVENU"), "{what} : {}", said.text);
+            assert_eq!(
+                state,
+                (format!("{before}\n"), "ancien\n".to_owned(), format!("waqf {BEFORE_UPDATE}\n")),
+                "{what}"
+            );
+            let previous = server.read("state/previous")?;
+            assert!(previous.starts_with(&format!("{now} stack.avant-")) && previous.ends_with(" -\n"), "{previous}");
+            let at = |line: &str| said.calls.lines().position(|l| l.contains(line));
+            let steps = [at("RENAME TO waqf_avant"), at("run --rm migrate"), at("up --detach")];
+            assert!(steps.iter().all(Option::is_some) && steps.is_sorted(), "{what} : {}", said.calls);
+        } else {
+            assert_eq!(said.code, Some(1), "{what} : {}", said.text);
+            assert!(said.text.contains("la base d'avant est remise"), "{what} : {}", said.text);
+            assert_eq!(state, (format!("{now}\n"), "neuf\n".to_owned(), "waqf service\n".to_owned()), "{what}");
+            assert_eq!(server.read("state/previous")?, noted, "{what} : le retour doit rester possible");
+        }
+    }
+    Ok(())
+}
+
 /// Machine neuve : base, fichiers, personnes effacées et secrets de l'ancien serveur ; un échec rend les secrets d'ici.
 #[test]
 fn ac_p2_t54_restore_from_another_server() -> TestResult {
@@ -259,8 +345,17 @@ fn ac_p2_t54_restore_from_another_server() -> TestResult {
     let args = ["--from", from.to_str().ok_or("chemin")?];
     fs::write(server.root().join("secrets/reply_key"), "neuve")?;
     fs::write(server.root().join("blobs/erasures.list"), "contact 2 s\ncontact 3 s\n")?;
+    // Mots de passe des boîtes : un déjà posé ici, un absent, et un fichier au nom interdit.
+    fs::create_dir(from.join("secrets/mailboxes"))?;
+    for name in ["mailbox-support", "mailbox-dons", "autre"] {
+        fs::write(from.join("secrets/mailboxes").join(name), "ancien")?;
+    }
+    fs::create_dir(server.root().join("secrets/mailboxes"))?;
+    fs::write(server.root().join("secrets/mailboxes/mailbox-support"), "neuf")?;
     let yes = format!("{DOMAIN}\n");
     let failed = server.run(&args, &yes, &[("FAKE_BROKEN", "ailleurs")])?;
+    assert_eq!(server.read("secrets/mailboxes/mailbox-support")?, "neuf");
+    assert!(!server.root().join("secrets/mailboxes/mailbox-dons").exists());
     assert_eq!(failed.code, Some(1), "{}", failed.text);
     assert_eq!(server.read("secrets/reply_key")?, "neuve");
 
@@ -279,6 +374,10 @@ fn ac_p2_t54_restore_from_another_server() -> TestResult {
     assert_eq!(server.read("blobs/sha256/ab/cd/abcd")?, "email");
     assert_eq!(server.read("blobs/erasures.list")?, "contact 2 s\ncontact 3 s\ncontact 1 s\n");
     assert_eq!(server.read("secrets/reply_key")?, "ancienne");
+    for name in ["mailbox-support", "mailbox-dons"] {
+        assert_eq!(server.read(&format!("secrets/mailboxes/{name}"))?, "ancien", "{name}");
+    }
+    assert_eq!(fs::read_dir(server.root().join("secrets/mailboxes"))?.count(), 2);
     assert!(!server.root().join("secrets/reply_key.avant").exists());
     std::os::unix::fs::symlink("/etc/passwd", from.join("blobs/sha256/lien"))?;
     let said = server.run(&args, &yes, &[])?;

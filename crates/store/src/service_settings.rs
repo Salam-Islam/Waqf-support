@@ -13,7 +13,7 @@ use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::pause::Pauses;
 use domain::public_site::{FormSettings, FormState, HelpCenter};
-use domain::routing::Routing;
+use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{
     AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
 };
@@ -28,6 +28,7 @@ use crate::conversation::RepoError;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
 pub mod copy;
+pub mod logo;
 pub mod updates;
 
 #[derive(Debug, thiserror::Error)]
@@ -134,6 +135,8 @@ pub struct Live {
     tool: Arc<RwLock<(ToolName, i64)>>,
     /// La couleur de l'organisation et sa version.
     accent: Arc<RwLock<(Option<Accent>, i64)>>,
+    /// L'organisation a un logo, et sa version.
+    logo: Arc<RwLock<(bool, i64)>>,
     /// Les langues proposées et leur version.
     languages: Arc<RwLock<(Arc<Languages>, i64)>>,
     site: Arc<RwLock<PublicSite>>,
@@ -155,6 +158,7 @@ impl Live {
             })),
             tool: Arc::default(),
             accent: Arc::default(),
+            logo: Arc::default(),
             languages: Arc::default(),
             site: Arc::default(),
             ground: None,
@@ -238,6 +242,21 @@ impl Live {
         self.accent.read().unwrap_or_else(PoisonError::into_inner).0
     }
 
+    /// La version du logo en service ; `None` : aucun.
+    #[must_use]
+    pub fn logo(&self) -> Option<i64> {
+        let (shown, version) = *self.logo.read().unwrap_or_else(PoisonError::into_inner);
+        shown.then_some(version)
+    }
+
+    /// Comme `publish`, pour le logo.
+    fn publish_logo(&self, shown: bool, version: i64) {
+        let mut current = self.logo.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.1 {
+            *current = (shown, version);
+        }
+    }
+
     /// Comme `publish`, pour la couleur.
     fn publish_accent(&self, new: Option<Accent>, version: i64) {
         let mut current = self.accent.write().unwrap_or_else(PoisonError::into_inner);
@@ -299,6 +318,8 @@ impl Live {
         self.publish_tool(name, version);
         let (colour, version) = accent(pool).await?;
         self.publish_accent(colour, version);
+        let (shown, version) = logo::logo(pool).await?;
+        self.publish_logo(shown, version);
         let (spoken, version) = languages(pool).await?;
         self.publish_languages(spoken, version);
         let loaded = load(pool, &self.server).await?;
@@ -1379,6 +1400,38 @@ pub(crate) async fn write_routing(
     }
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("routing")?))?;
+    details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
+    append_change(tx, agent, details).await?;
+    Ok(Saved::Changed)
+}
+
+/// À qui va la suite d'une demande fermée (P1-T24, quotidien, D17), avec sa ligne au journal. Le même choix n'écrit rien.
+pub async fn save_follow_ups(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    to: FollowUps,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let saved = write_follow_ups(&mut tx, cap.agent(), to).await?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+pub(crate) async fn write_follow_ups(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    to: FollowUps,
+) -> Result<Saved, SaveError> {
+    let changed =
+        sqlx::query("UPDATE service_settings SET follow_up_same_person = $1 WHERE follow_up_same_person <> $1")
+            .bind(to == FollowUps::SamePerson)
+            .execute(&mut **tx)
+            .await?;
+    if changed.rows_affected() == 0 {
+        return Ok(Saved::Unchanged);
+    }
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("follow_ups")?))?;
     details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
     append_change(tx, agent, details).await?;
     Ok(Saved::Changed)

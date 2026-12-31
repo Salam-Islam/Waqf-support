@@ -197,9 +197,9 @@ pub async fn lost(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result
 }
 
 /// Fin d'une ligne rendue par `lost` : résultat inconnu, jamais de renvoi automatique (EMAIL §4.4), dès la première
-/// tentative. Le message passe en échec et la demande revient devant l'équipe, dans la même transaction. Rien si une
-/// issue a été inscrite entre-temps.
-pub async fn finish_lost(pool: &PgPool, cap: CanRecordSend, lost: &Claimed, now: Timestamp) -> Result<(), RepoError> {
+/// tentative. Le message passe en échec et la demande revient devant l'équipe, dans la même transaction. `false`, et
+/// rien de fait, si une issue a été inscrite entre-temps.
+pub async fn finish_lost(pool: &PgPool, cap: CanRecordSend, lost: &Claimed, now: Timestamp) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
     let conversation = lock_conversation(&mut tx, &lost.message_id).await?;
     let ended = sqlx::query(
@@ -218,7 +218,8 @@ pub async fn finish_lost(pool: &PgPool, cap: CanRecordSend, lost: &Claimed, now:
     if ended == 1 {
         record_failed(&mut tx, cap, &conversation, &lost.message_id, now).await?;
     }
-    Ok(tx.commit().await?)
+    tx.commit().await?;
+    Ok(ended == 1)
 }
 
 /// Verrouille la demande du message, avant toute autre ligne : la mise en file et le renvoi prennent les verrous dans ce

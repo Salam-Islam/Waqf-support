@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mise en place du serveur (OPERATIONS §2, « Mise en place du serveur »).
-# À lancer UNE FOIS, sur Debian 13, depuis le compte `debian` : sudo bash setup-server.sh
+# À lancer UNE FOIS, sur Debian 13 ou Ubuntu LTS (24.04, 26.04), depuis le compte `debian` : sudo bash setup-server.sh
 # Idempotent : on peut le relancer sans danger. N'affiche jamais un secret.
 #
 # Ce que le script fait :
@@ -20,7 +20,10 @@ set -euo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "Lancer avec sudo : sudo bash $0" >&2; exit 1; }
 . /etc/os-release
-[[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || { echo "Ce script est prévu pour Debian 13 seulement." >&2; exit 1; }
+case "${ID:-} ${VERSION_ID:-}" in
+"debian 13" | "ubuntu 24.04" | "ubuntu 26.04") ;;
+*) echo "Ce script est prévu pour Debian 13, Ubuntu 24.04 et Ubuntu 26.04." >&2; exit 1 ;;
+esac
 
 # Serveur aux noms d'avant P2-T50d : ce script poserait des unités qui ne trouveraient ni la pile ni la base (sauvegarde
 # de nuit perdue). Il passe d'abord aux noms de ce dossier.
@@ -70,8 +73,10 @@ PermitRootLogin no
 PubkeyAuthentication yes
 AllowUsers $ADMIN deploy
 EOF
+# Ubuntu ne démarre SSH qu'à la première connexion : le dossier que `sshd -t` exige peut manquer, et il n'y a alors rien à recharger.
+install -d -m 755 /run/sshd
 sshd -t
-systemctl reload ssh
+systemctl try-reload-or-restart ssh
 
 echo "== 4/7 Pare-feu (80, 443, SSH : par WireGuard s'il est configuré)"
 bash "$here/waqf-firewall.sh"
@@ -79,7 +84,7 @@ bash "$here/waqf-firewall.sh"
 echo "== 5/7 Docker Engine + compose (dépôt officiel Docker)"
 if ! command -v docker >/dev/null; then
 	install -m 0755 -d /etc/apt/keyrings
-	curl -fsSL https://download.docker.com/linux/debian/gpg -o /tmp/docker.asc
+	curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /tmp/docker.asc
 	# Une seule clé primaire, celle attendue (P2-T22e, audit M2) : une seconde clé ajoutée au fichier serait de confiance
 	# pour apt sans que son empreinte soit lue.
 	keys=$(gpg --show-keys --with-colons /tmp/docker.asc)
@@ -89,7 +94,7 @@ if ! command -v docker >/dev/null; then
 		{ echo "Clé Docker inattendue : $primaries clé(s), empreinte $actual" >&2; exit 1; }
 	gpg --dearmor </tmp/docker.asc >/etc/apt/keyrings/docker.gpg
 	rm -f /tmp/docker.asc
-	echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian $VERSION_CODENAME stable" \
+	echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" \
 		>/etc/apt/sources.list.d/docker.list
 	apt-get update -qq
 	apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
@@ -140,6 +145,8 @@ if ! getent group waqf-secrets >/dev/null; then
 fi
 [[ $(getent group waqf-secrets | cut -d: -f3) == 10999 ]] || { echo "waqf-secrets n'a pas le GID 10999" >&2; exit 1; }
 install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets
+# Mots de passe des boîtes mail, posés un à un par mailbox-secret.sh.
+install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets/mailboxes
 for name in csrf_key db_password db_ro_password ip_hash_key migrator_password superuser_password reply_key; do
 	f=/srv/waqf/secrets/$name
 	if [[ ! -e $f ]]; then

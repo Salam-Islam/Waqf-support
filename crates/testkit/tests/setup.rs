@@ -38,6 +38,7 @@ fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
         "release.sh",
         "rename-stack.sh",
         "set-ro-password.sh",
+        "mailbox-secret.sh",
         "waqf-firewall.sh",
         "waqf",
         "restore.sh",
@@ -369,6 +370,63 @@ fn ac_p2_t18_read_role_password_set_without_showing_it() -> TestResult {
     let untouched = !args.exists();
     let _ = fs::remove_dir_all(&dir);
     assert!(!ok && shown.contains("mal formé") && untouched, "refus sans Docker : {shown}");
+    Ok(())
+}
+
+/// P2-T38c : le mot de passe d'une boîte est tapé deux fois sur le serveur, jamais affiché ni passé à une autre commande ; il
+/// remplace l'ancien d'un seul coup, lisible par le groupe des secrets seulement. Une saisie refusée ne change rien.
+#[test]
+fn ac_p2_t38_mailbox_password_set_without_showing_it() -> TestResult {
+    let script = read("mailbox-secret.sh")?;
+    let warning = "# Ne jamais le lancer avec `bash -x` : la trace afficherait le mot de passe.";
+    assert!(has_line(&script, "set -euo pipefail") && has_line(&script, warning));
+    let dir = std::env::temp_dir().join(format!("waqf-mailbox-secret-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin"))?;
+    fs::create_dir_all(dir.join("secrets"))?;
+    // Faux `chown` : le groupe des secrets n'existe pas ici ; ses arguments sont notés.
+    let log = dir.join("args.log");
+    fs::write(dir.join("bin/chown"), format!("#!/bin/sh\necho \"chown $*\" >> '{}'\n", log.display()))?;
+    fs::set_permissions(dir.join("bin/chown"), fs::Permissions::from_mode(0o755))?;
+    let run = |args: &[&str], typed: &str| -> Result<(bool, String), Box<dyn Error>> {
+        let input = dir.join("typed");
+        fs::write(&input, typed)?;
+        let mut command = Command::new("bash");
+        command.arg(staging().join("mailbox-secret.sh")).args(args).env_clear();
+        command.env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()));
+        let out = command.env("WAQF_SECRETS", dir.join("secrets")).stdin(fs::File::open(&input)?).output()?;
+        let shown = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        Ok((out.status.success(), shown))
+    };
+    let file = dir.join("secrets/mailboxes/mailbox-support");
+    for password in ["un \\ mot de $passe", "le suivant"] {
+        let (ok, shown) = run(&["mailbox-support"], &format!("{password}\n{password}\n"))?;
+        assert!(ok && !shown.contains(password), "{shown}");
+        assert_eq!(fs::read_to_string(&file)?, password);
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o440);
+    }
+    let folder = dir.join("secrets/mailboxes");
+    assert_eq!(fs::metadata(&folder)?.permissions().mode() & 0o777, 0o750);
+    let calls = fs::read_to_string(&log)?;
+    assert!(!calls.contains("suivant") && calls.lines().all(|l| l.starts_with("chown root:waqf-secrets ")), "{calls}");
+    let bad: [(&[&str], &str); 8] = [
+        (&["mailbox-support"], "un\nautre\n"),
+        (&["mailbox-support"], "\n\n"),
+        (&["mailbox-support"], " un\n un\n"),
+        (&["mailbox-support"], "un \nun \n"),
+        (&["mailbox-support"], "un\n"),
+        (&["csrf_key"], "un\nun\n"),
+        (&["mailbox-../csrf_key"], "un\nun\n"),
+        (&[], "un\nun\n"),
+    ];
+    for (args, typed) in bad {
+        let (ok, shown) = run(args, typed)?;
+        assert!(!ok && shown.contains("mailbox-secret.sh : "), "{args:?} {typed:?} : {shown}");
+    }
+    let left = fs::read_dir(&folder)?.count();
+    let kept = fs::read_to_string(&file)?;
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!((left, kept.as_str()), (1, "le suivant"), "rien d'autre, rien de changé");
     Ok(())
 }
 

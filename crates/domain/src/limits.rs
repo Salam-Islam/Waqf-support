@@ -868,6 +868,19 @@ pub const RESPONSE_DIGITS_MAX: usize = 6;
 pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
 /// Formulaire des liens permis (P2-T37c) : autant que l'adresse de la page de confirmation peut en porter.
 pub const LINKS_FORM_MAX_BYTES: usize = 64 * KIB;
+/// Champs lus dans le formulaire d'une boîte mail (P2-T38c) : il en a quinze.
+pub const MAILBOX_FORM_FIELDS_MAX: usize = 20;
+/// Essai d'une boîte (P2-T38b) : réception et envoi ensemble, connexions et mots de passe compris.
+pub const MAILBOX_TEST_TIMEOUT: Duration = Duration::from_secs(45);
+/// Essais de boîtes en même temps ; au-delà, la page demande de recommencer.
+pub const MAILBOX_TESTS_MAX: usize = 1;
+/// Essais d'une même boîte par `MAILBOX_TEST_WINDOW` : un hébergeur bloque un compte après trop de mots de passe refusés.
+pub const MAILBOX_TESTS_PER_WINDOW: u32 = 5;
+pub const MAILBOX_TEST_WINDOW: Duration = Duration::from_mins(15);
+/// Dossiers d'une boîte montrés après un essai.
+pub const MAILBOX_FOLDERS_MAX: usize = 100;
+/// Taille de ce formulaire : ses champs font au plus 255 caractères.
+pub const MAILBOX_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Longueur d'une valeur insérée dans une réponse (prénom, numéro de demande), en caractères, après nettoyage.
 pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 /// Bibliothèque de réponses : titre d'une réponse, en caractères au plus.
@@ -1052,6 +1065,8 @@ pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 pub const BOT_HISTORY_PAGE: usize = 50;
 /// Corps d'un arrêt ou d'une relance du bot (P5-T5c) : un motif et une empreinte.
 pub const BOT_GESTURE_MAX_BYTES: usize = KIB;
+/// Exports du bot préparés ou en téléchargement en même temps (P5-T3g) : chacun tient en mémoire, `BOT_FILE_MAX_BYTES` au plus.
+pub const BOT_EXPORTS_AT_ONCE: usize = 2;
 /// Demande de mise en ligne du bot : une note de 300 caractères, des empreintes, des codes de langue.
 pub const BOT_PUBLISH_MAX_BYTES: usize = 4 * KIB;
 /// Une modification du bot (P5-T7) : le texte d'avant et celui d'après ; assez large pour dire « trop long » à un texte collé.
@@ -1435,6 +1450,10 @@ pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 /// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
 pub const ARTICLE_IMAGE_UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);
 pub const ARTICLE_IMAGE_PURGE_BATCH_MAX: u16 = 100;
+/// Logo de l'organisation (P2-T35b) : le fichier envoyé, puis sa copie PNG, lue par chaque visiteur. Un dessin de 1 000 pixels de
+/// côté y tient ; une photo, non. La copie est recopiée dans le CHECK de la migration 0199.
+pub const LOGO_FILE_MAX_BYTES: usize = 2 * MIB;
+pub const LOGO_MAX_BYTES: usize = 512 * KIB;
 /// Liens et images écartés que le rendu signale à l'auteur, au plus.
 pub const ARTICLE_DROPPED_MAX: usize = 50;
 /// Historique d'un article (P4-T1g) : versions lues par page.

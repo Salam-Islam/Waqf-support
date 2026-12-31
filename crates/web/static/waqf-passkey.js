@@ -1,7 +1,7 @@
 // Enrôlement d'une passkey depuis la page d'invitation (P0-T8a), puis codes de récupération (P0-T8b3b) ; ajout d'une
 // passkey à son compte (page `/passkeys/new`, même formulaire `#enrol`, sans nom), précédé si besoin d'une
 // ré-authentification (formulaire `#reauth`, P0-T8b4c) ; nouveaux codes de récupération (formulaire `#codes`) ;
-// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt, relance et mise en ligne du bot (`#bot-gesture`), import d'un bot (`#bot-import`). Rien n'est injecté en HTML : `textContent` seulement.
+// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt, relance et mise en ligne du bot (`#bot-gesture`), import d'un bot (`#bot-import`), export (`#bot-export`). Rien n'est injecté en HTML : `textContent` seulement.
 // Chargé dans <head> : on attend que la page soit lue, sinon `#enrol` n'existe pas encore.
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("enrol");
@@ -21,6 +21,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const invited = document.getElementById("team-invitations");
   const bot = document.getElementById("bot-gesture");
   const load = document.getElementById("bot-import");
+  const out = document.getElementById("bot-export");
   if (!bot && !load && !form && !reauth && !renew && !owned && !member && !invite && !invited) return;
   const status = document.getElementById("enrol-status");
   let csrf = document.querySelector('meta[name="csrf-token"]').content;
@@ -132,7 +133,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const signing = file;
     const compared = source?.files[0];
     try {
-      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value })).json();
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value, version: (out ?? bot)?.elements.version?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
       for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
       const cred = await navigator.credentials.get({ publicKey });
@@ -162,7 +163,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "";
       if (file) load.querySelector("button").focus();
       // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA, journal).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #settings-bot button, #settings-ai button, #settings-sessions button, #settings-links button, #settings-roles button, #settings-updates button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
+      document.querySelector("#bot-gesture [data-after-reauth] button, #bot-export button, #settings-bot button, #settings-ai button, #settings-ai-service :is(input[type=password], button), #settings-sessions button, #settings-links button, #settings-mailbox button, #settings-roles button, #settings-updates button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -229,7 +230,7 @@ document.addEventListener("DOMContentLoaded", () => {
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
   });
-  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), liens permis (P2-T37c), mises à jour (P2-T52b), profil (P2-T36b), fichier (P2-T42b). Un enregistrement par
+  // Réglages sensibles : ce qui ferme ou supprime (P2-T8a), protections du bot (P5-T17), IA (P6-T5b2d), connexions (P2-T40c), liens permis (P2-T37c), boîtes mail (P2-T38c), mises à jour (P2-T52b), profil (P2-T36b), fichier (P2-T42b). Un enregistrement par
   // confirmation, puis retour à la page.
   const setting = (id, path, read, back = "/admin/settings") => {
     const form = document.getElementById(id);
@@ -243,7 +244,8 @@ document.addEventListener("DOMContentLoaded", () => {
         await post(path, Object.fromEntries(values));
         location.assign(form.dataset.back ?? `${back}?saved=1`);
       } catch (error) {
-        if (error.message === "locked") status.textContent = form.dataset.locked;
+        const own = { locked: form.dataset.locked, key: form.dataset.key }[error.message];
+        if (own) status.textContent = own;
         else explain(error, form.dataset);
         save.disabled = false;
       }
@@ -252,10 +254,12 @@ document.addEventListener("DOMContentLoaded", () => {
   setting("settings-lasting", "/admin/settings/lasting", Number);
   setting("settings-bot", "/admin/settings/bot", String);
   setting("settings-ai", "/admin/ai/confirm", Number, "/admin/ai");
+  setting("settings-ai-service", "/admin/ai/service/confirm", String);
   setting("settings-sessions", "/admin/sessions/confirm", Number, "/admin/sessions");
   setting("settings-links", "/admin/links/confirm", String, "/admin/links");
   setting("settings-roles", "/admin/role-rights/confirm", String);
   setting("settings-updates", "/admin/updates/confirm", String, "/admin/updates");
+  setting("settings-mailbox", "/admin/mailboxes/confirm", String, "/admin/mailboxes");
   setting("settings-profile", "/admin/profiles/confirm", String, "/admin/profiles");
   setting("settings-file", "/admin/settings-file/confirm", String, "/admin/settings-file");
   // Fichier des réglages (P2-T42b) : lu ici, montré par le serveur (avant et après) ; rien n'est enregistré avant la clé.
@@ -319,6 +323,8 @@ document.addEventListener("DOMContentLoaded", () => {
       go.disabled = false;
     }
   });
+  // Le nom que le serveur donne au fichier.
+  const named = (res) => /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition"))?.[1];
   // Un fichier reçu du serveur, remis au navigateur sous ce nom.
   const save = async (res, name) => {
     const file = URL.createObjectURL(await res.blob());
@@ -337,9 +343,8 @@ document.addEventListener("DOMContentLoaded", () => {
     go.disabled = true;
     try {
       const res = await post(location.pathname, { after: Number(new FormData(journal).get("after")) });
-      const [, name] = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition")) ?? [];
       // Écrit au journal, mais coupé en route : à refaire depuis la même ligne.
-      await save(res, name ?? "journal-audit.jsonl").catch(() => {
+      await save(res, named(res) ?? "journal-audit.jsonl").catch(() => {
         throw new Error("cut");
       });
       journal.hidden = true;
@@ -349,6 +354,25 @@ document.addEventListener("DOMContentLoaded", () => {
       const own = { cut: journal.dataset.cut, 423: journal.dataset.busy, 429: journal.dataset.limited }[error.message];
       if (own) status.textContent = own;
       else explain(error, journal.dataset);
+      go.disabled = false;
+    }
+  });
+  // Export du bot (P5-T3g) : les changements en attente ou une version, un fichier par confirmation.
+  out?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const go = out.querySelector("button");
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      const res = await post("/bot/export", { version: out.elements.version.value });
+      await save(res, named(res) ?? "bot.json");
+      out.hidden = true;
+      status.textContent = out.dataset.done;
+      status.focus();
+    } catch (error) {
+      const own = out.dataset[error.message];
+      if (own) status.textContent = own;
+      else explain(error, out.dataset);
       go.disabled = false;
     }
   });

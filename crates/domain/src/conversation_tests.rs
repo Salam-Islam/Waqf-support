@@ -18,7 +18,7 @@ use crate::locale::Locale;
 use crate::reference::{Cell, Kind, TABLE, cell, execute, expected, trigger_of};
 use crate::reply::{ReplyBody, ReplyBodyError};
 use crate::role::Role;
-use crate::routing::Given;
+use crate::routing::{Given, Why};
 use crate::sla::{AutoDelays, auto_due};
 use crate::timestamp::Timestamp;
 use crate::version::Version;
@@ -424,12 +424,20 @@ fn ac_p1_t11_release_only_live_requests() {
 /// P1-T13d : la répartition ne donne qu'une demande ouverte et sans assigné ; elle ne la reprend jamais à quelqu'un.
 #[test]
 fn ac_p1_t13d_routing_only_gives_an_open_unassigned_request() {
-    let route = |n| Command::Route { cap: CanIngest::for_reception_job(), to: Given { agent: agent(n), rule: None } };
+    let route =
+        |n| Command::Route { cap: CanIngest::for_reception_job(), to: Given { agent: agent(n), why: Why::Chance } };
     let decided = decide(&opened(), route(2), t(1)).unwrap();
     assert_eq!(
         (decided.actor(), decided.events()),
         (Actor::System, &[Event::Assigned { agent: agent(2), rule: None }][..])
     );
+    // P1-T24 : la suite d'une demande fermée, dite à part, l'assigne de même.
+    let to = Given { agent: agent(2), why: Why::FollowUp };
+    let back = Command::Route { cap: CanIngest::for_reception_job(), to };
+    let (state, events) = execute(&opened(), back, t(1)).unwrap();
+    assert_eq!(events, [Event::GivenBack { agent: agent(2) }]);
+    let State::Opened(given) = state else { panic!("ouverte") };
+    assert_eq!(given.assignee(), Some(agent(2)));
     let (taken, _) = execute(&opened(), Command::Assign { cap: handler(1), agent: agent(1) }, t(1)).unwrap();
     for n in [1, 2] {
         assert_eq!(decide_events(&taken, route(n), t(2)), Err(DomainError::NoChange), "déjà prise");
@@ -554,7 +562,7 @@ impl Spec {
             Spec::AddNote(n) => Command::AddNote { cap: noter(n) },
             Spec::Assign(by, n) => Command::Assign { cap: handler(by), agent: agent(n) },
             Spec::Route(n) => {
-                Command::Route { cap: CanIngest::for_reception_job(), to: Given { agent: agent(n), rule: None } }
+                Command::Route { cap: CanIngest::for_reception_job(), to: Given { agent: agent(n), why: Why::Chance } }
             }
             Spec::Unassign(by) => Command::Unassign { cap: handler(by) },
             Spec::Release => Command::ReleaseAssignee,

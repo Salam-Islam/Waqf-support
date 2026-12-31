@@ -258,7 +258,6 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
         get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{KEPT}"), &owner).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<td>jamais</td><td>720 heures</td><td>3</td>"), "{html}");
-    assert!(html.contains("<td>jamais</td><td>jamais</td><td>0</td>"), "{html}");
     assert!(html.contains("<td>jamais</td><td>365 jours</td><td>1</td>"), "{html}");
     assert!(html.contains(r#"data-purpose="sensitive_settings""#) && !html.contains("ne se ferment pas"), "{html}");
     let html = get(&app, &format!("{LASTING}?auto_close_hours=&raw_days=90&sent_file_days=365{KEPT}"), &owner).await?.1;
@@ -335,6 +334,55 @@ async fn ac_p2_t8a_lasting_confirmed_with_the_key() -> R<()> {
     let html =
         get(&app, &format!("{LASTING}?auto_close_hours=720&raw_days=&sent_file_days=365{same}"), &owner).await?.1;
     assert!(html.contains("Aucun changement"), "{html}");
+    Ok(())
+}
+
+/// P2-T8a : la confirmation ne montre que les durées qui changent, avec leurs seules explications, et enregistre toutes les valeurs.
+/// Jamais enregistrées et inchangées, elles sont toutes montrées.
+#[tokio::test]
+async fn ac_p2_t8a_confirmation_shows_only_what_changes() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
+    let ask = async |asked: &str| Ok::<_, Box<dyn Error>>(get(&app, &format!("{LASTING}?{asked}"), &owner).await?.1);
+    let rows = |html: &str| html.matches(r#"<tr><th scope="row">"#).count();
+    let only = "Seules les durées qui changent";
+    let warnings = [
+        "Une demande fermée ne se rouvre jamais",
+        "est la dernière copie de ses pièces jointes",
+        "Un fichier envoyé perd son contenu",
+        "Une pièce reçue perd son contenu",
+        "pas supprimé : il quitte la réception",
+    ];
+    let told = |html: &str| warnings.map(|warning| html.contains(warning));
+    let html = ask(&format!("auto_close_hours=&raw_days=90&sent_file_days={KEPT}")).await?;
+    assert!(rows(&html) == 1 && html.contains("<td>jamais</td><td>90 jours</td>") && html.contains(only), "{html}");
+    assert_eq!(told(&html), [false, true, false, false, false], "{html}");
+    let form = html.split_once(r#"<form id="settings-lasting""#).ok_or("formulaire")?.1;
+    let form = form.split("</form>").next().unwrap_or_default();
+    assert_eq!(form.matches(r#"<input type="hidden" name="#).count(), 11, "version et dix durées : {form}");
+    let html = ask(&format!("auto_close_hours=720&raw_days=&sent_file_days=365{KEPT}")).await?;
+    assert_eq!((rows(&html), told(&html)), (2, [true, false, true, false, false]), "{html}");
+    let shorter = KEPT.replace("file_days=90", "file_days=39").replace("archive_months=24", "archive_months=3");
+    let html = ask(&format!("auto_close_hours=&raw_days=&sent_file_days={shorter}")).await?;
+    assert_eq!((rows(&html), told(&html)), (2, [false, false, false, true, true]), "{html}");
+    // Rien ne change, mais rien n'a jamais été enregistré : tout est montré.
+    let html = ask(&format!("auto_close_hours=&raw_days=&sent_file_days={KEPT}")).await?;
+    assert!(rows(&html) == 10 && told(&html) == [true; 5] && !html.contains(only), "{html}");
+    // L'avertissement en rouge suit la même règle : l'anonymisation, déjà choisie, ne se rappelle que si elle change.
+    let never = "Une demande rendue anonyme ne revient pas";
+    let months = |n: u32| format!("&anonymise_on=on&anonymise_months={n}");
+    let html = ask(&format!("auto_close_hours=&raw_days=&sent_file_days={KEPT}{}", months(24))).await?;
+    assert!(rows(&html) == 1 && html.contains(never), "{html}");
+    sqlx::query(
+        "UPDATE service_settings SET anonymise_months = 24, auto_close_hours = 0, raw_days = 0, sent_file_days = 0, lasting_version = 1",
+    )
+    .execute(&pool)
+    .await?;
+    for (raw, chosen, warned) in [("90", 24, false), ("90", 36, true), ("", 36, true)] {
+        let html = ask(&format!("auto_close_hours=&raw_days={raw}&sent_file_days={KEPT}{}", months(chosen))).await?;
+        assert_eq!(html.contains(never), warned, "{raw} {chosen} : {html}");
+    }
     Ok(())
 }
 
@@ -527,6 +575,44 @@ async fn ac_p1_t13d_routing_switch_needs_right_and_audited() -> R<()> {
     .fetch_all(&pool)
     .await?;
     assert_eq!(journal, ["agent|routing|off", "agent|routing|on"]);
+    Ok(())
+}
+
+/// P1-T24 : « Suite d'une demande fermée » : allumée d'office, changée avec le droit « réglages » seulement, au journal une fois.
+#[tokio::test]
+async fn ac_p1_t24_follow_up_choice_needs_right_and_audited() -> R<()> {
+    const PATH: &str = "/admin/settings/follow-ups";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    for (seed, role) in [(1, "agent"), (2, "viewer")] {
+        let (_, who) = account(&pool, &format!("{role}@example.org"), role, Some(seed)).await?;
+        assert_eq!(post(&app, PATH, &who, "follow_ups=as_new", false).await?.0, StatusCode::NOT_FOUND, "{role}");
+    }
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(3)).await?;
+    for body in ["", "follow_ups=on", "x=as_new"] {
+        assert_eq!(post(&app, PATH, &admin, body, false).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (_, html) = get(&app, PAGE, &admin).await?;
+    assert!(
+        html.contains(r#"name="follow_ups" value="as_new""#) && html.contains("Elle revient à la personne"),
+        "{html}"
+    );
+    let steps = [
+        ("as_new", "Réglages enregistrés.", r#"name="follow_ups" value="same_person""#),
+        ("as_new", "Elle est donnée comme une demande nouvelle.", r#"name="follow_ups" value="same_person""#),
+        ("same_person", "Réglages enregistrés.", r#"name="follow_ups" value="as_new""#),
+    ];
+    for (to, said, next) in steps {
+        let (status, html) = post(&app, PATH, &admin, &format!("follow_ups={to}"), false).await?;
+        assert!(status == StatusCode::OK && html.contains(said) && html.contains(next), "{to} : {html}");
+    }
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', actor_kind, details->>'setting', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal, ["agent|follow_ups|as_new", "agent|follow_ups|same_person"]);
     Ok(())
 }
 

@@ -115,6 +115,9 @@
 {%- if let Some(v) = screen.late %}
 <p class="liste-retard"><a id="view-{{ v.name }}" href="/inbox?view={{ v.name }}"{% if let Some(here) = v.here %} aria-current="{{ here }}"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-late"/></svg>{{ tr.msg(v.label) }}{% if let Some(count) = v.count %} <span class="count">{{ count }}</span>{% endif %}</a></p>
 {%- endif %}
+{%- if let Some((count, here)) = screen.absent %}
+<p class="liste-absent"><a id="requests-away" href="/inbox?view=open&amp;assignee=away"{% if *here %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-away"/></svg>{{ tr.msg("requests-away") }} <span class="count">{{ count }}</span></a></p>
+{%- endif %}
 {%- if !screen.incidents.is_empty() %}
 <details class="incidents" id="incidents"><summary><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg>{{ tr.msg("inbox-incidents") }} <span class="count">{{ screen.incidents.len() }}</span></summary>
 <div class="incidents-corps" tabindex="0" role="group" aria-label='{{ tr.msg("inbox-incidents") }}'>
@@ -157,10 +160,11 @@
 <p class="conv-head"><a class="conv-name{% if row.awaiting_reply %} is-awaiting{% endif %}" href="/c/{{ row.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ row.contact }}</bdi>{% if row.awaiting_reply %}<span class="visually-hidden"> {{ tr.msg("inbox-awaiting-reply") }}</span>{% endif %}</a>
 <time{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %} title="{{ row.updated }} UTC">{% if let Some(n) = row.when_count %}{{ n }} {% endif %}{% if let Some(key) = row.when_key %}{{ tr.msg(key) }}{% else %}{{ tr.brief_day(row.when_date) }}{% endif %}</time></p>
 <p class="conv-subject"><bdi>{{ row.subject }}</bdi></p>{% if let Some(preview) = row.preview %}<p class="preview"><bdi>{{ preview }}</bdi></p>{% endif %}
-{%- if row.priority.is_some() || row.ready || !row.marks.is_empty() %}
+{%- if row.priority.is_some() || row.ready || !row.marks.is_empty() || row.absent.is_some() %}
 <p class="conv-marks">
 {%- if let Some(key) = row.priority %}<span class="mark mark-priority">{{ tr.msg(key) }}</span>{% endif %}
 {%- for (kind, key) in row.marks %}<span class="mark mark-{{ kind }}">{% if *kind != "status" %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-{{ kind }}"/></svg>{% endif %}{{ tr.msg(key) }}</span>{% endfor -%}
+{%- if let Some(name) = row.absent %}<span class="mark mark-away"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-away"/></svg><bdi>{{ name }}</bdi> ({{ tr.msg("absent-away") }})</span>{% endif -%}
 {%- if row.ready %}<span class="mark mark-ready">{{ tr.msg("sign-ready") }}</span>{% endif %}
 </p>
 {%- endif %}

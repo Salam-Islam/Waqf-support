@@ -36,7 +36,7 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 
 | Écart | Où |
 |---|---|
-| Seul le profil local se branche : ni clé, ni choix à l'écran. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
+| Seul le profil local se branche : un service extérieur s'enregistre et se teste à l'écran (P6-T11e), aucune fonction ne s'en sert. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
 | La pile ne laisse sortir l'application que vers le courrier : ni API, ni serveur dédié ne sont joignables | `deploy/stack/waqf-egress.sh` ; le relais existe (crate `relay`, P6-T11c1), pas encore dans la pile (c2) |
 | Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
 | Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help` (FR, AR, EN) |
@@ -47,6 +47,9 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 (`OutputLimit` : `max_tokens`, ou `max_completion_tokens` qu'exigent les modèles à raisonnement d'OpenAI) ; un seul des deux champs part.
 **Chemin** (`ai::openai::Reach`, P6-T11c1) : un modèle local se joint directement, sur la machine ou la pile ; un modèle externe **seulement par le relais**
 (ADR 0031 §3), qui a une liste fermée de noms et refuse toute adresse interne. Un nom absent de la liste donne `NotOnRelayList`, sans dépense.
+
+**Essai d'un service** (`ai::trial`, P6-T11e2) : deux phrases inventées, écrites dans le code, partent par le relais avec la clé enregistrée ; la réponse n'est ni montrée
+ni gardée. 1 000 jetons de sortie et 40 s au plus, 10 essais par quart d'heure. Une clé refusée (401, 403) se distingue d'une adresse ou d'un modèle refusés.
 
 **Formats lus le 30 déc. 2026 dans les documentations** (à confirmer par « Tester » avec une vraie clé, jamais essayé) :
 

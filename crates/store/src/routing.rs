@@ -1,5 +1,5 @@
 //! Répartition des nouvelles demandes (P1-T13, F-COLLAB-6) : à l'ouverture d'une demande, dans la même transaction, un
-//! agent présent la reçoit : d'après une règle, sinon au hasard. Elle ne joue qu'une fois ; personne n'est présent, ou la répartition est coupée : la demande
+//! agent présent la reçoit : qui suivait la demande fermée dont celle-ci est la suite (P1-T24), sinon d'après une règle, sinon au hasard. Elle ne joue qu'une fois ; personne n'est présent, ou la répartition est coupée : la demande
 //! reste dans « Libres ». La priorité se règle avant (P2-T23, F-CONV-3), par une règle seulement, répartition coupée ou non.
 
 use domain::audit::AuditActor;
@@ -7,8 +7,8 @@ use domain::conversation::{DomainError, Priority};
 use domain::decide::{Conversation, Decided};
 use domain::report::Channel;
 use domain::routing::{
-    self, Arrival, Availability, Destination, Draw, Effect, Filters, Given, Ranked, Roster, Routing, Rule, Share,
-    Shares,
+    self, Arrival, Availability, Destination, Draw, Effect, Filters, FollowUps, Given, Ranked, Roster, Routing, Rule,
+    Share, Shares,
 };
 use domain::{AgentId, CatalogueItemId, ConversationId, Locale, RuleId, TagId, TeamId, Timestamp, limits};
 use sqlx::PgConnection;
@@ -19,6 +19,12 @@ use crate::conversation::{Change, RepoError, read, write_change};
 pub async fn state(conn: &mut PgConnection) -> Result<Routing, sqlx::Error> {
     let on: bool = sqlx::query_scalar("SELECT routing_on FROM service_settings").fetch_one(conn).await?;
     Ok(if on { Routing::On } else { Routing::Off })
+}
+
+/// À qui va la suite d'une demande fermée (P1-T24).
+pub async fn follow_ups(conn: &mut PgConnection) -> Result<FollowUps, sqlx::Error> {
+    let same: bool = sqlx::query_scalar("SELECT follow_up_same_person FROM service_settings").fetch_one(conn).await?;
+    Ok(if same { FollowUps::SamePerson } else { FollowUps::AsNew })
 }
 
 /// Les agents assignables (`agents::assignable`), présents ou en absence, et ceux de chaque équipe.
@@ -149,25 +155,33 @@ pub fn playing(listed: &[Listed]) -> Vec<Rule> {
     listed.iter().filter(|r| r.enabled).filter_map(Listed::rule).collect()
 }
 
-/// Ce que les règles regardent. Les étiquettes : seulement celles que le système a posées (bot, IA), jamais un agent.
+/// Ce que les règles regardent. Les étiquettes : seulement celles que le système a posées (bot, IA), jamais un agent. La
+/// personne d'avant : pour le même contact seulement (ou l'adresse non confirmée du formulaire, comme `ingest::thread_index`),
+/// un tiers qui cite une demande n'en choisit pas le destinataire.
 pub async fn arrival(tx: &mut PgConnection, id: &str) -> Result<Arrival, RepoError> {
-    let (language, channel, tags, product): (Option<String>, String, Vec<String>, Option<String>) = sqlx::query_as(
+    let row: (Option<String>, String, Vec<String>, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT c.language, c.channel::text, array(
                   SELECT t.tag_id::text FROM conversation_tags t WHERE t.conversation_id = c.id
                      AND EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = c.id AND e.type = 'Tagged'
                                    AND e.actor_kind IN ('system', 'bot') AND e.payload->>'tag_id' = t.tag_id::text)
                   ORDER BY t.tag_id),
-                (SELECT p.id::text FROM catalogue_items p WHERE p.kind = 'product' AND p.slug = c.product)
+                (SELECT p.id::text FROM catalogue_items p WHERE p.kind = 'product' AND p.slug = c.product),
+                (SELECT b.assignee_id::text FROM conversations b, service_settings s
+                 WHERE b.id = c.previous_conversation_id AND s.follow_up_same_person AND (b.contact_id = c.contact_id
+                        OR b.channel = 'widget' AND EXISTS (SELECT 1 FROM contacts k
+                             WHERE k.id = b.contact_id AND k.unverified_email = c.reply_email)))
          FROM conversations c WHERE c.id = $1::uuid",
     )
     .bind(id)
     .fetch_one(tx)
     .await?;
+    let (language, channel, tags, product, before) = row;
     Ok(Arrival {
         language: language.map(|l| Locale::parse(&l)).transpose().map_err(|_| RepoError::Corrupt)?,
         channel: Channel::parse(&channel).map_err(|_| RepoError::Corrupt)?,
         tags: tags.iter().map(|t| TagId::parse(t)).collect::<Result<_, _>>().map_err(|_| RepoError::Corrupt)?,
         product: product.map(|p| CatalogueItemId::parse(&p)).transpose().map_err(|_| RepoError::Corrupt)?,
+        before: before.map(|a| AgentId::parse(&a)).transpose().map_err(|_| RepoError::Corrupt)?,
     })
 }
 
@@ -202,8 +216,7 @@ pub(crate) async fn prioritize(
     Ok(())
 }
 
-/// Donne à un agent présent la demande `id`, que cette transaction vient d'ouvrir : la première règle qui convient, sinon
-/// le hasard. `route` en fait la décision, avec la capacité de qui l'a ouverte (réception d'un email, formulaire).
+/// Donne à un agent présent la demande `id`, que cette transaction vient d'ouvrir (`domain::routing::give`). `route` en fait la décision, avec la capacité de qui l'a ouverte (réception d'un email, formulaire).
 pub(crate) async fn give(
     tx: &mut PgConnection,
     id: ConversationId,

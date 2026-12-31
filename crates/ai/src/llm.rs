@@ -31,6 +31,9 @@ pub enum LlmError {
     /// Statut 3xx ou 4xx : adresse, clé, nom du modèle, ou requête plus longue que son contexte.
     #[error("requête refusée par le serveur du modèle : réglages ou taille à revoir")]
     Rejected,
+    /// Statut 401 ou 403 : clé fausse, retirée, ou sans droit sur ce modèle.
+    #[error("clé d'API refusée par le service")]
+    KeyRefused,
     /// Le relais refuse ce nom (ADR 0031) : à autoriser sur le serveur.
     #[error("service absent de la liste du relais")]
     NotOnRelayList,
@@ -52,6 +55,8 @@ enum Origin {
     /// Message d'un contact, masqué : modèle local seulement, relu ou non par le second filet.
     Message,
     Form,
+    /// La phrase inventée d'un essai ([`crate::trial`]).
+    Sample,
 }
 
 /// Ce que le modèle doit rendre.
@@ -109,6 +114,12 @@ impl ChatRequest {
         Self::build(profile, instructions, form.text(), Origin::Form, max_output_tokens, reasoning)
     }
 
+    /// L'essai d'un service : nos deux phrases, rien d'autre ne peut y entrer.
+    pub(crate) fn sample(profile: &Profile, instructions: &'static str, data: &'static str) -> Result<Self, LlmError> {
+        let output = profile.output_tokens();
+        Self::build(profile, instructions, data.to_owned(), Origin::Sample, output, Reasoning::Off)
+    }
+
     fn build(
         profile: &Profile,
         instructions: &str,
@@ -132,7 +143,7 @@ impl ChatRequest {
         Ok(self)
     }
 
-    fn parts(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn parts(&self) -> impl Iterator<Item = &str> {
         let next = self.follow_up.iter().flat_map(|next| [next.reply.as_str(), next.instructions.as_str()]);
         [self.instructions.as_str(), self.data.as_str()].into_iter().chain(next)
     }
@@ -162,7 +173,7 @@ impl ChatRequest {
     /// faite pour le modèle local peut lui être donnée.
     pub(crate) fn allowed(&self, hosting: Hosting) -> Result<(), LlmError> {
         match (hosting, self.origin) {
-            (Hosting::Local, _) | (Hosting::External, Origin::Form) => Ok(()),
+            (Hosting::Local, _) | (Hosting::External, Origin::Form | Origin::Sample) => Ok(()),
             (Hosting::External, Origin::Message) => Err(LlmError::MessageNotAllowed),
         }
     }

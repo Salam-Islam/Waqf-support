@@ -184,6 +184,19 @@ pub async fn list(
     Ok(found)
 }
 
+/// Les langues qui ont au moins un article en ligne : celles dont l'accueil existe.
+pub async fn languages(conn: &mut PgConnection, now: Timestamp) -> Result<BTreeSet<Locale>, ArticlesError> {
+    let codes: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT a.locale FROM articles a JOIN article_versions v ON v.article_id = a.id AND v.number = a.live_version
+         WHERE (v.valid_from IS NULL OR v.valid_from <= 'epoch'::timestamptz + $1 * interval '1 microsecond')
+           AND (v.valid_until IS NULL OR v.valid_until > 'epoch'::timestamptz + $1 * interval '1 microsecond')",
+    )
+    .bind(now.as_unix_micros())
+    .fetch_all(conn)
+    .await?;
+    codes.iter().map(|code| Locale::parse(code)).collect::<Result<_, _>>().map_err(|_| ArticlesError::Corrupt)
+}
+
 /// Le titre d'une collection dans cette langue ; à défaut en anglais, en français, puis dans la première langue écrite.
 fn title_in(titles: &str, wanted: Locale) -> Option<(Locale, ArticleTitle)> {
     let titles: BTreeMap<String, String> = serde_json::from_str(titles).ok()?;
