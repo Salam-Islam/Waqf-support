@@ -35,6 +35,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod admin_updates;
 mod ai_draft;
+mod ai_text;
 mod assets;
 mod attachment;
 mod audit_words;
@@ -636,6 +637,14 @@ fn build(
         )
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
+        .route(
+            "/c/{number}/m/{message}/translate",
+            post(ai_text::translate).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/c/{number}/translate",
+            post(ai_text::translate_reply).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
+        )
         .route("/c/{number}/ai-draft", post(ai_draft::ask).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/files", get(reply_files::list))
         // Le bouton « Retirer » est dans le formulaire de réponse : htmx envoie aussi son texte, jamais lu (corps borné

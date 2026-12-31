@@ -358,19 +358,30 @@
     });
     // Le bloc est refait par le temps réel : le clic est lu sur la page. Ajoutée à la fin du texte déjà là, comme une réponse
     // type : pointillé, « Modifier », « Écarter ». L'agent l'envoie lui-même.
+    // La traduction de sa réponse (P6-T3b), elle, prend la place du texte : « Écarter » le rend.
     const showInsert = () => {
-      const button = document.getElementById("ia-inserer");
-      if (button) button.hidden = !field || !note;
+      const [draft, translated, stale] = ["ia-inserer", "tr-remplacer", "tr-perimee"].map((id) => document.getElementById(id));
+      if (draft) draft.hidden = !field || !note;
+      if (!translated || !stale) return;
+      // Le serveur retire les signes invisibles et change les fins de ligne : ils ne comptent pas.
+      const words = (text) => (text ?? "").replace(/[\s\p{Cc}\u202A-\u202E\u2066-\u2069]+/gu, " ").trim();
+      const now = words(field?.value);
+      const same = now === words(translated.dataset.source);
+      translated.hidden = !field || !note || !same;
+      stale.hidden = same || now === words(translated.dataset.text);
     };
     showInsert();
+    field?.addEventListener("input", showInsert);
     document.addEventListener("htmx:after:swap", showInsert);
     document.addEventListener("click", (event) => {
-      const button = event.target instanceof Element ? event.target.closest("#ia-inserer") : null;
+      const button = event.target instanceof Element ? event.target.closest("#ia-inserer, #tr-remplacer") : null;
       if (!(button instanceof HTMLElement) || !field || !note || inserting) return;
       const end = field.value.length;
+      const start = "source" in button.dataset ? 0 : end;
+      if ("source" in button.dataset) proposal = null; // « Écarter » rend le texte traduit, pas celui d'une insertion d'avant
       const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
       field.focus();
-      write(`${end > 0 && !/\s$/.test(field.value) ? "\n" : ""}${button.dataset.text ?? ""}`, end, end);
+      write(`${start > 0 && !/\s$/.test(field.value) ? "\n" : ""}${button.dataset.text ?? ""}`, start, end);
       propose(snapshot);
       note.textContent = button.dataset.note ?? "";
       button.closest("details")?.removeAttribute("open");
