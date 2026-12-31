@@ -83,6 +83,11 @@ impl Redacted {
         })
     }
 
+    /// Comme [`Redacted::restore`], secrets compris : pour rendre à une personne le texte qu'elle vient elle-même d'écrire.
+    pub(crate) fn restore_all(&self, draft: &str) -> Result<String, UnknownTag> {
+        self.replace_tags(draft, |found| found.map(|(_, (_, original))| original.as_str()).ok_or(UnknownTag))
+    }
+
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
         self.outside_tags(&self.text)
@@ -120,7 +125,7 @@ impl Redacted {
     /// Texte d'origine, secrets compris : preuve que le masquage ne perd rien.
     #[cfg(test)]
     pub(crate) fn original(&self) -> Result<String, UnknownTag> {
-        self.replace_tags(&self.text, |found| found.map(|(_, (_, original))| original.as_str()).ok_or(UnknownTag))
+        self.restore_all(&self.text)
     }
 
     fn replace_tags<'a>(
@@ -289,6 +294,15 @@ fn word_kind(word: &str) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// Début de l'adresse dans la fin d'un lien nommé (`guide](https://…)`), entre `start` et `end` ; l'adresse, elle, est toujours masquée.
+fn address_after_label(text: &[char], start: usize, end: usize) -> Option<usize> {
+    let word = text.get(start..end)?;
+    let at = start + word.windows(2).position(|pair| pair == [']', '('])? + 2;
+    let address: String = text.get(at..end)?.iter().take(8).collect();
+    let address = address.to_lowercase();
+    (address.starts_with("http://") || address.starts_with("https://")).then_some(at)
 }
 
 /// Une adresse email, web ou IP est-elle écrite en clair dans `text` ?
@@ -601,6 +615,14 @@ fn spans(
     for (j, c) in folded.iter().chain([&' ']).enumerate() {
         match (c.is_whitespace(), start) {
             (true, Some(s)) => {
+                // Un lien nommé, `[notre guide](https://…)` : le libellé reste lisible, l'adresse est un mot à part.
+                let s = match address_after_label(folded, s, j) {
+                    Some(address) => {
+                        words.push((s, address));
+                        address
+                    }
+                    None => s,
+                };
                 words.push((s, j));
                 start = None;
             }

@@ -377,22 +377,26 @@ async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
         (
             "fr",
             "aucune intelligence artificielle ne lit vos messages",
-            ["installée sur nos serveurs", "proposées par l&#39;intelligence"],
+            ["installée sur nos serveurs", "Les réponses proposées et les traductions"],
         ),
-        ("en", "no artificial intelligence reads your messages", ["on our own servers", "suggested by the artificial"]),
+        (
+            "en",
+            "no artificial intelligence reads your messages",
+            ["on our own servers", "Replies suggested and translations"],
+        ),
         ("ar", "ولا يقرأ أي ذكاء اصطناعي", ["مثبَّت على خوادمنا", "الردود التي يقترحها الذكاء"]),
     ];
     // Éteinte après avoir servi, l'IA ne lit plus rien, mais ses textes gardés restent annoncés (`kept`).
-    for (on, kept) in [(false, false), (true, false), (false, true)] {
+    for (on, kept) in [(false, None), (true, None), (false, Some(AI_DRAFT_KEPT)), (false, Some(AI_TEXT_KEPT))] {
         sqlx::query("UPDATE service_settings SET ai_on = $1").bind(on).execute(&pool).await?;
-        if kept {
-            sqlx::raw_sql(AI_DRAFT_KEPT).execute(&pool).await?;
+        if let Some(kept) = kept {
+            sqlx::raw_sql(kept).execute(&pool).await?;
         }
         for (lang, none, some) in texts {
             let html = get(&app, &format!("/privacy/{lang}"), "").await?.2;
             assert_eq!(html.contains(none), !on, "{lang} : {html}");
             let [reads, keeps] = some;
-            assert_eq!((html.contains(reads), html.contains(keeps)), (on, on || kept), "{lang} : {html}");
+            assert_eq!((html.contains(reads), html.contains(keeps)), (on, on || kept.is_some()), "{lang} : {html}");
         }
     }
     Ok(())
@@ -411,6 +415,12 @@ const AI_DRAFT_KEPT: &str = "
       SELECT '00000000-0000-4000-8000-0000000000c4', '00000000-0000-4000-8000-0000000000c2',
              '00000000-0000-4000-8000-0000000000c3', id, now(), 'fr', now(), now(), 'essai', 1, 'answer' FROM agents LIMIT 1;
     INSERT INTO ai_drafts (run_id, body) VALUES ('00000000-0000-4000-8000-0000000000c4', 'Bonjour');";
+
+/// Plus de brouillon, mais une traduction demandée.
+const AI_TEXT_KEPT: &str = "
+    DELETE FROM ai_runs;
+    INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang)
+      SELECT 'message', '00000000-0000-4000-8000-0000000000c2', '00000000-0000-4000-8000-0000000000c3', id, now(), 'fr' FROM agents LIMIT 1;";
 
 const NAME_PAGE: &str = "/admin/organisation/tool-name";
 
