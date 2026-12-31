@@ -700,6 +700,34 @@ async fn ac_p5_t18_pending_page_tells_what_visitors_see() -> R {
     Ok(())
 }
 
+/// Un texte s'écrit là où on le lit : le dessin nomme le champ de la langue qu'il montre, pour qui modifie le bot seulement.
+#[tokio::test]
+async fn ac_p5_t18_drawn_text_names_its_field() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "admin").await?;
+    let (_, reader) = signed_in(&pool, "agent").await?;
+    let blocks = r#"[{"id":1,"type":"start","next":2},
+        {"id":2,"type":"buttons","text":{"fr":"Quel souci ?"},"buttons":[{"label":{"ar":"نعم","fr":"Oui"},"next":3},{"label":{"ar":"لا"},"next":3}]},
+        {"id":3,"type":"team"}]"#;
+    let plan = format!(
+        r#"{{"format":3,"flows":[{{"id":1,"name":"Essai","kind":"default","blocks":{blocks}}}],"responses":[]}}"#
+    );
+    sqlx::query("INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $1, $2::uuid, now())")
+        .bind(&plan)
+        .bind(agent.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, "/bot", &cookie, "en").await?;
+    for field in ["champ-2-text-fr", "champ-2-button-0-fr", "champ-2-button-1-ar"] {
+        assert!(html.contains(&format!(r#"data-ecrit="{field}""#)), "{field} : {html}");
+    }
+    assert_eq!(html.matches("data-ecrit=").count(), 3, "rien à écrire sur l'équipe ni le Début");
+    let (_, html) = get(&app, "/bot", &reader, "fr").await?;
+    assert!(!html.contains("data-ecrit=") && !html.contains("bloc-menu") && html.contains(r#"id="touches""#), "{html}");
+    Ok(())
+}
+
 /// La ligne de la couche choisie sur le bloc `id`.
 fn mark(html: &str, id: u32) -> R<Option<&str>> {
     let line = block(html, id)?.split(r#"<p class="bloc-couche""#).nth(1).and_then(|rest| rest.split("</p>").next());

@@ -147,6 +147,29 @@ test("ac_p5_t12_text_being_typed_never_moves_e2e", async ({ browser }) => {
   expect(sql("SELECT plan FROM bot_draft")).toContain("Le sien");
 });
 
+// Écrire sur le bloc (P5-T18b) : ouvert sans rien taper, le texte suit celui du collègue, qu'une première lettre n'écrase donc pas.
+test("ac_p5_t18_write_on_the_block_follows_a_colleague_e2e", async ({ browser }) => {
+  const [mine, hers] = [await open(browser, 0), await open(browser, 1)];
+  const area = mine.page.locator(".ecrire textarea");
+  await mine.page.locator("#bloc-2 [data-ecrit]").dblclick();
+  await expect(area).toHaveValue("Bienvenue.");
+  await hers.page.locator("#bloc-2").click();
+  await field(hers.page, 2).fill("Bonjour à tous");
+  await hers.page.keyboard.press("Tab");
+  await expect(area).toHaveValue("Bonjour à tous");
+  // Un mot se choisit d'un double clic, sans refermer.
+  await area.dblclick({ position: { x: 14, y: 10 } });
+  await expect(area).toBeFocused();
+  expect(await area.evaluate((at) => (at as HTMLTextAreaElement).selectionEnd - (at as HTMLTextAreaElement).selectionStart)).toBeGreaterThan(0);
+  await area.press("End");
+  await area.press("Control+End");
+  await area.pressSequentially(" !");
+  await area.press("Control+Enter");
+  await expect(mine.page.locator("#etat")).toHaveText("Enregistré");
+  expect(sql("SELECT plan FROM bot_draft")).toContain("Bonjour à tous !");
+  expect([...mine.problems, ...hers.problems]).toEqual([]);
+});
+
 // Ce qu'un collègue change pendant que l'on écrit : dit une seule fois ; et la page demandée juste avant n'arrive pas sous les doigts.
 test("ac_p5_t12_late_page_never_lands_on_a_text_e2e", async ({ browser }) => {
   const [mine, hers] = [await open(browser, 0), await open(browser, 1)];

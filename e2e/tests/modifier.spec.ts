@@ -2143,3 +2143,180 @@ test("ac_p5_t7_phone_panel_keeps_the_keyboard_e2e", async ({ page }) => {
   await expect(page.locator(".visiteur h2")).toBeVisible();
   await expect(page.locator("#cote-bloc")).toBeHidden();
 });
+
+// Écrire là où on lit (P5-T18b) : un double clic ouvre le texte sur le bloc, Tab passe au suivant, le tout s'enregistre comme au panneau.
+test("ac_p5_t18_write_on_the_block_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const area = page.locator(".ecrire textarea");
+  for (const [lang, code, saved, name] of [["fr", "fr", "Enregistré", "Français"], ["ar", "ar", "تم الحفظ", "العربية"]] as const) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    await page.locator("#bloc-2 [data-ecrit]").dblclick();
+    await expect(area).toBeFocused();
+    await expect(area).toHaveValue((kept(2).text as Record<string, string>)[code]);
+    await expect(page.locator("#ecrire-langue")).toHaveText(name);
+    await look(page, info, `ecrire-${lang}`);
+    // Échap ne garde rien, et rend le clavier au bloc.
+    await area.fill("Faux départ");
+    await page.keyboard.press("Escape");
+    await expect(area).toBeHidden();
+    await expect(page.locator("#bloc-2")).toBeFocused();
+    // Au clavier : F2, puis ailleurs.
+    await page.keyboard.press("F2");
+    await area.fill(`Prénom ${lang}`);
+    await page.locator("#bloc-1").click();
+    await expect(state(page)).toHaveText(saved);
+    expect((kept(2).text as Record<string, string>)[code]).toBe(`Prénom ${lang}`);
+    await expect(page.locator("#bloc-2 .bloc-texte")).toContainText(`Prénom ${lang}`);
+  }
+  // Du texte à ses boutons, sans quitter le bloc ; la page qui arrive entre-temps ne ferme rien et ne perd rien.
+  await speak(context, "fr");
+  await page.goto("/bot");
+  await page.locator("#bloc-3").click();
+  await page.keyboard.press("F2");
+  await area.fill("Quel est le souci ?");
+  await page.keyboard.press("Tab");
+  await expect(area).toHaveValue("Compte");
+  await expect(page.locator("#bloc-3 .bloc-texte")).toContainText("Quel est le souci ?");
+  await expect(area).toBeFocused();
+  await area.fill("Mon\ncompte");
+  await expect(area, "un bouton tient sur une ligne").toHaveValue("Mon compte");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#bloc-3")).toBeFocused();
+  await expect(page.locator("#bloc-3 li").first()).toContainText("Mon compte");
+  expect((kept(3).buttons as { label: object }[])[0].label).toEqual({ fr: "Mon compte" });
+  // Un refus garde le texte : la raison est au panneau, et le double clic y mène.
+  await page.locator("#bloc-3 [data-ecrit]").first().dblclick();
+  await area.fill("Écrivez à aide@example.org");
+  await area.press("Control+Enter");
+  const refusal = page.locator("#champ-3-text-fr-refus");
+  await expect(refusal).toContainText("Pas d’adresse email");
+  await page.locator("#bloc-3 [data-ecrit]").first().dblclick();
+  await expect(field(page, 3, "text-fr")).toBeFocused();
+  // Rien à écrire sur le bloc de l'équipe : F2 ouvre son panneau.
+  await page.locator("#bloc-5").click();
+  await page.keyboard.press("F2");
+  await expect(page.locator("#fiche-5")).toBeFocused();
+  expect(problems.filter((said) => !said.includes("422"))).toEqual([]);
+});
+
+test("ac_p5_t18_block_actions_at_hand_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const menu = page.getByRole("menu");
+  for (const [lang, write, remove, said] of [["fr", "Écrire le texte", "Retirer ce bloc", "Bloc retiré."], ["ar", "كتابة النص", "إزالة هذا المربع", "أُزيل المربع."]] as const) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    await page.locator("#bloc-4").click({ button: "right" });
+    await expect(menu.getByRole("menuitem", { name: write })).toBeFocused();
+    await look(page, info, `menu-${lang}`);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(page.locator("#bloc-4")).toBeFocused();
+    await page.locator("#bloc-4").click({ button: "right" });
+    await menu.getByRole("menuitem", { name: remove }).click();
+    await expect(page.locator("#bloc-4")).toHaveCount(0);
+    await expect(page.locator("#copie")).toContainText(said);
+    await expect(page.locator("#bloc-3"), "on reste dans le dessin, sur le bloc d'avant").toBeFocused();
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#bloc-4")).toHaveCount(1);
+  }
+  await speak(context, "fr");
+  await page.goto("/bot");
+  // Les mêmes au clavier : Suppr retire, le Début reste, Ctrl Entrée ajoute à la suite.
+  await page.locator("#bloc-1").click();
+  await page.keyboard.press("Delete");
+  await expect(page.locator("#copie")).toHaveText("Le Début ne se retire pas");
+  await page.locator("#bloc-3").click();
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator("#copie")).toContainText("Toutes ses sorties sont reliées");
+  await page.locator("#bloc-4").click();
+  await page.keyboard.press("Delete");
+  await expect(page.locator("#bloc-4")).toHaveCount(0);
+  await expect(page.locator("#bloc-3")).toBeFocused();
+  await page.locator("#bloc-1").click();
+  await page.keyboard.press("Control+Enter");
+  await page.locator("#ajouter [data-sorte='message']").click();
+  await expect(page.locator("#fiche-200")).toBeVisible();
+  expect(kept(1).next).toBe(200);
+  // Dans un texte, les touches écrivent.
+  await field(page, 200, "text-fr").fill("a");
+  await field(page, 200, "text-fr").press("Backspace");
+  await expect(page.locator("#bloc-200")).toHaveCount(1);
+  // Plusieurs blocs : la même action pour tous.
+  await page.locator("#bloc-3").click();
+  await page.locator("#bloc-2").click({ modifiers: ["Shift"] });
+  await page.locator("#bloc-2").click({ button: "right" });
+  await expect(menu.getByRole("menuitem")).toHaveCount(3);
+  await menu.getByRole("menuitem", { name: "Retirer ces blocs" }).click();
+  await expect(page.locator("#bloc-2, #bloc-3")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+// Sur une flèche (P5-T18c) : le « + » pose un bloc entre les deux qu'elle relie ; un clic propose aussi de la défaire.
+test("ac_p5_t18_arrow_inserts_or_unlinks_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const menu = page.getByRole("menu");
+  /** Un point de la flèche qui part de cette sortie, à cette part de sa longueur. */
+  const onto = (id: number, rank: number, part: number) => page.evaluate(([from, exit, at]) => {
+    const grip = document.querySelector<SVGPathElement>(`[data-prise-de="${from}"][data-prise-rang="${exit}"]`)!;
+    const { x, y } = grip.getPointAtLength(grip.getTotalLength() * at).matrixTransform(grip.getScreenCTM()!);
+    return { x, y };
+  }, [id, rank, part]);
+  for (const [lang, undo, cut] of [["fr", "Défaire ce lien", "Lien défait."], ["ar", "فكّ هذا الربط", "فُكّ الربط."]] as const) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    const at = await onto(1, 0, 0.4);
+    await page.mouse.click(at.x, at.y);
+    await expect(menu.getByRole("menuitem")).toHaveCount(2);
+    await look(page, info, `fleche-${lang}`);
+    await menu.getByRole("menuitem", { name: undo }).click();
+    await expect(page.locator("#copie")).toContainText(cut);
+    expect(kept(1).next ?? null).toBeNull();
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('.liens [data-de="1"]')).toHaveCount(1);
+    expect(kept(1).next).toBe(2);
+  }
+  await speak(context, "fr");
+  await page.goto("/bot");
+  const at = await onto(1, 0, 0.3);
+  await page.mouse.move(at.x, at.y + 40);
+  await page.mouse.move(at.x, at.y, { steps: 5 });
+  await page.locator(".lien-plus").click();
+  // Une fin ne se pose pas entre deux blocs, et la fenêtre le dit.
+  await expect(page.locator("#ajouter-fins")).toBeVisible();
+  await expect(page.locator("#ajouter [data-sorte='team']")).toBeHidden();
+  await page.locator("#ajouter [data-sorte='message']").click();
+  await expect(page.locator("#fiche-200")).toBeVisible();
+  expect([kept(1).next, kept(200).next]).toEqual([200, 2]);
+  // Le deuxième bouton du bloc, pas le premier : la flèche sait de quelle sortie elle part.
+  await page.reload();
+  await page.locator("#zoom-fit").click();
+  const other = await onto(3, 1, 0.1);
+  await page.mouse.click(other.x, other.y, { button: "right" });
+  await menu.getByRole("menuitem", { name: "Défaire ce lien" }).click();
+  await expect(page.locator("#copie")).toContainText("Lien défait.");
+  expect((kept(3).buttons as { next?: number }[]).map(({ next }) => next ?? null)).toEqual([4, null]);
+  expect(problems).toEqual([]);
+});
+
+// Sur un téléphone (P5-T18d), l'en-tête laisse la place au bot, et presque toute la place au bloc ouvert.
+test("ac_p5_t18_short_header_on_a_phone_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const lang of ["fr", "ar"] as const) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    const tall = () => page.locator(".page-tete").evaluate((head) => (head as HTMLElement).offsetHeight);
+    expect(await tall()).toBeLessThan(260);
+    await expect(page.locator(".bot-tete a[href='/bot/review']")).toBeVisible();
+    await page.locator("#bot-gerer > summary").click();
+    await look(page, info, `tete-${lang}`);
+    await page.keyboard.press("Escape");
+    await page.locator('#plan [data-bloc="3"][data-montre]').first().click();
+    await expect(page.locator("#fiche-3")).toBeVisible();
+    expect(await tall()).toBeLessThan(70);
+    await expect(page.locator("#annuler")).toBeVisible();
+    await look(page, info, `bloc-${lang}`);
+  }
+  expect(problems).toEqual([]);
+});
