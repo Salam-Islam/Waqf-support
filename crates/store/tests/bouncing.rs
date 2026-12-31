@@ -181,7 +181,8 @@ async fn ac_p2_t27_retry_restores_what_was_there_and_is_audited_once() -> TestRe
     Ok(())
 }
 
-/// La réponse a été remise à une adresse, puis renvoyée à une autre : seule la dernière est mise « en échec ».
+/// La réponse a été remise à une adresse, puis renvoyée à une autre : seule la dernière est mise « en échec ». La plus récente
+/// est ici la première inscrite : c'est la date de remise qui compte, pas l'ordre des lignes.
 #[tokio::test]
 async fn ac_p2_t27_only_the_last_address_handed_is_marked() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -190,14 +191,14 @@ async fn ac_p2_t27_only_the_last_address_handed_is_marked() -> TestResult {
         &pool,
         "INSERT INTO contact_emails (email, contact_id) VALUES ('autre@example.net', '0190a8f0-0000-7000-8000-0000000000d1');
          INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
-           SELECT outbox_id, message_id, 'autre@example.net', raw_sha256, size_bytes, 2, handed_at + interval '1 minute'
+           SELECT outbox_id, message_id, 'autre@example.net', raw_sha256, size_bytes, 2, handed_at - interval '1 minute'
            FROM outbound_emails",
     )
     .await?;
     marked(&app).await?;
     let bouncing: Vec<String> =
         sqlx::query_scalar("SELECT email::text FROM contact_emails WHERE status = 'bouncing'").fetch_all(&pool).await?;
-    assert_eq!(bouncing, ["autre@example.net"]);
+    assert_eq!(bouncing, [CLIENT]);
     Ok(())
 }
 

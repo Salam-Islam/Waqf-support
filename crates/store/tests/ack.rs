@@ -666,6 +666,7 @@ async fn ac_p1_t16_switch_to_parallel_leaves_other_acks_alone() -> R<()> {
     for (address, change, back) in [
         ("ancien@example.org", "SELECT 1", "SELECT 1"),
         ("support@example.org", "UPDATE outbox SET lease_until = now()", "UPDATE outbox SET lease_until = NULL"),
+        ("support@example.org", "UPDATE outbox SET sent_at = now()", "UPDATE outbox SET sent_at = NULL"),
         ("support@example.org", "UPDATE outbox SET dead_at = now(), send_error = 'network'", "SELECT 1"),
     ] {
         sqlx::query(change).execute(&pool).await?;

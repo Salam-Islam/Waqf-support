@@ -175,6 +175,7 @@ async fn ac_p3_t3_link_lives_ninety_days_after_last_exchange() -> TestResult {
     .bind(after(end)?.as_unix_micros())
     .execute(&admin)
     .await?;
+    assert!(read(&pool, &token(1), after(end)?).await?.is_none(), "une note ne rouvre pas le lien");
     let keep = limits::ACCESS_TRACE_KEEP;
     assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep)?).await?, 0);
     assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep + US)?).await?, 1);
