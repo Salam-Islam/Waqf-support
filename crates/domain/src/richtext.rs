@@ -283,7 +283,7 @@ fn inline(line: &str, syntax: Syntax) -> Line {
             // Collées à un chiffre (`2**3**4`), les étoiles restent des étoiles ; après une lettre, un bout de mot en gras.
             // Autour d'un lien, là, elles restent des étoiles : des textes déjà enregistrés gardent ainsi leur lien.
             Syntax::Authored => bold(rest)
-                .filter(|(part, _)| !after_number && !(after_word && holds_address(part)))
+                .filter(|(part, _)| !(after_number || after_word && holds_address(part)))
                 .or_else(|| named(rest)),
             Syntax::Received => None,
         };
