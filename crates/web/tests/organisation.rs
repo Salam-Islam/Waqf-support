@@ -377,12 +377,12 @@ async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
         (
             "fr",
             "aucune intelligence artificielle ne lit vos messages",
-            ["installée sur nos serveurs", "Les réponses proposées et les traductions"],
+            ["installée sur nos serveurs", "Les réponses proposées, les traductions"],
         ),
         (
             "en",
             "no artificial intelligence reads your messages",
-            ["on our own servers", "Replies suggested and translations"],
+            ["on our own servers", "Replies suggested, translations"],
         ),
         ("ar", "ولا يقرأ أي ذكاء اصطناعي", ["مثبَّت على خوادمنا", "الردود التي يقترحها الذكاء"]),
     ];

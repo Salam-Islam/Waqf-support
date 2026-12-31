@@ -88,6 +88,11 @@ impl Redacted {
         self.replace_tags(draft, |found| found.map(|(_, (_, original))| original.as_str()).ok_or(UnknownTag))
     }
 
+    /// `text`, composé de textes masqués avec celui-ci par [`redact_all`] et de nos propres mots.
+    pub(crate) fn composed(self, text: String) -> Self {
+        Self { text, checked: None, ..self }
+    }
+
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
         self.outside_tags(&self.text)
@@ -815,6 +820,18 @@ mod tests {
             }
             (text, secrets)
         })
+    }
+
+    /// Un texte recomposé n'a pas été relu par le détecteur, même si ses parties l'ont été.
+    #[tokio::test]
+    async fn ac_p6_t3_composed_text_is_not_checked() -> Result<(), crate::detector::DetectorError> {
+        let quiet = crate::scripted::ScriptedDetector::new(vec![Ok(vec![])]);
+        for one in crate::detector::redact_checked(&Profile::local(), &["écran noir"], &[], &quiet).await? {
+            assert!(one.is_checked());
+            let whole = one.composed("Contact : écran noir".to_owned());
+            assert_eq!((whole.is_checked(), whole.text()), (false, "Contact : écran noir"));
+        }
+        Ok(())
     }
 
     proptest! {

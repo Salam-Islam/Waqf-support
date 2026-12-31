@@ -646,6 +646,10 @@ fn build(
             post(ai_text::translate).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route(
+            "/c/{number}/summary",
+            post(ai_text::summarize).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route(
             "/c/{number}/translate",
             post(ai_text::translate_reply).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
         )

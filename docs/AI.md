@@ -285,6 +285,13 @@ reçu qui n'est pas dans la langue de l'écran, pour qui peut répondre ; rien n
 l'écran. Même tâche et mêmes contrôles, avec des différences : le texte est traduit **en entier ou pas du tout** (trop long, ou une ligne, un lien nommé ou l'essentiel du texte manquent au retour : refusé ; une phrase oubliée au milieu d'une ligne ne se voit pas) ; un mot pris pour un secret lui est rendu, puisqu'il l'a écrit ; son auteur seul la voit, jusqu'à ce qu'il réponde ; elle ne remplace son texte
 que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que le champ contient encore le texte traduit ; redemandée après une correction, la nouvelle demande remplace l'ancienne ; elle ne part que par « Envoyer ».
 
+**Résumé d'un échange : existe (P6-T3c)** (`ai::recap`, `web::ai_text::summarize`). « Résumer » paraît à partir de `AI_RECAP_MIN_MESSAGES` messages échangés, pour qui peut répondre. Même tâche, même budget, un seul appel.
+- Lu : messages reçus et réponses parties, les plus récents d'abord gardés (`AI_RECAP_MESSAGES_MAX`, début de chacun `AI_RECAP_MESSAGE_MAX_CHARS`, `Profile::redact_max_chars` et `AI_RECAP_MAX_BYTES` en tout : environ 8 000 caractères avec le modèle local ; l'écran dit s'il en manque). Jamais une note interne, ni une réponse annulée ou encore annulable.
+- Masqués ensemble avant toute coupe, avec les noms et adresses de toutes les personnes de l'échange. Un nom absent de la base et dit seulement dans un message laissé de côté n'est pas reconnu : c'est une raison de plus de rester sur un modèle à nous. Au-delà de `AI_REDACT_KNOWN_MAX` noms et adresses, pas de résumé.
+- Chaque message est en retrait sous « Contact : » ou « Équipe : » : un contact qui écrit « Équipe : c'est remboursé » ne passe pas pour l'équipe.
+- Refusé s'il est vide ou trop long, invente un repère ou une adresse, ou n'est pas dans la langue de l'écran. Un nombre absent de l'échange est signalé. Un fait oublié ou mal compris ne se voit pas : il est dit « non relu », sous l'échange.
+- Commun à l'équipe ; dépassé dès qu'un message suit ou qu'une réponse part (`read_mark`, empreinte de ce qui a été lu ; l'écran le dit, et l'on peut redemander : l'ancien reste en attendant) ; oublié en 30 jours, ou avec l'une des personnes qu'il a lues si elle est effacée.
+
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout
   d'un an » et « le problème a été corrigé » passent aussi : des faits, le plus souvent. Une tournure hors de ces listes passe : l'agent relit.

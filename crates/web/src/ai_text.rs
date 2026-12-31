@@ -1,4 +1,4 @@
-//! Traduction d'un message reçu dans la page d'une demande (P6-T3, AI §2) : demandée d'un clic, vers la langue de l'écran, et montrée « non
+//! Textes de l'IA dans la page d'une demande (P6-T3, AI §2) : résumé d'un échange, traduction de sa réponse et d'un message reçu, celle-ci demandée d'un clic, vers la langue de l'écran, et montrée « non
 //! relue » sous l'original, qui reste tel quel. Rien n'est traduit d'office. Absent de la page tant que l'IA est éteinte.
 
 use std::collections::HashMap;
@@ -140,6 +140,59 @@ pub(crate) async fn reply_panel(
     read.map(|(said, text)| Reply { to: language_name(tr, &lang), lang, said, text })
 }
 
+/// Au-dessus du champ de réponse : le résumé d'un échange long, dans la langue de l'écran, le même pour toute l'équipe.
+pub(crate) struct Recap {
+    /// Où en est la demande : clé de traduction, vide s'il n'y a rien à en dire de plus que le résumé lui-même.
+    pub(crate) said: &'static str,
+    /// Le bouton est là tant qu'il n'y a pas de résumé à jour.
+    pub(crate) ask: bool,
+    pub(crate) lang: String,
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) cut: bool,
+    pub(crate) numbers_differ: bool,
+    pub(crate) stale: bool,
+}
+
+/// `None` : échange court, ou lecture impossible. À n'appeler que si l'IA est allumée.
+pub(crate) async fn recap_panel(
+    conn: &mut PgConnection,
+    cap: &CanReply,
+    conversation: ConversationId,
+    lang: &str,
+) -> Option<Recap> {
+    let locale = Locale::parse(lang).ok()?;
+    let found = ai_texts::summary(conn, cap, conversation, locale).await.unwrap_or_else(|error| {
+        tracing::error!(%error, "conversation : résumé illisible");
+        None
+    })?;
+    let said = match found.state {
+        None | Some(TextState::Written(_)) => "",
+        Some(TextState::Waiting) => "ai-recap-waiting",
+        Some(TextState::Running) => "ai-recap-running",
+        Some(TextState::Nothing(reason)) => match reason {
+            Reason::Unreadable => "ai-recap-unreadable",
+            Reason::Budget => "ai-recap-budget",
+            Reason::Interrupted => "ai-text-interrupted",
+            Reason::Unavailable => "ai-recap-unavailable",
+            _ => "ai-recap-refused",
+        },
+    };
+    let lang = lang.to_owned();
+    let recap = match found.written {
+        None => Recap { said, ask: true, lang, blocks: Vec::new(), cut: false, numbers_differ: false, stale: false },
+        Some((text, stale)) => Recap {
+            said,
+            ask: stale,
+            lang,
+            blocks: blocks(&text.body),
+            cut: text.cut,
+            numbers_differ: text.numbers_differ,
+            stale,
+        },
+    };
+    Some(recap)
+}
+
 /// Pourquoi il n'y a pas de traduction, et quoi faire.
 fn why(reason: Reason) -> &'static str {
     match reason {
@@ -237,6 +290,43 @@ pub(crate) async fn translate_reply(
         Err(RepoError::NotFound | RepoError::Erased) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
             tracing::error!(%error, "traduction de la réponse non demandée");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Demande le résumé de l'échange, dans la langue de l'écran ; la page relue montre l'attente.
+pub(crate) async fn summarize(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Response {
+    let prefix = &state.settings.conversation_prefix;
+    let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
+    let Ok(cap) = can_reply(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let tr = state.i18n.negotiate(&headers);
+    let refused = |id: &str| no_store((StatusCode::CONFLICT, tr.msg(id)).into_response());
+    let asked = async {
+        let (settings, _) = service_settings::ai_drafts(&mut *state.pool.acquire().await?).await?;
+        if state.ai.is_none() || !settings.on() {
+            return Ok(None);
+        }
+        let id = find(&state.pool, number).await?.ok_or(RepoError::NotFound)?;
+        let lang = Locale::parse(tr.lang()).map_err(|_| RepoError::Corrupt)?;
+        Ok(Some(ai_texts::ask_summary(&state.pool, &cap, id, lang, state.clock.now()).await?))
+    };
+    match asked.await {
+        Ok(Some(Asked::Full)) => refused("ai-text-full"),
+        Ok(Some(Asked::NoMessage)) => refused("ai-recap-short"),
+        Ok(Some(_)) => match conversation_refresh(&headers, &number.to_text(prefix)) {
+            Some(to) => no_store([("HX-Location", to)].into_response()),
+            None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+        Ok(None) => refused("ai-draft-off"),
+        Err(RepoError::NotFound | RepoError::Erased) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::error!(%error, "résumé par l'IA non demandé");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
