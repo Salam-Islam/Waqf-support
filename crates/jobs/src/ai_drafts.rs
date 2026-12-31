@@ -336,8 +336,8 @@ impl<C: LlmClient + Sync> Drafter<C> {
 
 /// Fiches qui ne tiennent pas dans le sommaire que lit le modèle : la page des réglages le dit (P6-T5b2d).
 #[must_use]
-pub fn left_out(cards: &[Source]) -> usize {
-    Summary::build(&Profile::local(), draft::RULES, cards).left_out()
+pub fn left_out(profile: &Profile, cards: &[Source]) -> usize {
+    Summary::build(profile, draft::RULES, cards).left_out()
 }
 
 async fn aside<T: Send + 'static>(work: impl Future<Output = Result<T, Failed>> + Send + 'static) -> Result<T, Failed> {

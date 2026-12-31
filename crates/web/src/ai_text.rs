@@ -46,7 +46,7 @@ pub(crate) async fn of_messages(
     conversation: ConversationId,
     lang: &str,
 ) -> Option<HashMap<String, TextState>> {
-    state.ai?;
+    state.ai.as_ref()?;
     let read = async {
         if !service_settings::ai_drafts(conn).await?.0.on() {
             return Ok(None);
@@ -113,7 +113,7 @@ pub(crate) async fn reply_panel(
     conversation: ConversationId,
     (to, tr): (Option<&str>, &Tr<'_>),
 ) -> Option<Reply> {
-    state.ai?;
+    state.ai.as_ref()?;
     let lang = to.filter(|to| *to != tr.lang())?.to_owned();
     let read = async {
         if !service_settings::ai_drafts(conn).await?.0.on() {

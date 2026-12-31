@@ -5,7 +5,7 @@
 <header class="page-tete">
 <div>
 <h1>{{ tr.msg("ai-title") }}</h1>
-<p>{{ tr.msg("ai-intro") }}</p>
+<p>{{ place.say(tr, "ai-intro") }}</p>
 </div>
 </header>
 {%- if let Some(n) = notice %}
