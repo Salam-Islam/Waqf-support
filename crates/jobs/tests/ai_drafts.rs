@@ -408,6 +408,22 @@ async fn ac_p6_t5_task_calls_no_model_without_leave() -> R {
     Ok(())
 }
 
+/// IA éteinte avant le passage : c'est l'arrêt du début qui parle, pas la vérification faite pendant l'appel, trop rare en
+/// service pour empêcher le message de partir.
+#[tokio::test]
+async fn ac_p6_t5_task_turned_off_sends_nothing_even_unchecked() -> R {
+    let b = bench().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let model = ScriptedLlm::new(vec![chosen(), answer(card)]);
+    let drafter = Drafter { recheck: Duration::from_secs(3_600), ..b.drafter(model) };
+    run(&drafter, &b.clock, &mut OnePass(true)).await;
+    assert_eq!(drafter.client.requests(), []);
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)), "éteinte comme au départ");
+    assert_eq!(b.spent().await?, Usage::default());
+    Ok(())
+}
+
 /// Les appels du jour, en base, font le budget : il en faut deux pour un brouillon ; ceux d'hier ne comptent plus.
 #[tokio::test]
 async fn ac_p6_t5_task_stops_at_the_daily_budget() -> R {
