@@ -4,9 +4,12 @@
 //! Elles servent deux fois : sur la question masquée, avant tout appel au modèle ([`question`]), puis sur le texte rendu
 //! ([`crate::verify`]).
 
+use crate::worship;
 use domain::ai_topics::{Topic, Topics};
+use domain::limits;
 use domain::response::fold;
 use domain::search::normalize;
+use std::collections::HashSet;
 
 /// Sujet que l'IA ne traite jamais : une personne répond.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -25,7 +28,7 @@ pub enum Reserved {
 
 const PRAYERS: &str = "fajr fadjr sobh subh shuruq chourouk dhuhr dohr duhr zuhr dhohr asr maghrib icha isha jumua joumoua jumuah \
      iqama iqamah iftar imsak suhoor priere prieres prayer prayers salat salah adhan athan \
-     فجر الفجر شروق الشروق ظهر الظهر عصر العصر مغرب المغرب عشاء العشاء جمعه الجمعه صلاه الصلاه اذان الاذان اقامه الاقامه";
+     فجر الفجر شروق الشروق ظهر الظهر عصر العصر مغرب المغرب عشاء العشاء جمعه الجمعه صلاه الصلاه اذان الاذان اقامه الاقامه صلوات";
 const ASKS_TIME: [&str; 10] = [
     "quelle heure",
     "quelles heures",
@@ -38,7 +41,7 @@ const ASKS_TIME: [&str; 10] = [
     "اي ساعه",
     "كم الساعه",
 ];
-const RELIGIOUS: [&str; 54] = [
+const RELIGIOUS: [&str; 63] = [
     "permissible",
     "il est permis",
     "illicite",
@@ -93,47 +96,110 @@ const RELIGIOUS: [&str; 54] = [
     "يجوز",
     "مكروه",
     "بدعه",
+    "ما حكمه",
+    "وما حكمه",
+    "تجوز",
+    "لايجوز",
+    "مايجوز",
+    "جايز",
+    "مذاهب",
+    "احكام الصلاه",
+    "الاحكام الشرعيه",
 ];
 const MOSQUES: &str = "mosquee mosquees mosque mosques masjid masjids مسجد مساجد جامع";
 const ACCOUNTS: &str = "compte comptes account accounts حساب حسابات";
 const OWNERS: &str =
     "propriete proprietaire proprietaires revendiquer revendication owner owners ownership claim ملكيه مالك";
 /// Une réponse peut dire « voyez l'administrateur de votre mosquée » ; une question qui en parle va à une personne.
-const ADMINS: &str =
-    "admin admins administrateur administratrice administrateurs administrator gerant responsable مسوول مدير مشرف";
+const ADMINS: &str = "admin admins administrateur administratrice administrateurs administrator gerant responsable مسوول مسول مسيول مدير مديرات مدراء مشرف \
+     مشرفات مسوولات مسولات";
 
-/// Particules collées au début d'un mot arabe.
-const ARABIC_PREFIXES: [&str; 12] = ["وال", "بال", "فال", "كال", "ولل", "لل", "ال", "و", "ف", "ب", "ل", "ك"];
+/// Particules collées au début d'un mot arabe, seules ou deux par deux ; « هال » et « عال » se disent au Levant.
+const ARABIC_PREFIXES: [&str; 22] = [
+    "وال", "بال", "فال", "كال", "ولل", "لل", "ال", "وبال", "فبال", "هال", "لهال", "بهال", "عال", "وب", "ول", "فب",
+    "فل", "و", "ف", "ب", "ل", "ك",
+];
+/// Ce qui se colle à la fin : « mon », « ton », « notre », « leur » (« كو » et « و » à l'oral), puis l'accusatif, le duel et le pluriel.
+const ARABIC_ENDINGS: [&str; 17] =
+    ["ي", "ك", "كم", "كن", "كو", "نا", "ه", "ها", "هم", "هن", "هما", "كما", "و", "ا", "ان", "ين", "ون"];
+/// Celles qui suivent aussi un pluriel en « ين » ou « ون ».
+const OWNERS_OF_MANY: &str = "كم كن كو نا ها هم هن هما كما";
+/// Mots qui ont l'air d'un autre avec sa fin et n'en sont pas : université (« mosquée »), sagesse (« avis »), voleur (« interdit »), prix
+/// (« permis »), marocain, islamique, moderne, dos et moments du jour (prières), « nous avons »
+/// (religion), « et il a laissé » (witr).
+const NOT_ENDINGS: &str =
+    "جامعه جامعي حكمه حكمي حرامي جايزه مغربي مغربيه اسلامي اسلاميه عصري عصره عصرا ظهري ظهره ظهرا فجرا دينا وترك";
+/// Lettres d'un clavier persan, kurde ou ourdou, et l'arabe qu'elles remplacent.
+const KEYBOARD_FROM: &str = "کڪیېہەۀۃ";
+const KEYBOARD_TO: &str = "ككييهههه";
 
-fn listed(list: &str, word: &str) -> bool {
+pub(crate) fn listed(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|one| one == word)
 }
 
 /// Texte normalisé en mots séparés par une espace, une aux deux bouts.
 pub(crate) fn words(text: &str) -> String {
-    let normal = normalize(&text.chars().filter(|c| *c != '*').map(fold).collect::<String>());
+    let arabic =
+        |c| KEYBOARD_FROM.chars().zip(KEYBOARD_TO.chars()).find(|(from, _)| *from == c).map_or(c, |(_, to)| to);
+    let normal = normalize(&text.chars().filter(|c| *c != '*').map(fold).map(arabic).collect::<String>());
     let words: Vec<&str> = normal.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     format!(" {} ", words.join(" "))
 }
 
-/// Un mot de la liste, tel quel ou derrière une particule arabe.
-fn any_listed(words: &str, list: &str) -> bool {
-    words.split_whitespace().any(|word| {
-        listed(list, word)
-            || ARABIC_PREFIXES.iter().any(|prefix| word.strip_prefix(prefix).is_some_and(|bare| listed(list, bare)))
+/// Le mot arabe sans chacune des fins qu'il peut porter, la lettre d'avant remise comme sans elle : « زكاتي » rend « زكاه »,
+/// « فتواكم » « فتوي », « الغاوه » « الغاء ». Il reste trois lettres au moins.
+fn without_endings(word: &str) -> Vec<String> {
+    let long = |stem: &str, least: usize| stem.chars().count() >= least;
+    // Une suite sans espace n'est pas un mot : la lire coûterait des secondes.
+    if word.len() > limits::AI_GUARD_WORD_MAX_BYTES || listed(NOT_ENDINGS, word.strip_prefix("ال").unwrap_or(word)) {
+        return Vec::new();
+    }
+    let mut stems = Vec::new();
+    for ending in ARABIC_ENDINGS {
+        // « عمرها » est « son âge », pas « عمره » et une fin.
+        let ends = |stem: &&str| long(stem, 3) && !(ending == "ا" && stem.ends_with('ه'));
+        let Some(stem) = word.strip_suffix(ending).filter(ends) else { continue };
+        let last = [("ت", "ه", 3), ("ا", "ي", 3), ("اي", "اء", 4), ("او", "اء", 4)];
+        let whole = last.iter().filter(|(_, _, least)| long(stem, *least));
+        stems.extend(whole.filter_map(|(seen, real, _)| Some(format!("{}{real}", stem.strip_suffix(seen)?))));
+        // « مسوولينا » : le pluriel perd son « ن » devant « notre ». Pas devant « ه » : « مسووليه » est « responsabilité ».
+        let plural = stem.strip_suffix(['ي', 'و']).filter(|stem| long(stem, 3) && listed(OWNERS_OF_MANY, ending));
+        stems.extend(plural.map(str::to_owned));
+        stems.push(stem.to_owned());
+    }
+    stems
+}
+
+/// Un mot du texte est retenu tel quel, derrière une particule arabe, ou avec une fin arabe.
+pub(crate) fn any_said(words: &str, known: impl Fn(&str) -> bool) -> bool {
+    let said = |word: &str| known(word) || without_endings(word).iter().any(|stem| known(stem));
+    // Un mot répété ne se lit qu'une fois : ce sont les fins et les particules qui coûtent.
+    let mut seen = HashSet::new();
+    words.split_whitespace().filter(|word| seen.insert(*word)).any(|word| {
+        let prefixed = || ARABIC_PREFIXES.iter().any(|prefix| word.strip_prefix(prefix).is_some_and(said));
+        if word.is_ascii() { known(word) } else { said(word) || prefixed() }
     })
 }
 
+pub(crate) fn any_listed(words: &str, list: &str) -> bool {
+    // Un long message a des milliers de mots : la liste se lit une fois.
+    if words.len() > 200 {
+        let list: HashSet<&str> = list.split_whitespace().collect();
+        return any_said(words, |form| list.contains(form));
+    }
+    any_said(words, |form| listed(list, form))
+}
+
 fn any_phrase(words: &str, phrases: &[&str]) -> bool {
-    phrases
-        .iter()
-        .any(|phrase| words.contains(&format!(" {phrase} ")) || any_listed(words, phrase) && !phrase.contains(' '))
+    phrases.iter().any(|phrase| words.contains(&format!(" {phrase} ")))
+        || any_said(words, |form| phrases.contains(&form))
 }
 
 /// V6 : le texte parle d'un avis religieux.
 #[must_use]
 pub fn religious(text: &str) -> bool {
-    religious_words(&words(text))
+    let words = words(text);
+    religious_words(&words) || worship::ruling(&words, text)
 }
 
 fn religious_words(words: &str) -> bool {
@@ -260,25 +326,33 @@ fn promise_at(list: &[&str], at: usize) -> bool {
 const NOT_PLURALS: &str = "fois mais sans dans nous vous plus tous puis moins vers cours this has was";
 
 /// Le mot, et son singulier s'il a l'air d'un pluriel (français, anglais, arabe).
-fn singulars(word: &str) -> Vec<&str> {
-    let mut forms = vec![word];
+fn singulars(word: &str) -> Vec<String> {
+    let mut forms = vec![word.to_owned()];
     if listed(NOT_PLURALS, word) {
         return forms;
     }
-    let kept = |end: &str, least: usize| word.strip_suffix(end).filter(|rest| rest.chars().count() >= least);
-    forms.extend(kept("s", 3));
+    let mut add = |end: &str, singular: &str, right: fn(&str) -> bool| {
+        let rest = word.strip_suffix(end).filter(|rest| rest.chars().count() >= 3 && right(rest));
+        forms.extend(rest.map(|rest| format!("{rest}{singular}")));
+    };
+    add("s", "", |_| true);
     // « taxes », « branches » ; « cadeaux ».
-    forms.extend(kept("es", 3).filter(|rest| ["x", "z", "ch", "sh", "ss"].iter().any(|end| rest.ends_with(end))));
-    forms.extend(kept("x", 4).filter(|rest| rest.ends_with('u')));
-    forms.extend(["ات", "ه"].iter().filter_map(|end| kept(end, 3)));
+    add("es", "", |rest| ["x", "z", "ch", "sh", "ss"].iter().any(|end| rest.ends_with(end)));
+    add("x", "", |rest| rest.ends_with('u') && rest.chars().count() >= 4);
+    // « تبرعات » est le pluriel de « تبرع », « شاشات » celui de « شاشه ».
+    add("ات", "", |_| true);
+    add("ات", "ه", |_| true);
+    // « متطوعة » est le féminin de « متطوع » ; « عمرة » n'est pas celui de « عمر », l'âge.
+    add("ه", "", |rest| rest.chars().count() >= 4);
     forms
 }
 
-/// Un mot du texte, avec ou sans particule arabe.
-fn heard_as(word: &str) -> Vec<&str> {
+/// Un mot du texte, avec ou sans particule ni fin arabes.
+fn heard_as(word: &str) -> Vec<String> {
     let bare = |prefix: &&str| word.strip_prefix(*prefix).filter(|rest| rest.chars().count() >= 3);
-    let forms = ["وبال", "فبال"].iter().chain(&ARABIC_PREFIXES).filter_map(bare);
-    std::iter::once(word).chain(forms).flat_map(singulars).collect()
+    let forms: Vec<&str> = std::iter::once(word).chain(ARABIC_PREFIXES.iter().filter_map(bare)).collect();
+    let ended = forms.iter().flat_map(|form| without_endings(form)).flat_map(|form| singulars(&form));
+    forms.iter().flat_map(|form| singulars(form)).chain(ended).collect()
 }
 
 /// V13 : le texte (rendu par [`words`]) touche un sujet réservé par l'organisation. Mot à mot, une expression aussi, au singulier
@@ -289,15 +363,15 @@ pub(crate) fn on_topic(words: &str, topics: &Topics) -> bool {
     }
     // « I don't » : le « don » anglais n'en est pas un.
     let words = words.replace(" don t ", " ");
-    let heard: Vec<Vec<&str>> = words.split_whitespace().map(heard_as).collect();
+    let heard: Vec<Vec<String>> = words.split_whitespace().map(heard_as).collect();
     topics.all().iter().flat_map(Topic::words).any(|one| {
         let one = self::words(one);
         // « الزكاة » réserve aussi « زكاة » ; « إلغاء » garde son « ال », qui n'est pas un article.
         let article =
             |word| Some(word).into_iter().chain(str::strip_prefix(word, "ال").filter(|w| w.chars().count() >= 3));
-        let asked: Vec<Vec<&str>> =
+        let asked: Vec<Vec<String>> =
             one.split_whitespace().map(|word| article(word).flat_map(singulars).collect()).collect();
-        let same = |(heard, asked): (&Vec<&str>, &Vec<&str>)| heard.iter().any(|form| asked.contains(form));
+        let same = |(heard, asked): (&Vec<String>, &Vec<String>)| heard.iter().any(|form| asked.contains(form));
         heard.windows(asked.len().max(1)).any(|near| near.iter().zip(&asked).all(same))
     })
 }
@@ -308,11 +382,12 @@ pub(crate) fn on_topic(words: &str, topics: &Topics) -> bool {
 pub fn question(text: &str) -> Option<Reserved> {
     let words = without_idioms(&words(text));
     let claims = [ACCOUNTS, OWNERS, ADMINS].iter().any(|list| any_listed(&words, list));
+    let time = any_listed(&words, PRAYERS) && any_phrase(&words, &ASKS_TIME) || worship::prayer_time(&words, text);
     if any_listed(&words, MOSQUES) && claims {
         Some(Reserved::MosqueAccount)
-    } else if religious_words(&words) {
+    } else if religious_words(&words) || worship::ruling(&words, text) && !(time && !worship::permission(&words)) {
         Some(Reserved::Religious)
-    } else if any_listed(&words, PRAYERS) && any_phrase(&words, &ASKS_TIME) {
+    } else if time {
         Some(Reserved::PrayerTime)
     } else {
         None
@@ -471,7 +546,9 @@ impl<'a> Place<'a> {
             if word_in(at(1), HALF_DAYS) || hour < 24 && word_in(at(1), HOURS) {
                 return 2;
             }
-            if expected && minutes(at(1)) && !word_in(at(2), UNITS) {
+            // « Jumua 1 13:30 » : le premier nombre n'est pas une heure dont 13 serait les minutes.
+            let two = sign_is(at(2), ':') && minutes(at(3));
+            if expected && minutes(at(1)) && !two && !word_in(at(2), UNITS) {
                 return 2;
             }
             let past = word_in(at(1), "past") && small(at(2)).is_some();

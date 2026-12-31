@@ -3756,10 +3756,13 @@ ai-topics-mosque = Le compte ou la propriété d’une mosquée
 ai-topics-yours = Ajoutés par votre organisation
 ai-topics-field = Vos sujets, un par ligne
 ai-topics-example = Dons : don, remboursement
-ai-topics-hint = Le nom du sujet, deux-points, puis les mots qui le font reconnaître, séparés par des virgules. Écrivez-les dans chaque langue de vos demandes, au singulier : le pluriel courant suit. Ajoutez vous-même les verbes et les pluriels irréguliers. Accents et majuscules ne comptent pas.
+ai-topics-hint = Le nom du sujet, deux-points, puis les mots qui le font reconnaître, séparés par des virgules. Écrivez-les dans chaque langue de vos demandes, au singulier et sans « mon » ni « votre » : le pluriel courant et, en arabe, les mots liés à une personne suivent. Ajoutez vous-même les verbes et les pluriels irréguliers. Accents et majuscules ne comptent pas.
+ai-topics-read = Ce que l’IA reconnaît aujourd’hui
+ai-topics-name = Sujet
+ai-topics-words = Mots
 ai-topics-too-many = Trop de sujets : { $v } au plus.
 ai-topics-too-long = Ligne { $v } : trop longue, ou plus de 20 mots.
-ai-topics-too-short = Ligne { $v } : il manque un mot, ou il a moins de trois lettres.
+ai-topics-too-short = Ligne { $v } : il manque le nom du sujet ou un mot, ou un mot a moins de trois lettres.
 ai-topics-too-common = Ligne { $v } : ce mot est dans presque toutes les demandes. Choisissez-en un plus précis.
 ai-topics-sign = Ligne { $v } : elle contient un signe invisible. Retapez-la.
 

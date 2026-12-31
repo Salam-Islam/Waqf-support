@@ -1005,6 +1005,8 @@ pub const AI_TOPIC_NAME_MAX_CHARS: usize = 60;
 pub const AI_TOPIC_WORD_MAX_CHARS: usize = 40;
 /// Un mot plus court se trouverait dans presque toutes les demandes.
 pub const AI_TOPIC_WORD_MIN_LETTERS: usize = 3;
+/// Gardes de l'IA : au-delà, aucune fin arabe n'est cherchée. Le plus long mot d'un sujet, en lettres de deux octets, et ses particules.
+pub const AI_GUARD_WORD_MAX_BYTES: usize = 2 * AI_TOPIC_WORD_MAX_CHARS + 20;
 /// La liste entière, telle que tapée.
 pub const AI_TOPICS_FORM_MAX_BYTES: usize = 256 * KIB;
 /// IA : une traduction a au plus `AI_TRANSLATION_GROWTH` fois les caractères de l'original, plus `AI_TRANSLATION_SPARE_CHARS` : au-delà,
