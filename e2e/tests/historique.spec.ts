@@ -2,6 +2,7 @@
 // sombre, téléphone compris ; puis arrêter et relancer le bot avec une vraie clé d'accès (authentificateur virtuel de Chromium).
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, type Page, type TestInfo, expect, test } from "@playwright/test";
@@ -169,5 +170,61 @@ test("ac_p5_t5_report_a_text_e2e", async ({ page, context }, info) => {
     await look(page, info, `traite-${lang}`);
   }
   sql(`UPDATE agents SET role = 'agent' WHERE id = '${agent}';`);
+  expect(problems).toEqual([]);
+});
+
+// P5-T3g : un administrateur exporte une ancienne version, puis en efface les textes, chaque geste avec sa clé d'accès.
+test("ac_p5_t3_redact_and_export_a_version_e2e", async ({ page, context }, info) => {
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const invitation = randomBytes(32);
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('efface-owner@example.org', 'Efface', 'owner');
+    INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
+      SELECT decode('${createHash("sha256").update(invitation).digest("hex")}', 'hex'), 'efface@example.org', 'admin', id, now() + interval '1 hour' FROM agents WHERE email = 'efface-owner@example.org';`);
+  await context.clearCookies();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.goto(`/invitation/${invitation.toString("base64url")}`);
+  await page.getByLabel("Votre nom affiché").fill("Safiya Efface");
+  await page.getByRole("button", { name: "Créer ma passkey" }).click();
+  await expect(page.locator("#enrol-status")).toHaveText("Votre passkey est enregistrée.");
+  await page.goto("/login");
+  await page.getByLabel("Adresse email", { exact: true }).fill("efface@example.org");
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.locator("#login-status")).toContainText("Vous êtes connecté");
+  const confirm = page.locator("#reauth button");
+  const erase = page.locator("#bot-gesture button");
+  for (const [lang, width, colorScheme] of [["fr", 1440, "light"], ["fr", 1440, "dark"], ["fr", 320, "light"], ["ar", 1440, "light"], ["ar", 320, "dark"]] as const) {
+    await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    for (const [name, address] of [["page", "/bot/history/41"], ["exporter", "/bot/history/41/export"], ["effacer", "/bot/history/41/redact"], ["en-place", "/bot/history/42/redact"]]) {
+      await page.goto(address);
+      await look(page, info, `${name}-${lang}-${width}-${colorScheme}`);
+    }
+  }
+  await context.addCookies([{ name: "__Host-waqf-lang", value: "fr", url: "https://localhost:8081", secure: true }]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/bot/history/41");
+  await page.getByRole("link", { name: "Exporter cette version…" }).click();
+  await confirm.click();
+  await expect(page.locator("#bot-export button")).toBeFocused();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  expect(download.suggestedFilename()).toBe("bot-version-41.json");
+  expect(readFileSync(await download.path(), "utf8")).toBe(plan("Quel souci ?", "", 3));
+  await page.locator(".back a").click();
+  await page.getByRole("link", { name: "Effacer ses textes…" }).click();
+  await expect(erase).toBeHidden();
+  await confirm.click();
+  await expect(erase).toBeFocused();
+  await look(page, info, "effacer-pret");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Les textes de cette version ont été effacés.")).toBeVisible();
+  await expect(page).toHaveURL("/bot/history/41");
+  await expect(page.locator('main a[href$="/redact"], main a[href$="/export"]')).toHaveCount(0);
+  await look(page, info, "efface");
   expect(problems).toEqual([]);
 });

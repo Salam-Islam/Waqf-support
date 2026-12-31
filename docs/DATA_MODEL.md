@@ -1242,7 +1242,7 @@ CREATE TABLE tracking_tokens (
 --           chaque enregistrement), address, model, clé d'API chiffrée (key_version, key_nonce, key_sealed : AES-256-GCM, sous-clé HKDF
 --           d'`ip_hash_key`, liée à id et address), key_saved_at, tested_at (essai réussi avec ces réglages exacts), tries, tries_since
 --           (10 essais par quart d'heure), contract_at, contract_by, register_at, register_by. Changer d'adresse remet tout à zéro.
---           Hors de l'export complet ; app_ro : aucun droit. Ne dit pas qui s'en sert : rien ne l'allume encore.
+--           Hors de l'export complet ; app_rw ne modifie ni id ni address ; app_ro : aucun droit. Ne dit pas qui s'en sert : rien ne l'allume encore.
 -- Une autre fonction de l'IA (résumé, traduction) ajoutera sa colonne `task` avec son code.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,

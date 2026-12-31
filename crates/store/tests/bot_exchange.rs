@@ -616,7 +616,14 @@ async fn ac_p5_t3_export_version_exact() -> R {
     for signed in [ExportOf::Pending, ExportOf::Version(2)] {
         assert_eq!(exported(&pool, signed, first).await?, Err(BotStoreError::KeyRequired), "{signed:?}");
     }
+    // L'enregistrement réécrit (la note), puis les textes seuls, puis avec l'empreinte du contenu : jamais rendus.
+    run(&pool, "UPDATE bot_versions SET note = note || '.'").await?;
+    assert_eq!(exported(&pool, first, first).await?, Err(BotStoreError::Corrupt));
+    run(&pool, "UPDATE bot_versions SET note = left(note, -1)").await?;
+    assert!(exported(&pool, first, first).await?.is_ok());
     run(&pool, "UPDATE bot_versions SET texts = replace(texts, 'Texte.', 'Faux.')").await?;
+    assert_eq!(exported(&pool, first, first).await?, Err(BotStoreError::Corrupt));
+    run(&pool, "UPDATE bot_versions SET content_digest = sha256(convert_to('waqf-bot-content/format-3' || chr(10) || array_to_string(languages, ',') || ',' || chr(10) || texts, 'UTF8'))").await?;
     assert_eq!(exported(&pool, first, first).await?, Err(BotStoreError::Corrupt));
     Ok(())
 }
