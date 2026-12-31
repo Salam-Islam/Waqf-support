@@ -1,0 +1,64 @@
+<h2>{{ tr.msg("ai-uses") }}</h2>
+<div class="tableau" role="region" aria-label='{{ tr.msg("ai-uses") }}' tabindex="0">
+<table class="tags" id="usages">
+<thead><tr><th scope="col">{{ tr.msg("ai-use") }}</th><th scope="col">{{ tr.msg("ai-service-model") }}</th></tr></thead>
+<tbody>
+<tr><th scope="row">{{ tr.msg("ai-use-drafts") }}</th><td>{% if model %}{{ tr.msg("ai-use-local") }}{% else %}{{ tr.msg("ai-use-no-model") }}{% endif %}</td></tr>
+<tr><th scope="row">{{ tr.msg("ai-use-translate") }}</th><td>{{ tr.msg("ai-use-later") }}</td></tr>
+<tr><th scope="row">{{ tr.msg("ai-use-voice") }}</th><td>{{ tr.msg("ai-use-later") }}</td></tr>
+</tbody>
+</table>
+</div>
+<section id="service">
+<h2>{{ tr.msg("ai-service-title") }}</h2>
+<p>{{ tr.msg("ai-service-intro") }}</p>
+{%- if let Some(n) = s.notice %}
+{%- if n.is_error() %}
+<p role="alert" id="erreur-service" class="form-error" tabindex="-1" autofocus>{{ tr.msg(n.key()) }}</p>
+{%- else %}
+<p role="status" class="fait" tabindex="-1" autofocus>{{ tr.msg(n.key()) }}</p>
+{%- endif %}
+{%- endif %}
+{%- if !s.relay && s.notice != Some(ServiceNotice::NoRelay) %}
+<p id="sans-relais">{{ tr.msg("ai-service-no-relay") }}</p>
+{%- endif %}
+{%- if let Some(saved) = s.saved %}
+<p id="service-enregistre"><strong><bdi>{{ saved.name }}</bdi></strong>, <bdi dir="ltr">{{ saved.model }}</bdi>. {{ tr.with("ai-service-key-saved", saved.key_saved.as_str()) }} {% if let Some(at) = saved.tested %}{{ tr.with("ai-service-tested", at.as_str()) }}{% else %}{{ tr.msg("ai-service-untested") }}{% endif %}</p>
+{%- if owner %}
+<div class="service-gestes">
+<form hx-post="/admin/ai/service/test" hx-sync="this:drop" hx-target="#service" hx-select="#service" hx-swap="outerHTML"><button class="button-neutral"{% if !s.relay %} disabled{% endif %} aria-describedby="aide-essai">{{ tr.msg("ai-service-test") }}</button></form>
+<form action="/admin/ai/service/confirm" method="get"><input type="hidden" name="forget" value="1"><button class="button-link">{{ tr.msg("ai-service-forget") }}</button></form>
+</div>
+<p class="hint" id="aide-essai">{{ tr.msg("ai-service-test-help") }}</p>
+{%- endif %}
+{%- endif %}
+<form id="choix-service" class="reglages-form" action="/admin/ai/service/confirm" method="get">
+<label>{{ tr.msg("ai-service-which") }}
+<select name="service"{% if !owner %} disabled{% endif %}>
+{%- for (code, name, chosen) in s.services %}
+<option value="{{ code }}"{% if *chosen %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+<option value="other"{% if s.other %} selected{% endif %}>{{ tr.msg("ai-service-other") }}</option>
+</select></label>
+<div class="autre-service">
+<label>{{ tr.msg("ai-service-address") }}
+<input name="address" inputmode="url" autocomplete="off" spellcheck="false" dir="ltr" maxlength="300" placeholder="https://api.example.org/v1" value="{{ s.address }}" aria-describedby="aide-adresse{% if s.notice == Some(ServiceNotice::WrongAddress) %} erreur-service" aria-invalid="true{% endif %}"{% if !owner %} disabled{% endif %}></label>
+<p class="hint" id="aide-adresse">{{ tr.msg("ai-service-address-help") }}</p>
+</div>
+<label>{{ tr.msg("ai-service-model") }}
+<input name="model" autocomplete="off" spellcheck="false" dir="ltr" value="{{ s.model }}" aria-describedby="aide-modele{% if s.notice == Some(ServiceNotice::WrongModel) %} erreur-service" aria-invalid="true{% endif %}"{% if !owner %} disabled{% endif %}></label>
+<p class="hint" id="aide-modele">{{ tr.msg("ai-service-model-help") }}</p>
+{%- if let Some(saved) = s.saved %}
+<fieldset>
+<legend>{{ tr.msg("ai-service-before") }}</legend>
+<label><input type="checkbox" name="contract" value="1"{% if saved.contract.is_some() %} checked{% endif %}{% if !owner %} disabled{% endif %} aria-describedby="aide-contrat"> {{ tr.msg("ai-service-contract") }}</label>
+<p class="hint" id="aide-contrat">{{ tr.msg("ai-service-contract-help") }}{% if let Some((at, by)) = saved.contract %} <bdi>{{ by }}</bdi>, {{ at }}.{% endif %}</p>
+<label><input type="checkbox" name="register" value="1"{% if saved.register.is_some() %} checked{% endif %}{% if !owner %} disabled{% endif %} aria-describedby="aide-registre"> {{ tr.msg("ai-service-register") }}</label>
+<p class="hint" id="aide-registre">{{ tr.msg("ai-service-register-help") }}{% if let Some((at, by)) = saved.register %} <bdi>{{ by }}</bdi>, {{ at }}.{% endif %}</p>
+</fieldset>
+{%- endif %}
+{%- if owner %}
+<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+{%- endif %}
+</form>
+</section>

@@ -7342,6 +7342,78 @@ test("ac_p2_t38_mailboxes_e2e", async ({ browser }, info) => {
   expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
 });
 
+test("ac_p6_t11_ai_service_e2e", async ({ browser }, info) => {
+  // P6-T11e2 (ADR 0031) : choisir un service d'IA, le confirmer avec sa clé d'accès puis sa clé d'API, le tester, l'oublier. Aucun relais
+  // n'écoute : le test dit qu'il n'a pas pu joindre le service. Français et arabe, clair et sombre, large et téléphone, axe sans violation.
+  sql("UPDATE agents SET role = 'owner' WHERE email = 'admin@example.org'");
+  const words = {
+    fr: { title: "Un autre service", confirm: "Confirmer le service d’IA", wrong: "Adresse refusée" },
+    ar: { title: "خدمة أخرى", confirm: "تأكيد خدمة الذكاء الاصطناعي", wrong: "العنوان مرفوض" },
+  } as const;
+  for (const [language, colorScheme, width] of [
+    ["fr", "light", 1280], ["ar", "dark", 1280], ["fr", "dark", 390], ["ar", "light", 390],
+  ] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    const w = words[language];
+    const name = `p6-t11-${language}-${colorScheme}-${width}`;
+    const sound = async (screen: string) => {
+      await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${screen} : rien ne déborde`).toBe(true);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${name} ${screen} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`${name}-${screen}.png`), fullPage: true });
+    };
+    await tab.goto("/admin/ai");
+    await expect(tab.getByRole("heading", { level: 2, name: w.title })).toBeVisible();
+    const [service, address, model] = [tab.locator('select[name="service"]'), tab.locator('input[name="address"]'), tab.locator('input[name="model"]')];
+    await expect(address).toBeHidden();
+    await sound("page");
+    await service.selectOption("other");
+    await address.fill("http://llm.example.org");
+    await model.fill("modele-1");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator("#erreur-service")).toContainText(w.wrong);
+    await expect(address).toHaveValue("http://llm.example.org");
+    await sound("refus");
+    await service.selectOption("mistral");
+    await expect(address).toBeHidden();
+    await model.press("Enter");
+    await expect(tab.getByRole("heading", { level: 1, name: w.confirm })).toBeVisible();
+    await expect(tab.locator('input[name="key"]')).toBeHidden();
+    await sound("confirmer");
+    await context.close();
+  }
+  expect(sql("SELECT count(*) FROM ai_service")).toBe("0");
+
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto("/admin/ai/service/confirm?service=mistral&model=modele-1");
+  const key = page.locator('input[name="key"]');
+  await page.locator("#reauth button").click();
+  await expect(key).toBeFocused();
+  await key.fill("deux mots");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#enrol-status")).toContainText("clé d’API manque");
+  await key.fill("sk-inventee");
+  await page.screenshot({ path: info.outputPath("p6-t11-cle.png"), fullPage: true });
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#service-enregistre")).toContainText("Pas encore testé");
+  expect(await page.content()).not.toContain("sk-inventee");
+  await page.locator("#service").getByRole("button", { name: "Tester" }).press("Enter");
+  await expect(page.locator("#erreur-service")).toContainText("ne répond pas");
+  await expect(page.locator("#erreur-service")).toBeFocused();
+  await page.screenshot({ path: info.outputPath("p6-t11-essai.png"), fullPage: true });
+  await page.locator("#service").getByRole("button", { name: "Oublier ce service" }).click();
+  await page.locator("#reauth button").click();
+  const forget = page.locator("#settings-ai-service button");
+  await expect(forget).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#service")).toBeVisible();
+  await expect(page.locator("#service-enregistre")).toHaveCount(0);
+  expect(sql("SELECT count(*) FROM ai_service")).toBe("0");
+  expect(problems.filter((text) => !/422 \(Unprocessable/.test(text))).toEqual([]);
+});
+
 test("ac_p2_t36_one_settings_page_e2e", async ({ browser }, info) => {
   // P2-T36a (F-ADMIN-4) : la page unique « Réglages », trouvée et parcourue au clavier. La recherche filtre pendant la frappe, sans
   // perdre le focus ni la saisie. Français et arabe, clair et sombre, large et téléphone, axe sans violation.

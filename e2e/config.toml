@@ -14,3 +14,5 @@ blob_dir = "/tmp/waqf_e2e-blobs"
 help_center = "public"
 # Antivirus (P1-T7c2) : réglé, donc l'original d'une pièce saine s'offre ; aucun service n'écoute, donc rien n'est jugé ici.
 clamd_socket = "/tmp/waqf_e2e-clamd.sock"
+# Relais vers les services d'IA (P6-T11) : réglé, donc « Tester » s'offre ; aucun service n'écoute, donc rien ne sort d'ici.
+ai_relay = "http://127.0.0.1:1"

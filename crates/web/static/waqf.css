@@ -1009,6 +1009,12 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .fond { display: grid; place-content: center; margin-block-start: var(--u1); padding: var(--u4); min-inline-size: 10rem; min-block-size: 4.5rem; border: 1px solid var(--trait); border-radius: var(--angle); background: Canvas; }
 .fond.clair { color-scheme: light; }
 .fond.sombre { color-scheme: dark; }
+/* Service d'IA extérieur (P6-T11e2) : l'adresse n'est à taper que pour « Autre ». */
+#choix-service:not(:has(option[value="other"]:checked)) .autre-service { display: none; }
+#choix-service input:not([type="checkbox"]) { inline-size: min(28rem, 100%); }
+#choix-service select { display: block; }
+.service-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); }
+.service-gestes form { margin: 0; }
 /* Fichier des réglages (P2-T42b) : la clé n'est demandée qu'une fois ce qui change montré. */
 #revue:not(:has([form="settings-file"])) ~ #revue-cle { display: none; }
 .tableau { position: relative; overflow-x: auto; }

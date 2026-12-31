@@ -5,6 +5,7 @@ mod access_log;
 mod add_passkey;
 mod address;
 mod admin_ai;
+mod admin_ai_service;
 mod admin_audit;
 mod admin_audit_export;
 mod admin_bot_rules;
@@ -132,6 +133,7 @@ mod responses_page;
 mod search;
 mod search_articles;
 mod search_bulk;
+pub use admin_ai_service::{AiService, TrialFailure, TryService};
 pub use os_rng::{probe_token, secret_rng, tracking_token};
 mod passkeys;
 pub mod pending;
@@ -265,6 +267,7 @@ struct AppState {
     copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     ai: Option<LeftOut>,
+    ai_service: Option<AiService>,
     version: Version,
     /// Dossier des secrets du serveur, pour dire si le mot de passe d'une boîte y est (P2-T38c).
     mail_secrets: Option<Arc<std::path::Path>>,
@@ -327,6 +330,8 @@ pub struct Options {
     pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     pub ai: Option<LeftOut>,
+    /// Enregistrer un service d'IA extérieur, et l'essayer (P6-T11e2).
+    pub ai_service: Option<AiService>,
     /// Version en service (P2-T51).
     pub version: Version,
     /// Dossier des secrets du serveur (P2-T38c) ; sans lui, aucune boîte n'entre en service depuis l'écran.
@@ -524,6 +529,7 @@ fn build(
         bot,
         bot_second: options.bot_second,
         ai: options.ai,
+        ai_service: options.ai_service,
         version: options.version,
         mail_secrets: options.mail_secrets.map(Arc::from),
         copies: options.copies,
@@ -982,6 +988,13 @@ fn build(
             "/admin/ai/confirm",
             get(admin_ai::confirm).post(admin_ai::save).layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
         )
+        .route(
+            "/admin/ai/service/confirm",
+            get(admin_ai_service::confirm)
+                .post(admin_ai_service::save)
+                .layer(DefaultBodyLimit::max(limits::AI_SERVICE_FORM_MAX_BYTES)),
+        )
+        .route("/admin/ai/service/test", post(admin_ai_service::test))
         .route("/admin/links", get(admin_links::page))
         .route(
             "/admin/links/confirm",
