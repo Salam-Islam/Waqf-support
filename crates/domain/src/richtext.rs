@@ -35,6 +35,17 @@ pub enum Block {
     Numbered(Vec<Line>),
 }
 
+/// Ces lignes ont-elles une lettre hors d'un lien ? Un lien s'affiche isolé (`<bdi>`) : `dir="auto"` ne le lit pas, et un
+/// bloc fait de seuls liens s'alignerait toujours à gauche. `linked` faux : un libellé s'affiche comme du texte.
+#[must_use]
+pub fn has_direction(lines: &[Line], linked: bool) -> bool {
+    lines.iter().flatten().any(|part| match part {
+        Inline::Text(text) | Inline::Bold(text) => text.chars().any(char::is_alphabetic),
+        Inline::Named { label, .. } => !linked && label.chars().any(char::is_alphabetic),
+        Inline::Link(_) => false,
+    })
+}
+
 /// Découpe un texte en blocs. Une ligne vide sépare deux paragraphes ; aucun caractère visible n'est perdu, sauf les
 /// marques de liste (une liste numérotée s'affiche avec les numéros écrits : 1, 2, 3…).
 #[must_use]

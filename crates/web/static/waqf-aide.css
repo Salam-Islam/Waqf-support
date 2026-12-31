@@ -91,9 +91,11 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
 .saut { position: absolute; inset-inline-start: var(--u2); inset-block-start: -5rem; padding: var(--u2) var(--u4); background: var(--papier); }
 .saut:focus { inset-block-start: var(--u2); }
 .echanges { display: grid; gap: var(--u4); margin: var(--u6) 0; padding: 0; list-style: none; }
-.echanges li { padding: var(--u3) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle); }
+.echanges > li { padding: var(--u3) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle); }
 .echanges .nous { background: var(--lettre); }
 .echanges p { margin: 0; }
+.mise { display: grid; gap: var(--u3); overflow-wrap: anywhere; }
+.mise :is(ul, ol) { margin: 0; padding-inline-start: var(--u6); }
 .echanges .texte, .joint .texte { white-space: pre-wrap; }
 .qui { display: flex; flex-wrap: wrap; gap: 0 var(--u3); color: var(--encre-2); }
 .fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }

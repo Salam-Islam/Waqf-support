@@ -317,3 +317,44 @@ async fn ac_p3_t3_page_is_404_unless_enabled() -> R {
     assert_eq!(off.act("do=confirm").await?.status, StatusCode::NOT_FOUND);
     Ok(())
 }
+
+/// P1-T22q (F-WIDGET-5) : la réponse de l'équipe se lit mise en forme, comme dans l'email ; ce que la personne a écrit
+/// reste tel quel, et aucun HTML ne passe.
+#[tokio::test]
+async fn ac_p1_t22_tracking_page_formats_the_team_only() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    request(&pool).await?;
+    let site = Site::open(pool.clone())?;
+    site.act("do=confirm").await?;
+    site.act("do=reply&message=Avec+**mes**+mots").await?;
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (display_name, email, role) VALUES ('Sami', 'sami@example.org', 'agent') RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+         SELECT c.id, 'public_reply', a.id, $1, 'sent', 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
+         FROM conversations c, a",
+    )
+    .bind("**Ouvrez** le menu <i>:\n\n- un\n- deux\n\n[Guide](https://example.org/guide)")
+    .bind(NOW + 60_000_000)
+    .execute(&pool)
+    .await?;
+    let html = site.get(LINK, "fr").await?.html;
+    for shown in [
+        "<strong>Ouvrez</strong> le menu &#60;i&#62;:",
+        "<li>un</li><li>deux</li>",
+        r#"<a href="https://example.org/guide" target="_blank" rel="noopener noreferrer"><bdi>Guide</bdi></a>"#,
+        "Avec **mes** mots",
+    ] {
+        assert!(html.contains(shown), "{shown} : {html}");
+    }
+    // En arabe, une liste de seuls liens suit la page au lieu de s'aligner à gauche ; un texte garde son propre sens.
+    sqlx::query("UPDATE messages SET body_text = $1 WHERE kind = 'public_reply'")
+        .bind("**افتح** القائمة\n\n- https://example.org/a\n- [الدليل](https://example.org/b)")
+        .execute(&pool)
+        .await?;
+    let html = site.get(LINK, "ar").await?.html;
+    for shown in [r#"<p dir="auto"><strong>افتح</strong> القائمة</p>"#, "<ul><li><a href=", "<bdi>الدليل</bdi>"]
+    {
+        assert!(html.contains(shown), "{shown} : {html}");
+    }
+    Ok(())
+}

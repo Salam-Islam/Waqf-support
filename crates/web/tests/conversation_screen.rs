@@ -122,6 +122,18 @@ async fn msg(pool: &PgPool, number: i64, kind: &str, body: &str, age_secs: i64, 
     Ok(())
 }
 
+/// Les messages reçus le sont par email, comme la réception l'écrit : sans `email_meta`, ils viennent du site (P1-T22q).
+async fn by_email(pool: &PgPool) -> R<()> {
+    sqlx::raw_sql(
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category)
+         SELECT id, sha256(convert_to(id::text, 'UTF8')), sha256(convert_to(id || 'r', 'UTF8')), 'membre@example.net', '{}', 'human'
+         FROM messages m WHERE kind = 'inbound' AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id)",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// La page sans la palette de commandes (qui cite des libellés d'action sans qu'ils soient affichés).
 fn without_palette(html: &str) -> String {
     match html
@@ -487,6 +499,7 @@ async fn ac_p1_t19_header_and_grouped_messages() -> R<()> {
     msg(&pool, n, "public_reply", "réponse", 200, "sent", false).await?;
     msg(&pool, n, "inbound", "signalé", 100, "none", true).await?;
     msg(&pool, n, "inbound", "après", 50, "none", false).await?;
+    by_email(&pool).await?;
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     let all = articles(&page);
     let [day_before, first, second, reply, flagged, after] = all.as_slice() else {
@@ -831,6 +844,7 @@ async fn ac_p1_t20_conversation_shows_each_fact_once() -> R<()> {
     let bilal = new_contact(&pool, "Bilal", "bilal@example.net", false).await?;
     let paused = conv(&pool, &bilal, "En attente", "open", 60).await?;
     msg(&pool, paused, "inbound", "Salam", 60, "none", false).await?;
+    by_email(&pool).await?;
     sqlx::query(
         "UPDATE conversations SET status = 'snoozed', snoozed_until = to_timestamp($2::float8) WHERE number = $1",
     )

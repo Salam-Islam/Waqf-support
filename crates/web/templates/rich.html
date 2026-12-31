@@ -1,14 +1,14 @@
-{#- Texte mis en forme (`domain::richtext`) : un fil de demande (`message.html`) et la lecture d'une réponse type. -#}
+{#- Texte mis en forme (`domain::richtext`) : un fil de demande (`message.html`), la page de suivi et la lecture d'une réponse type. Un bloc fait de seuls liens suit le sens de la page. -#}
 {% macro line(parts, links) %}{% for part in parts %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Named with { label, url } %}{% if links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer"><bdi>{{ label }}</bdi></a>{% else %}{{ label }} (<bdi dir="ltr">{{ url }}</bdi>){% endif %}{% endmatch %}{% endfor %}{% endmacro %}
 {% macro blocks(list, links) %}
 {%- for block in list %}
 {% match block %}
 {%- when Block::Paragraph(lines) -%}
-<p dir="auto">{% for one in lines %}{% if !loop.first %}<br>{% endif %}{% call line(one, links) %}{% endcall %}{% endfor %}</p>
+<p{% if domain::richtext::has_direction(lines, *links) %} dir="auto"{% endif %}>{% for one in lines %}{% if !loop.first %}<br>{% endif %}{% call line(one, links) %}{% endcall %}{% endfor %}</p>
 {%- when Block::Bullets(lines) -%}
-<ul dir="auto">{% for one in lines %}<li>{% call line(one, links) %}{% endcall %}</li>{% endfor %}</ul>
+<ul{% if domain::richtext::has_direction(lines, *links) %} dir="auto"{% endif %}>{% for one in lines %}<li>{% call line(one, links) %}{% endcall %}</li>{% endfor %}</ul>
 {%- when Block::Numbered(lines) -%}
-<ol dir="auto">{% for one in lines %}<li>{% call line(one, links) %}{% endcall %}</li>{% endfor %}</ol>
+<ol{% if domain::richtext::has_direction(lines, *links) %} dir="auto"{% endif %}>{% for one in lines %}<li>{% call line(one, links) %}{% endcall %}</li>{% endfor %}</ol>
 {%- endmatch %}
 {%- endfor %}
 {%- endmacro %}

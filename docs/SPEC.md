@@ -228,6 +228,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **AC-CONV-1** : la table des transitions est vérifiée exhaustivement (Kani + proptest).
 - **AC-CONV-2** : l'auto-résolution à 168 h est testée avec une horloge simulée (juste avant, juste après).
 - **AC-CONV-3** (P1-T22o) : une demande fermée dit qu'elle ne se rouvre pas et qu'un nouveau message en crée une autre ; une demande en spam dit qui peut l'en retirer. La demande ouverte juste après une fermeture est montrée comme sa suite, jamais comme un doublon ; si son premier message ne dit pas sa langue, elle garde celle de la demande fermée, pour la même fiche contact seulement (une adresse de formulaire pas encore confirmée est une autre fiche).
+- **AC-CONV-4** (P1-T22q) : une demande sans objet (le formulaire n'en demande pas) se lit « Sans objet » partout où son objet s'affiche, et son lien garde un texte ; un message reçu sans nom d'expéditeur porte son adresse, sinon la façon dont l'en-tête nomme la personne ; le fil dit si un message vient d'un email ou du site.
 
 ## 6. Collaboration (F-COLLAB)
 
@@ -326,6 +327,7 @@ une page de l'outil dans un cadre (iframe ; ADR 0024). Rien n'est demandé à l'
 - **AC-WIDGET-4** : l'accusé de réception ne contient aucune chaîne fournie par l'utilisateur (propriété).
 - **AC-WIDGET-5** : la réponse HTTP de création ne contient aucun jeton de suivi, et le widget n'écrit rien dans le stockage du site hôte (test E2E).
 - **AC-WIDGET-6** : une demande du widget avec l'email d'un contact existant n'est pas rattachée à sa fiche tant que le lien n'a pas été confirmé.
+- **AC-WIDGET-7** (P1-T22q) : la page de suivi montre la réponse de l'équipe mise en forme (gras, listes, liens), sans HTML ; ce que la personne a écrit reste tel quel.
 
 ## 11. Bot de qualification (F-BOT) — détails dans BOT.md
 
@@ -387,6 +389,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-KB-4** : traductions liées entre elles. Les traductions à mettre à jour sont signalées quand l'original change.
 - **AC-HC-1** : l'import reprend tous les articles d'un jeu d'essai **inventé**, dans toutes leurs langues, sans perte d'image ni de lien ; le rapport nomme ce qui est écarté et une seconde passe ne crée aucun doublon.
 - **AC-HC-2** : Lighthouse SEO ≥ 95 et accessibilité ≥ 95 sur un article FR et un article AR.
+- **AC-HC-3** (P1-T22q) : dans une langue où seul un bulletin est en ligne, l'accueil du centre d'aide n'offre pas de recherche.
 
 ## 13. Bulletins d'incident (F-BULLETIN)
 

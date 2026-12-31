@@ -27,7 +27,7 @@
 <dt>{{ tr.msg("erase-addresses") }}</dt><dd>{% for address in c.addresses %}<bdi dir="ltr">{{ address }}</bdi>{% endfor %}</dd>
 <dt>{{ tr.msg("erase-requests") }}</dt><dd>{{ c.conversations }}</dd>
 {%- if let Some((last, subject)) = c.last %}
-<dt>{{ tr.msg("merge-last") }}</dt><dd><span><a href="/c/{{ last }}" dir="ltr">{{ last }}</a> · <bdi>{{ subject }}</bdi></span></dd>
+<dt>{{ tr.msg("merge-last") }}</dt><dd><span><a href="/c/{{ last }}" dir="ltr">{{ last }}</a> · <bdi>{{ tr.subject(subject) }}</bdi></span></dd>
 {%- endif %}
 </dl>
 </section>
