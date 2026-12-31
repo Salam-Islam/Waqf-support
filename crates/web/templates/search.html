@@ -1,7 +1,7 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("search-title") }} · {% endblock %}
 {%- macro row(h) %}
-<li class="ligne">{% if can_bulk %}<label class="coche"><input type="checkbox" class="pick"{% if !h.twin %} name="pick"{% endif %} value="{{ h.number }}:{{ h.version }}"><span class="visually-hidden">{{ tr.msg("search-bulk-pick") }} <bdi>{{ h.contact }}</bdi>, <bdi>{{ h.subject }}</bdi></span></label>{% endif %}<a class="res" href="/c/{{ h.number }}" data-apercu="apercu-{{ h.number }}"><b><bdi>{{ h.contact }}</bdi></b><span class="o"><bdi>{{ h.subject }}</bdi></span><span class="q">{% if let Some(key) = h.state_key %}{{ tr.msg(key) }}{% else %}<bdi>{{ h.state_name }}</bdi>{% endif %}</span><time class="t"{% if h.when_key.is_none() %} datetime="{{ h.when_date }}"{% endif %}>{% if let Some(n) = h.when_count %}{{ n }} {% endif %}{% if let Some(key) = h.when_key %}{{ tr.msg(key) }}{% else %}{{ tr.day(h.when_date) }}{% endif %}</time></a></li>
+<li class="ligne">{% if can_bulk %}<label class="coche"><input type="checkbox" class="pick"{% if !h.twin %} name="pick"{% endif %} value="{{ h.number }}:{{ h.version }}"><span class="visually-hidden">{{ tr.msg("search-bulk-pick") }} <bdi>{{ tr.person(h.contact) }}</bdi>, <bdi>{{ tr.subject(h.subject) }}</bdi></span></label>{% endif %}<a class="res" href="/c/{{ h.number }}" data-apercu="apercu-{{ h.number }}"><b><bdi>{{ tr.person(h.contact) }}</bdi></b><span class="o"><bdi>{{ tr.subject(h.subject) }}</bdi></span><span class="q">{% if let Some(key) = h.state_key %}{{ tr.msg(key) }}{% else %}<bdi>{{ h.state_name }}</bdi>{% endif %}</span><time class="t"{% if h.when_key.is_none() %} datetime="{{ h.when_date }}"{% endif %}>{% if let Some(n) = h.when_count %}{{ n }} {% endif %}{% if let Some(key) = h.when_key %}{{ tr.msg(key) }}{% else %}{{ tr.day(h.when_date) }}{% endif %}</time></a></li>
 {%- endmacro %}
 {% block shortcuts %}
 {% include "shortcuts_help.html" %}
@@ -72,7 +72,7 @@
 </div>
 {%- if let Some(first) = first %}
 <aside class="col apercu" aria-labelledby="apercu-title">
-<h2 id="apercu-title" class="apercu-titre">{{ tr.msg("search-preview") }} · <bdi id="apercu-name">{{ first.contact }}</bdi></h2>
+<h2 id="apercu-title" class="apercu-titre">{{ tr.msg("search-preview") }} · <bdi id="apercu-name">{{ tr.person(first.contact) }}</bdi></h2>
 <div id="apercu-body">
 {%- if let Some(text) = first.preview %}<p class="apercu-texte" dir="auto"><bdi>{{ text }}</bdi></p>{% else %}<p class="apercu-vide">{{ tr.msg("search-preview-none") }}</p>{% endif %}
 </div>
@@ -117,7 +117,7 @@
 {%- endif %}
 </div>
 {%- for h in hits %}
-<template id="apercu-{{ h.number }}" data-name="{{ h.contact }}" data-count="{{ tr.msg("search-messages") }} {{ h.messages }}">
+<template id="apercu-{{ h.number }}" data-name="{{ tr.person(h.contact) }}" data-count="{{ tr.msg("search-messages") }} {{ h.messages }}">
 {%- if let Some(text) = h.preview %}<p class="apercu-texte" dir="auto"><bdi>{{ text }}</bdi></p>{% else %}<p class="apercu-vide">{{ tr.msg("search-preview-none") }}</p>{% endif -%}
 </template>
 {%- endfor %}

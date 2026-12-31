@@ -191,8 +191,8 @@ pub async fn list(
                     c.updated_at, c.id
            LIMIT $4)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
-                coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
-                          ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.email = c.reply_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
+                coalesce((SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id
+                          ORDER BY ce.status = 'bouncing', ce.email = c.confirmed_email DESC NULLS LAST, ce.email = c.reply_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
                          CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
                 coalesce(NOT a.available AND a.id <> $2::uuid AND c.status IN ('open', 'pending', 'snoozed'), false) AS absent,
