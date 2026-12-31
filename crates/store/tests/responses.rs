@@ -394,7 +394,7 @@ async fn ac_p1_t12_colleague_agent_only_response_protected() -> R {
         assert_eq!(responses::mark_verified(&mut conn, editor, own, now()?).await, denied);
         assert_eq!(responses::set_actions(&mut conn, editor, own, &MacroActions::none()).await, denied);
         assert_eq!(responses::set_owner(&mut conn, other, own, other.agent()).await, denied);
-        assert_eq!(responses::set_scope(&mut conn, other, own, ResponseScope::Public, false).await, denied);
+        assert_eq!(responses::set_scope(&mut conn, other, own, ResponseScope::Public, false, None).await, denied);
         // La transaction refusée n'est annulée qu'à la prochaine requête de sa connexion : sans elle, le verrou reste.
         sqlx::query("SELECT 1").execute(&mut *conn).await?;
     }
@@ -442,7 +442,7 @@ async fn ac_p1_t12_owner_verification_and_scope() -> R {
         responses::set_owner(&mut conn, &kb, own, AgentId::parse(KB_UNKNOWN)?).await,
         Err(ResponsesError::UnknownAgent)
     );
-    responses::set_scope(&mut conn, &kb, own, ResponseScope::Public, true).await?;
+    responses::set_scope(&mut conn, &kb, own, ResponseScope::Public, true, None).await?;
     let response = responses::get(&mut conn, own).await?;
     assert_eq!((response.scope, response.official), (ResponseScope::Public, true));
     assert_eq!(revise(&pool, Editor::Agent(&other), own, "fr", Some(2), None).await, Err(ResponsesError::Denied));
@@ -484,7 +484,7 @@ async fn ac_p1_t12_owner_must_be_active_and_archive_freezes() -> R {
         .fetch_one(&pool)
         .await?;
     assert!(details.contains(OTHER), "{details}");
-    responses::set_scope(&mut conn, &kb, own, ResponseScope::Public, true).await?;
+    responses::set_scope(&mut conn, &kb, own, ResponseScope::Public, true, None).await?;
     let details: String = sqlx::query_scalar("SELECT details::text FROM audit.audit_log ORDER BY seq DESC LIMIT 1")
         .fetch_one(&pool)
         .await?;
@@ -497,7 +497,7 @@ async fn ac_p1_t12_owner_must_be_active_and_archive_freezes() -> R {
     drop(conn);
     let mut conn = pool.acquire().await?;
     assert_eq!(
-        responses::set_scope(&mut conn, &kb, own, ResponseScope::Agents, false).await,
+        responses::set_scope(&mut conn, &kb, own, ResponseScope::Agents, false, None).await,
         Err(ResponsesError::Archived)
     );
     drop(conn);

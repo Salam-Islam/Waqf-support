@@ -208,6 +208,8 @@ pub struct Response {
     pub title: ResponseTitle,
     pub scope: ResponseScope,
     pub official: bool,
+    /// Écrite pour après une action de l'équipe : jamais donnée à l'IA (P6-T2b3).
+    pub after_action: bool,
     pub owner: AgentId,
     /// Langue de l'original (ADR 0022) : les autres langues le traduisent.
     pub source_lang: Locale,
@@ -672,15 +674,16 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
     found.ok_or(ResponsesError::UnknownResponse)
 }
 
-/// Identifiant, titre, portée, officielle, responsable, langue d'origine, vérifiée le, état, actions (étiquettes,
+/// Identifiant, titre, portée, marques (officielle, après action), responsable, langue d'origine, vérifiée le, état, actions (étiquettes,
 /// agent, statut).
-type MetaRow = (String, String, String, bool, String, String, i64, String, Vec<String>, Option<String>, Option<String>);
+type MetaRow =
+    (String, String, String, bool, bool, String, String, i64, String, Vec<String>, Option<String>, Option<String>);
 
 /// Les réponses de `ids` qui existent, comme [`get`], triées par identifiant, dans la transaction de l'appelant.
 pub async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Response>, ResponsesError> {
     let ids: Vec<String> = ids.iter().map(|id| id.as_uuid().to_string()).collect();
     let metas: Vec<MetaRow> = sqlx::query_as(
-        "SELECT id::text, title, scope, official, owner_id::text, source_lang,
+        "SELECT id::text, title, scope, official, after_action, owner_id::text, source_lang,
                 (extract(epoch FROM verified_at) * 1000000)::bigint,
                 CASE WHEN archived_at IS NULL THEN 'active' WHEN to_review THEN 'to_review' ELSE 'archived' END,
                 action_tags::text[], action_assign, action_status
@@ -691,7 +694,9 @@ pub async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Respo
     .await?;
     let mut revisions = latest(tx, &ids).await?;
     let mut out = Vec::new();
-    for (id, title, scope, official, owner, source_lang, verified_at, state, tags, assign, status) in metas {
+    for (id, title, scope, official, after_action, owner, source_lang, verified_at, state, tags, assign, status) in
+        metas
+    {
         let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
         let actions =
             MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| ResponsesError::Corrupt)?;
@@ -701,6 +706,7 @@ pub async fn read(tx: &mut PgConnection, ids: &[ResponseId]) -> Result<Vec<Respo
             title: stored_title(&title)?,
             scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
             official,
+            after_action,
             owner: AgentId::parse(&owner)?,
             source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
             verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
@@ -1197,41 +1203,47 @@ pub async fn set_owner(
     update(conn, Editor::Kb(kb), id, ("response.owner_changed", &changes), query).await
 }
 
-/// Change la portée et la marque « procédure officielle » (`response.scope_changed`) : rédacteur seulement.
+/// Change la portée et les marques « procédure officielle » et « après action » (`response.scope_changed`) : rédacteur seulement.
+/// Sans `after_action`, cette dernière ne bouge pas.
 pub async fn set_scope(
     conn: &mut PgConnection,
     kb: &CanEditSharedResponses,
     id: ResponseId,
     scope: ResponseScope,
     official: bool,
+    after_action: Option<bool>,
 ) -> Result<(), ResponsesError> {
-    write_scope(conn, Editor::Kb(kb), id, scope, official).await
+    write_scope(conn, Editor::Kb(kb), id, (scope, official), after_action).await
 }
 
-/// Pose la marque « procédure officielle » sur une réponse publique, comme [`set_scope`].
+/// Pose la marque « procédure officielle » sur une réponse publique, comme [`set_scope`] ; « après action » ne bouge pas.
 pub(crate) async fn mark_official(
     conn: &mut PgConnection,
     editor: Editor<'_>,
     id: ResponseId,
 ) -> Result<(), ResponsesError> {
-    write_scope(conn, editor, id, ResponseScope::Public, true).await
+    write_scope(conn, editor, id, (ResponseScope::Public, true), None).await
 }
 
 async fn write_scope(
     conn: &mut PgConnection,
     editor: Editor<'_>,
     id: ResponseId,
-    scope: ResponseScope,
-    official: bool,
+    (scope, official): (ResponseScope, bool),
+    after_action: Option<bool>,
 ) -> Result<(), ResponsesError> {
-    let query = sqlx::query("UPDATE responses SET scope = $2, official = $3 WHERE id = $1::uuid")
-        .bind(id.as_uuid().to_string())
-        .bind(scope.as_str())
-        .bind(official);
-    let changes = [
+    let query = sqlx::query(
+        "UPDATE responses SET scope = $2, official = $3, after_action = coalesce($4, after_action) WHERE id = $1::uuid",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(scope.as_str())
+    .bind(official)
+    .bind(after_action);
+    let mut changes = vec![
         ("scope", AuditValue::Code(AuditCode::from_static(scope.as_str())?)),
         ("official", AuditValue::Bool(official)),
     ];
+    changes.extend(after_action.map(|after| ("after_action", AuditValue::Bool(after))));
     update(conn, editor, id, ("response.scope_changed", &changes), query).await
 }
 
@@ -1315,6 +1327,8 @@ pub struct Summary {
     pub title: ResponseTitle,
     pub scope: ResponseScope,
     pub official: bool,
+    /// « Après action » (P6-T2b3).
+    pub after_action: bool,
     pub owner: AgentId,
     pub state: ResponseState,
     /// Langue de l'original (ADR 0022).
@@ -1335,8 +1349,8 @@ pub struct Listed {
     pub truncated: bool,
 }
 
-/// id, titre, portée, marque, responsable, état, langue d'origine, langues.
-type SummaryRow = (String, String, String, bool, String, String, String, Vec<String>);
+/// id, titre, portée, marques (officielle, après action), responsable, état, langue d'origine, langues.
+type SummaryRow = (String, String, String, bool, bool, String, String, String, Vec<String>);
 
 /// Toutes les réponses, actives d'abord, puis à relire, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`, lues dans un même
 /// état de la base ; les traductions à revoir suivent la règle de `Response::late`.
@@ -1345,7 +1359,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let rows: Vec<SummaryRow> = sqlx::query_as(
-        "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text,
+        "SELECT r.id::text, r.title, r.scope, r.official, r.after_action, r.owner_id::text,
                 CASE WHEN r.archived_at IS NULL THEN 'active' WHEN r.to_review THEN 'to_review' ELSE 'archived' END, r.source_lang,
                 ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang)
          FROM responses r ORDER BY r.archived_at IS NOT NULL, NOT r.to_review, lower(r.title), r.title, r.id LIMIT $1",
@@ -1375,7 +1389,7 @@ pub async fn public_titles(conn: &mut PgConnection) -> Result<Vec<(ResponseId, S
 }
 
 fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary, ResponsesError> {
-    let (id, title, scope, official, owner, state, source_lang, languages) = row;
+    let (id, title, scope, official, after_action, owner, state, source_lang, languages) = row;
     let origin = Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?;
     let own: Vec<&Revision> = revisions.iter().filter(|(of, _)| *of == id).map(|(_, r)| r).collect();
     let original = own.iter().find(|r| r.lang == origin).copied();
@@ -1389,6 +1403,7 @@ fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary,
         title: stored_title(&title)?,
         scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
         official,
+        after_action,
         owner: AgentId::parse(&owner)?,
         state: ResponseState::parse(&state)?,
         source_lang: origin,

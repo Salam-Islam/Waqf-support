@@ -871,6 +871,7 @@ erDiagram
     uuid id PK
     text scope
     boolean official
+    boolean after_action
     uuid owner_id FK
     text source_lang
     timestamptz archived_at

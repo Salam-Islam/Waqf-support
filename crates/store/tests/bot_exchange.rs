@@ -367,8 +367,10 @@ async fn ac_p5_t3_import_lists_gaps() -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM responses").await?, 1);
     // Texte d'email distinct gardé, et signalé : le fichier ne le porte pas.
     run(&pool, "UPDATE response_revisions SET email_body = 'Bonjour.', email_links = '[]' WHERE lang = 'fr'").await?;
-    run(&pool, "UPDATE responses SET official = false").await?;
+    run(&pool, "UPDATE responses SET official = false, after_action = true").await?;
     assert_eq!(send(&pool, 5, Some(3), &one(true, &same)?).await?, done(4, 0, 1, &[(R1, Gap::Email)])?);
+    // « Après action » (P6-T2b3) : l'import ne la retire pas.
+    assert_eq!(count(&pool, "SELECT count(*) FROM responses WHERE official AND after_action").await?, 1);
     let changed = one(true, &[("fr", "Neuf."), ("ar", "نص.")])?;
     assert_eq!(send(&pool, 6, Some(4), &changed).await?, done(4, 0, 1, &[(R1, Gap::Email)])?);
     let first = responses::get(&mut *pool.acquire().await?, id(R1)?).await?;

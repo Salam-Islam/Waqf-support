@@ -10,7 +10,8 @@
 <p class="conv-qui"><span>{{ tr.msg("responses-owner") }} : <bdi>{{ owner_name }}</bdi>{% if !to_review %} · {{ tr.msg("responses-verified") }} <time datetime="{{ verified }}">{{ tr.day(verified) }}</time>{% endif %}</span>
 {%- if archived %} <span class="mark mark-status">{{ tr.msg("responses-archived") }}</span>{% endif %}
 {%- if to_review %} <span class="mark mark-warn">{{ tr.msg("responses-to-review") }}</span>{% endif %}
-{%- if official %} <span class="mark mark-status">{{ tr.msg("responses-official") }}</span>{% endif %} <span class="mark mark-status">{% if public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}</span></p>
+{%- if official %} <span class="mark mark-status">{{ tr.msg("responses-official") }}</span>{% endif %}
+{%- if after_action %} <span class="mark mark-status">{{ tr.msg("responses-after-action") }}</span>{% endif %} <span class="mark mark-status">{% if public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}</span></p>
 {%- if can_manage %}
 <div class="conv-actions"><details class="menu" data-menu>
 <summary class="icon-button" title="{{ tr.msg("details-more-actions") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg><span class="visually-hidden">{{ tr.msg("details-more-actions") }}</span></summary>
@@ -182,6 +183,9 @@
 <label><input type="radio" name="scope" value="public"{% if public %} checked{% endif %}> {{ tr.msg("responses-scope-public") }}</label>
 </fieldset>
 <label><input type="checkbox" name="official"{% if official %} checked{% endif %}> {{ tr.msg("responses-official") }}</label>
+{% if after_action %}<input type="hidden" name="after_action_seen" value="on">{% endif %}
+<label><input type="checkbox" name="after_action"{% if after_action %} checked{% endif %} aria-describedby="aide-apres-action"> {{ tr.msg("responses-after-action") }}</label>
+<p class="hint" id="aide-apres-action">{{ tr.msg("responses-after-action-hint") }}</p>
 <p><button class="btn-2">{{ tr.msg("responses-scope-save") }}</button></p>
 </form>
 {%- endif %}

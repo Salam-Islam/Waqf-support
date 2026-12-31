@@ -645,6 +645,7 @@ CREATE TABLE responses (
   title        text NOT NULL,                       -- 1 à 80 caractères, sans contrôle ni espace de bord
   scope        text NOT NULL CHECK (scope IN ('public','agents')),
   official     boolean NOT NULL DEFAULT false,      -- « procédure officielle »
+  after_action boolean NOT NULL DEFAULT false,      -- « après action » (0204, P6-T2b3) : dit une action de l'équipe comme faite ; jamais donnée à l'IA
   owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée

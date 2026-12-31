@@ -107,7 +107,8 @@ fn marks(tr: &i18n::Tr<'_>, row: &Summary) -> Vec<(&'static str, String)> {
     };
     let official = row.official.then(|| ("status", tr.msg("responses-official")));
     let public = (row.scope == ResponseScope::Public).then(|| ("status", tr.msg("responses-scope-public")));
-    std::iter::once(state).chain(official).chain(public).collect()
+    let after = row.after_action.then(|| ("status", tr.msg("responses-after-action")));
+    std::iter::once(state).chain(official).chain(after).chain(public).collect()
 }
 
 /// La navigation et la liste, à côté de `beside`. L'erreur est déjà journalisée.

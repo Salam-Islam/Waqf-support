@@ -240,7 +240,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - **Écarts d'un import**, en codes : texte ou langue différents, titre, marque « procédure officielle », texte d'email distinct que le fichier ne porte pas,
   réponse archivée, réservée aux agents, ou sans aucun texte dans le fichier. L'import **pose** la marque « procédure officielle » sur une réponse
   citée par la version désignée, il ne la **retire** jamais. Une traduction réécrite par un import est « à revoir » : le fichier ne dit pas quel
-  original elle traduit ; celles d'une réponse neuve sont tenues pour à jour.
+  original elle traduit ; celles d'une réponse neuve sont tenues pour à jour. La marque « après action » (P6-T2b3) n'est pas dans le fichier : l'import la laisse à une réponse existante, et une réponse créée ailleurs se marque à la main.
 - La même limite de 4 Mio (`BOT_FILE_MAX_BYTES`) vaut à l'écriture, pour les changements en attente comme pour une version : le plus grand
   graphe permis (600 blocs de neuf boutons) s'enregistre en français, arabe et anglais ; un geste qui la dépasse est refusé sans rien perdre ; un bot dont le fichier des textes la dépasse est refusé comme trop gros dès la relecture,
   puis à la mise en ligne et à la première version ; il n'est jamais mis en ligne pour être jugé illisible ensuite.

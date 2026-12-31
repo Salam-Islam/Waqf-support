@@ -1,5 +1,6 @@
 //! Gestes de gestion d'une réponse (P1-T12c3, BOT §5), depuis sa page : archiver ou restaurer, marquer vérifiée (qui
-//! peut la modifier), transférer le responsable, changer la portée et la marque « procédure officielle » (rédacteur).
+//! peut la modifier), transférer le responsable, changer la portée et les marques « procédure officielle » et
+//! « après action » (rédacteur).
 //! Le stockage contrôle chaque droit sous le verrou de la réponse ; un refus remontre la page avec son message.
 
 use axum::body::Bytes;
@@ -21,7 +22,7 @@ enum Action {
     State(ResponseState),
     Verify,
     Owner(AgentId),
-    Scope(ResponseScope, bool),
+    Scope(ResponseScope, bool, Option<bool>),
     /// Actions de la macro (P1-T12e) ; `None` : une valeur hors de la liste fermée.
     Actions(Option<MacroActions>),
 }
@@ -48,7 +49,10 @@ fn action(form: &[u8]) -> Option<Action> {
         "actions" => Some(Action::Actions(macro_actions(form))),
         "scope" => {
             let official = field(form, "official") == "on";
-            ResponseScope::parse(&field(form, "scope")).ok().map(|scope| Action::Scope(scope, official))
+            // Changée seulement si la case a bougé : une page ouverte avant la marque d'un collègue ne la retire pas.
+            let after = field(form, "after_action") == "on";
+            let after = Some(after).filter(|after| *after != (field(form, "after_action_seen") == "on"));
+            ResponseScope::parse(&field(form, "scope")).ok().map(|scope| Action::Scope(scope, official, after))
         }
         _ => None,
     }
@@ -75,8 +79,8 @@ pub(crate) async fn manage(
             (Action::State(wanted), _) => responses::set_state(&mut conn, editor, id, wanted, now).await.map(|_| ()),
             (Action::Verify, _) => responses::mark_verified(&mut conn, editor, id, now).await,
             (Action::Owner(owner), Some(kb)) => responses::set_owner(&mut conn, kb, id, owner).await,
-            (Action::Scope(scope, official), Some(kb)) => {
-                responses::set_scope(&mut conn, kb, id, scope, official).await
+            (Action::Scope(scope, official, after), Some(kb)) => {
+                responses::set_scope(&mut conn, kb, id, scope, official, after).await
             }
             (Action::Owner(_) | Action::Scope(..), None) => Err(ResponsesError::Denied),
             (Action::Actions(Some(actions)), _) => responses::set_actions(&mut conn, editor, id, &actions).await,

@@ -115,7 +115,10 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
 - **Bulletins en cours** (`store::bulletins::served`) : placés d'abord, écrits à la fin du sommaire (leur départ ne fait relire que la fin, sauf si le sommaire était plein : leur place revient à d'autres fiches), titrés
   « Incident en cours ». Le délai de fraîcheur ne les touche pas : ils ont leur propre fin.
 - **Citation** : `source_id` est l'identifiant de la réponse, de la page ou du bulletin, suivi de `#` et du numéro pour une section.
-- **Prévu** : fiches « après action » écartées (P6-T2b3) ; produit et version de l'application d'un article (à donner avec P6-T5b2).
+- **« Après action »** (P6-T2b3) : une réponse qui dit une action de l'équipe comme faite se marque à l'écran, avec sa portée (qui gère les réponses partagées) ; elle
+  n'est alors ni cherchée, ni au sommaire, ni donnée. Rien n'est marqué tout seul, et V12 n'arrête pas toutes ces tournures (« votre
+  mosquée est corrigée » passe) : marquer ces réponses **avant** d'allumer l'IA. Une réponse marquée pendant qu'un brouillon s'écrit peut encore y être citée ; l'agent relit.
+- **Prévu** : produit et version de l'application d'un article (à donner avec P6-T5b2).
 
 **Existe (P6-T2a, sans écran, rien ne l'appelle encore)**. La recherche par mots partira quand le sommaire sera branché et mesuré :
 - **Sources** (`store::sources::find`) : seulement les réponses de la bibliothèque **publiques et actives**, que seul qui gère les réponses

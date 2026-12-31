@@ -306,6 +306,44 @@ async function topics(page: Page, context: BrowserContext, info: TestInfo, lang:
   expect(problems.filter((text) => !/422 \(Unprocessable|^info: Autofocus/.test(text))).toEqual([]);
 }
 
+/** « Après action » se coche avec la portée, au clavier, et se dit en tête de la réponse. */
+async function afterAction(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const mark = { fr: "Après action", ar: "بعد تدخّل الفريق" }[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const admin = randomBytes(32);
+  const id = sql(`WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('apres-${lang}@example.org', 'Safiya Après', 'admin') RETURNING id),
+      s AS (INSERT INTO sessions (id_hash, agent_id, expires_at) SELECT decode('${createHash("sha256").update(admin).digest("hex")}', 'hex'), id, now() + interval '1 day' FROM a),
+      r AS (INSERT INTO responses (title, scope, owner_id, source_lang, verified_at, created_at) SELECT 'Mosquée corrigée', 'public', id, 'fr', now(), now() FROM a RETURNING id, owner_id)
+    INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at) SELECT id, 'fr', 1, 'Votre mosquée est corrigée.', owner_id, now() FROM r RETURNING response_id;`);
+  await context.clearCookies();
+  await context.addCookies([
+    { name: "__Host-sid", value: admin.toString("base64url"), url: "https://localhost:8081", secure: true, httpOnly: true, sameSite: "Strict" },
+    { name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true },
+  ]);
+  await page.goto(`/responses/${id}`);
+  await page.locator("#gestion > summary").press("Enter");
+  const box = page.getByRole("checkbox", { name: mark });
+  await expect(box).not.toBeChecked();
+  await box.press("Space");
+  await page.locator('form:has(input[value="scope"]) button').press("Enter");
+  await expect(page.locator("header .mark", { hasText: mark })).toBeVisible();
+  await page.locator("#gestion > summary").press("Enter");
+  await expect(box).toBeChecked();
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [390, 844, "dark"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await box.scrollIntoViewIfNeeded();
+    await look(page, info, `apres-${lang}-${width}-${colorScheme}`);
+  }
+  sql(`UPDATE responses SET archived_at = now() WHERE id = '${id}';`);
+  expect(problems).toEqual([]);
+}
+
+test("ac_p6_t2_after_action_fr_e2e", ({ page, context }, info) => afterAction(page, context, info, "fr"));
+test("ac_p6_t2_after_action_ar_e2e", ({ page, context }, info) => afterAction(page, context, info, "ar"));
+
 test("ac_p6_t10_topics_fr_e2e", ({ page, context }, info) => topics(page, context, info, "fr"));
 test("ac_p6_t10_topics_ar_e2e", ({ page, context }, info) => topics(page, context, info, "ar"));
 
