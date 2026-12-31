@@ -165,6 +165,16 @@ async fn ac_p3_t3_link_lives_ninety_days_after_last_exchange() -> TestResult {
     let end = later + validity;
     assert!(read(&pool, &token(1), after(end - US)?).await?.is_some());
     assert!(read(&pool, &token(1), after(end)?).await?.is_none());
+    // Une note de l'équipe n'est pas un échange avec la personne : elle ne prolonge rien.
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('note@example.org', 'X', 'agent') RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, created_at)
+         SELECT $1::uuid, 'internal_note', a.id, 'Note', 'epoch'::timestamptz + $2::bigint * interval '1 microsecond' FROM a",
+    )
+    .bind(&id)
+    .bind(after(end)?.as_unix_micros())
+    .execute(&admin)
+    .await?;
     let keep = limits::ACCESS_TRACE_KEEP;
     assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep)?).await?, 0);
     assert_eq!(store::access_purge::purge(&pool, Kept::default(), after(end + keep + US)?).await?, 1);

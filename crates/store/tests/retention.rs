@@ -441,6 +441,73 @@ async fn ac_p2_t8b_erasure_and_retention_mark_the_same_raw() -> TestResult {
     Ok(())
 }
 
+/// Un même contenu arrive pendant qu'une purge le regarde : l'arrivée tient le verrou de son empreinte, sa ligne n'est pas
+/// encore validée. Chacun des quatre chemins qui suppriment attend, voit la ligne, et laisse le fichier.
+#[tokio::test]
+async fn ac_p2_t8b_purge_waits_for_a_file_being_received() -> TestResult {
+    for path in ["pièce échue", "copie échue", "fichier retiré", "effacement"] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        seed(&pool).await?;
+        sqlx::raw_sql(
+            "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, expires_at, rendered_sha256)
+               SELECT '0190a8f0-0000-7000-8000-0000000002e1', b, 'vieille.png', 'image/png', 10, 'clean', 'epoch', r
+                 FROM (VALUES (decode(repeat('07', 32), 'hex'), NULL), (sha256('autre'), decode(repeat('08', 32), 'hex'))) AS due (b, r);
+             INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('09', 32), 'hex'), '-infinity')",
+        )
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        let now = ago(0)?;
+        let mut arriving = pool.begin().await?;
+        for n in ["07", "08", "09", "0a"] {
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(('x' || encode(substr(decode(repeat($1, 32), 'hex'), 1, 8), 'hex'))::bit(64)::bigint)",
+            )
+            .bind(n)
+            .execute(&mut *arriving)
+            .await?;
+            sqlx::query(
+                "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, expires_at)
+                   VALUES ('0190a8f0-0000-7000-8000-0000000002e4', decode(repeat($1, 32), 'hex'), 'neuve.png', 'image/png', 10,
+                           'clean', now() + interval '90 days')",
+            )
+            .bind(n)
+            .execute(&mut *arriving)
+            .await?;
+        }
+        let mut removed = false;
+        let purge = async {
+            let mut remove = async || {
+                removed = true;
+                Ok::<_, RepoError>(())
+            };
+            let due = store::attachments::due(&app, now, 10).await?;
+            let copied = path == "copie échue";
+            let old = due.iter().find(|file| file.rendered.is_some() == copied).ok_or("pièce échue absente")?;
+            match path {
+                "pièce échue" => store::attachments::purge_one(&app, old, now, remove).await?,
+                "copie échue" => store::attachments::purge_rendered_one(&app, old, now, remove).await?,
+                "fichier retiré" => {
+                    let checks = store::reply_files::due_cleanups(&app, now).await?;
+                    let check = checks.first().ok_or("vérification absente")?;
+                    store::reply_files::clean_one(&app, check, async |_| remove().await).await?;
+                }
+                _ => erasure::clean_blob(&app, RawSha256::from_bytes([10; 32]), async |_| remove().await).await?,
+            }
+            TestResult::Ok(())
+        };
+        let (purged, arrived) = tokio::join!(purge, async {
+            wait_for_a_waiter(&pool).await?;
+            arriving.commit().await?;
+            TestResult::Ok(())
+        });
+        purged?;
+        assert!(!removed, "{path} : contenu supprimé sous une pièce qui arrive");
+        arrived?;
+    }
+    Ok(())
+}
+
 /// Joue `sql` sous `app_rw` dans une transaction annulée, après `setup` joué par le superutilisateur : `now()` y est le
 /// même, les bornes se vérifient à la microseconde.
 async fn denied_after(pool: &PgPool, setup: &'static str, sql: &'static str) -> TestResult<bool> {
