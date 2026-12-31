@@ -139,6 +139,10 @@ impl Database {
         self.ok(&["sh", "-c", psql, "sh", base, query])
     }
 
+    fn state(&self) -> Result<String, Box<dyn Error>> {
+        Ok(self.restore(&["state"])?.split(' ').next().unwrap_or("").to_owned())
+    }
+
     fn bases(&self) -> Result<String, Box<dyn Error>> {
         self.sql("postgres", "SELECT string_agg(datname, ' ' ORDER BY datname) FROM pg_database WHERE datname ~ 'waqf'")
     }
@@ -195,14 +199,18 @@ async fn ac_p2_t53_restore_swaps_at_start_and_holds_replies() -> TestResult {
     assert_eq!((db.contacts()?.as_str(), db.sending()?.as_str()), ("avant depuis", "live"), "le service continue");
     // Un pod qui redémarre sans demande ne change rien.
     db.restore(&["apply"])?;
-    assert_eq!((db.contacts()?.as_str(), db.restore(&["state"])?.as_str()), ("avant depuis", "chargee"));
+    assert_eq!((db.contacts()?.as_str(), db.state()?.as_str()), ("avant depuis", "chargee"));
 
-    db.restore(&["want"])?;
+    // Entre la question et la réponse, quelqu'un d'autre a chargé une autre sauvegarde.
+    db.refused(&["want", "waqf-20200101T000000Z.dump"], "n'est plus la sauvegarde chargée")?;
+    db.refused(&["undo", "waqf-20200101T000000Z.dump"], "aucune restauration de")?;
+    db.restore(&["want", &night])?;
     db.refused(&["load", &night], "n'est pas finie")?;
     db.restore(&["apply"])?;
     assert_eq!((db.contacts()?.as_str(), db.sending()?.as_str()), ("avant", "parallel"));
-    assert_eq!((db.restore(&["state"])?.as_str(), db.bases()?.as_str()), ("essai", "waqf waqf_avant"));
+    assert_eq!((db.state()?.as_str(), db.bases()?.as_str()), ("essai", "waqf waqf_avant"));
     assert!(db.restore(&["list"])?.contains("avant-restauration-"), "la base remplacée est sauvegardée");
+    db.refused(&["check"], "exercice remis")?;
     // Encore un redémarrage avant la confirmation : rien de plus.
     db.restore(&["apply"])?;
     assert_eq!(db.contacts()?, "avant");
@@ -213,18 +221,26 @@ async fn ac_p2_t53_restore_swaps_at_start_and_holds_replies() -> TestResult {
     assert_eq!(db.sql("waqf", settings)?, "PG_UNICODE_FAST {jit=off} false");
 
     db.restore(&["confirm"])?;
-    assert_eq!((db.restore(&["state"])?.as_str(), db.bases()?.as_str()), ("retenue", "waqf"));
+    assert_eq!((db.state()?.as_str(), db.bases()?.as_str()), ("retenue", "waqf"));
     // L'exercice repart de cette base : sans cela, il crierait chaque semaine au journal tronqué.
     db.restore(&["check"])?;
     // Une sauvegarde chargée puis laissée ne fait pas oublier les boîtes coupées.
     db.restore(&["load", &night])?;
     assert_eq!(db.restore(&["held"])?, "support@example.org");
-    db.restore(&["undo"])?;
+    db.restore(&["undo", &night])?;
     db.refused(&["release"], "encore coupée")?;
     db.sql("waqf", "UPDATE mailboxes SET send_mode = 'live'")?;
     assert_eq!(db.restore(&["held"])?, "", "rallumée à la main : plus rien à faire");
     db.restore(&["release"])?;
-    assert_eq!((db.restore(&["state"])?.as_str(), db.bases()?.as_str()), ("aucune", "waqf"));
+    assert_eq!((db.state()?.as_str(), db.bases()?.as_str()), ("aucune", "waqf"));
+
+    // La sauvegarde faite pendant que l'envoi était coupé : la boîte y est coupée, et reste à rallumer.
+    let list = db.restore(&["list"])?;
+    let muted = list.split(' ').next().unwrap_or("");
+    for step in [&["load", muted][..], &["want", muted], &["apply"], &["confirm"]] {
+        db.restore(step)?;
+    }
+    assert_eq!((db.sending()?.as_str(), db.restore(&["held"])?.as_str()), ("parallel", "support@example.org"));
     Ok(())
 }
 
@@ -237,7 +253,7 @@ async fn ac_p2_t53_restore_failure_keeps_the_service() -> TestResult {
     db.sql("waqf", "INSERT INTO contacts (display_name) VALUES ('depuis')")?;
     let service = |what: &str| -> TestResult {
         assert_eq!((db.contacts()?.as_str(), db.sending()?.as_str()), ("avant depuis", "live"), "{what}");
-        assert_eq!((db.restore(&["state"])?.as_str(), db.bases()?.as_str()), ("aucune", "waqf"), "{what}");
+        assert_eq!((db.state()?.as_str(), db.bases()?.as_str()), ("aucune", "waqf"), "{what}");
         Ok(())
     };
     db.refused(&["load", "waqf-20200101T000000Z.dump"], "introuvable")?;
@@ -247,24 +263,43 @@ async fn ac_p2_t53_restore_failure_keeps_the_service() -> TestResult {
     db.sql("waqf", "CREATE TABLE put_back AS SELECT * FROM _sqlx_migrations ORDER BY version DESC LIMIT 1; DELETE FROM _sqlx_migrations WHERE version = (SELECT version FROM put_back)")?;
     db.refused(&["load", &night], "version plus récente")?;
     db.sql("waqf", "INSERT INTO _sqlx_migrations SELECT * FROM put_back; DROP TABLE put_back")?;
-    db.refused(&["want"], "aucune sauvegarde chargée")?;
+    db.refused(&["want", &night], "n'est plus la sauvegarde chargée")?;
     db.refused(&["confirm"], "aucune restauration")?;
     service("refus")?;
 
     // La base en service ne peut pas être sauvegardée : l'application redémarre sur elle, sans attendre personne.
     db.restore(&["load", &night])?;
-    db.restore(&["want"])?;
+    db.restore(&["want", &night])?;
     db.ok(&["mkdir", "/backups/waqf/.part.dump"])?;
     assert!(db.restore(&["apply"])?.contains("ABANDONNÉE"));
     db.ok(&["rmdir", "/backups/waqf/.part.dump"])?;
     service("sauvegarde impossible")?;
 
+    // Demande oubliée : un redémarrage du pod, des semaines plus tard, ne fait pas reculer le service.
+    db.restore(&["load", &night])?;
+    db.restore(&["want", &night])?;
+    std::thread::sleep(Duration::from_secs(2));
+    let late = db.ok(&["env", "WAQF_WANTED_SECONDS=0", "bash", "/etc/waqf/restore.sh", "apply"])?;
+    assert!(late.contains("il y a trop longtemps"), "{late}");
+    service("demande trop ancienne")?;
+
     // L'application ne démarre pas sur la base restaurée : celle d'avant revient, avec son envoi.
-    for step in [&["load", night.as_str()][..], &["want"], &["apply"], &["undo"]] {
+    for step in [&["load", night.as_str()][..], &["want", &night], &["apply"], &["undo", &night]] {
         db.restore(step)?;
     }
     assert_eq!(db.contacts()?, "avant", "remise au prochain démarrage seulement");
+    // Ce que l'équipe y a fait part avec une sauvegarde ; sans elle, la base quittée reste.
+    db.sql("waqf", "INSERT INTO contacts (display_name) VALUES ('entre-temps')")?;
+    db.ok(&["mkdir", "/backups/waqf/.part.dump"])?;
     assert!(db.restore(&["apply"])?.contains("ANNULÉE"));
+    db.ok(&["rmdir", "/backups/waqf/.part.dump"])?;
+    let left = db.sql("waqf_restauration", "SELECT count(*) FROM contacts WHERE display_name = 'entre-temps'")?;
+    assert_eq!((left.as_str(), db.contacts()?.as_str()), ("1", "avant depuis"));
+    for step in [&["load", night.as_str()][..], &["want", &night], &["apply"], &["undo", &night], &["apply"]] {
+        db.restore(step)?;
+    }
+    let copies = db.restore(&["list"])?.matches("avant-restauration-").count();
+    assert_eq!(copies, 3, "une avant chaque échange, une avant la remise");
     service("annulée")?;
 
     // Un journal d'audit rompu dans la sauvegarde.
@@ -294,7 +329,7 @@ async fn ac_p2_t53_restore_on_a_new_disk() -> TestResult {
     assert!(!started && text.contains("base vide"), "{text}");
 
     assert!(new.restore(&["load", &night])?.contains("vide (disque neuf)"));
-    new.restore(&["want"])?;
+    new.restore(&["want", &night])?;
     new.restore(&["apply"])?;
     new.ok(&["env", "WAQF_IMAGE=x", "bash", "/etc/waqf/backup.sh", "before-change"])?;
     new.migrate().await?;
@@ -352,16 +387,17 @@ echo "$*" >> "$BOX/log"
 state=$(cat "$BOX/state")
 case "$*" in
 'exec waqf-0 -c backup -- bash /etc/waqf/restore.sh '*)
-  case "${*: -1}" in
-  state) echo "$state" ;;
+  case "${*:8}" in
+  state) [ ! -e "$BOX/starting" ] || { rm "$BOX/starting"; exit 1; }; echo "$state ${NIGHT}" ;;
   list) echo 'waqf-20270102T031700Z.dump 02/01/2027 à 03 h 17 UTC'; echo 'avant-changement-20270101T090000Z.dump 01/01/2027 à 09 h 00 UTC (juste avant un changement de version)' ;;
-  *.dump) [ -z "${REFUSE:-}" ] || exit 1; echo chargee > "$BOX/state"; echo 'Base en service  : 12 demande(s)' ;;
-  want) echo voulue > "$BOX/state" ;;
-  undo) if [ "$state" = essai ]; then echo annulee; else echo aucune; fi > "$BOX/state" ;;
-  confirm) echo retenue > "$BOX/state"; echo 'La base est celle du 02/01/2027.' ;;
+  load\ *) [ -z "${REFUSE:-}" ] || exit 1; echo chargee > "$BOX/state"; echo 'Base en service  : 12 demande(s)' ;;
+  want\ *) [ -z "${CUT_WANT:-}" ] || exit 1; echo voulue > "$BOX/state" ;;
+  undo\ *) if [ "$state" = essai ]; then echo annulee; else echo aucune; fi > "$BOX/state" ;;
+  confirm) echo retenue > "$BOX/state"; [ -z "${CUT_CONFIRM:-}" ] || exit 1 ;;
   held) printf '%s' "${HELD:-}" ;;
   esac ;;
 'delete pod waqf-0 '*)
+  [ -z "${NO_DELETE:-}" ] || exit 1
   echo "uid-$RANDOM$RANDOM" > "$BOX/uid"
   case "$state" in voulue) echo "${APPLIED:-essai}" ;; annulee) echo aucune ;; *) echo "$state" ;; esac > "$BOX/state" ;;
 *'{.metadata.uid}') cat "$BOX/uid" ;;
@@ -398,6 +434,7 @@ impl Cluster {
             .args(args)
             .env("KUBECTL", self.0.join("kubectl"))
             .env("BOX", &self.0)
+            .env("NIGHT", NIGHT)
             .env("WAQF_POLL_SECONDS", "0")
             .env("WAQF_START_SECONDS", "1")
             .envs(env.iter().copied())
@@ -433,6 +470,7 @@ fn ac_p2_t53_restore_command_asks_then_restores() -> TestResult {
         (vec!["support"], "3\n", vec![], "rien n'a été changé"),
         (vec!["support", NIGHT], "oui\n", vec![], "rien n'a été changé"),
         (vec!["support", NIGHT], YES, vec![("REFUSE", "1")], "sauvegarde refusée"),
+        (vec!["support", NIGHT], YES, vec![("CUT_WANT", "1")], "rien n'a été changé"),
         (vec!["support", "../x.dump"], YES, vec![], "usage"),
         (vec!["--resume"], YES, vec![], "usage"),
     ] {
@@ -441,6 +479,10 @@ fn ac_p2_t53_restore_command_asks_then_restores() -> TestResult {
         assert!(!said.calls.contains("delete pod"), "{args:?} : {}", said.calls);
         assert_eq!(cluster.state()?, "aucune", "{args:?}");
     }
+    // Pod impossible à supprimer : la demande est reprise, sinon elle partirait au prochain redémarrage.
+    let said = cluster.run(&["support", NIGHT], YES, &[("NO_DELETE", "1")])?;
+    assert!(said.code == Some(1) && said.text.contains("rien n'a été changé"), "{}", said.text);
+    assert_eq!(cluster.state()?, "aucune");
     let said = cluster.run(&["support"], &format!("1\n{YES}"), &[])?;
     assert_eq!(said.code, Some(0), "{}", said.text);
     assert!(said.text.contains("2. 01/01/2027 à 09 h 00 UTC (juste avant") && said.text.contains("RESTAURÉ"));
@@ -476,11 +518,24 @@ fn ac_p2_t53_restore_command_resumes_after_a_cut() -> TestResult {
         [("voulue", 0, 1, "retenue"), ("essai", 0, 0, "retenue"), ("annulee", 1, 1, "aucune")]
     {
         let cluster = Cluster::new("reprise", state)?;
+        fs::write(cluster.0.join("starting"), "")?; // le pod redémarre encore
         let said = cluster.run(&["support"], "", &[])?;
         assert_eq!(said.code, Some(code), "{state} : {}", said.text);
         assert_eq!((cluster.state()?.as_str(), said.calls.matches("delete pod").count()), (end, restarts), "{state}");
         assert!(!said.calls.contains("restore.sh load"), "{state}");
     }
+    // Base restaurée en service depuis des jours, application en panne passagère : jamais quittée sans un « oui ».
+    let broken = [("BROKEN", "essai")];
+    let cluster = Cluster::new("tard", "essai")?;
+    let said = cluster.run(&["support"], "", &broken)?;
+    assert!(said.code == Some(1) && said.text.contains("rien n'a été changé"), "{}", said.text);
+    assert!(cluster.state()? == "essai" && !said.calls.contains("delete pod"));
+    let said = cluster.run(&["support"], "oui\n", &broken)?;
+    assert!(said.text.contains("restauration annulée") && cluster.state()? == "aucune", "{}", said.text);
+    // Coupure pendant la confirmation : l'état fait foi.
+    let cluster = Cluster::new("confirme", "essai")?;
+    let said = cluster.run(&["support"], "", &[("CUT_CONFIRM", "1")])?;
+    assert!(said.code == Some(0) && said.text.contains("RESTAURÉ"), "{}", said.text);
     Ok(())
 }
 
@@ -496,6 +551,9 @@ fn ac_p2_t53_restore_command_sends_again_only_when_asked() -> TestResult {
         assert!(said.calls.contains(&format!("--address {address} live")), "{}", said.calls);
     }
     assert!(said.calls.trim_end().ends_with("release"));
+    let trial = Cluster::new("envoi-essai", "essai")?;
+    let said = trial.run(&["support", "--resume"], "oui\n", &held)?;
+    assert!(said.code == Some(1) && said.text.contains("n'est pas finie"), "{}", said.text);
     let said = cluster.run(&["support", "--check"], "", &[])?;
     assert!(said.code == Some(0) && said.calls.trim_end().ends_with("restore.sh check"), "{}", said.calls);
     Ok(())

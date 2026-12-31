@@ -3,7 +3,7 @@
 Pour une organisation qui a **déjà** un cluster et quelqu'un pour l'entretenir. Sinon, une simple machine ([`INSTALLER.md`](INSTALLER.md))
 est plus simple et tout aussi solide : l'outil tourne en un seul exemplaire, un cluster n'y ajoute aucune haute disponibilité.
 
-> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière. **Pas encore essayé** sur
+> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière, restauration. **Pas encore essayé** sur
 > AWS (EKS), Azure (AKS) ou Google (GKE), ni avec une vraie boîte mail, ni derrière une vraie entrée HTTPS.
 
 ## Ce que le chart installe
@@ -192,9 +192,11 @@ La commande montre les sauvegardes, demande laquelle, puis demande d'écrire l'a
    plus récente que celle en service est refusée.
 2. Le pod redémarre. Avant l'application, la base en service est sauvegardée, puis remplacée d'un seul geste. Si cette sauvegarde échoue,
    la restauration est abandonnée.
-3. Si l'application ne démarre pas sur la base restaurée, celle d'avant est remise, et le pod redémarre encore.
+3. Si l'application ne démarre pas sur la base restaurée, la commande remet celle d'avant, et le pod redémarre encore.
 
-**Poste éteint ou connexion coupée en chemin** : relancer la même commande, elle reprend où elle en était.
+**Poste éteint ou connexion coupée en chemin** : relancer la même commande, elle reprend où elle en était. C'est elle qui surveille le
+redémarrage et remet la base d'avant : tant qu'elle n'est pas relancée, une application en panne le reste. Une restauration demandée dont
+le pod n'a pas redémarré dans l'heure est oubliée.
 
 **Aucune réponse ne part d'une base restaurée** : sa file contient des réponses peut-être déjà parties. Relisez les dernières demandes,
 renvoyez ce qui manque, puis rallumez l'envoi :
@@ -206,7 +208,8 @@ bash deploy/helm/restore.sh support --resume
 Les personnes effacées depuis la sauvegarde le sont de nouveau au démarrage. Le bot public s'arrête : le relancer depuis sa page.
 
 **Disque de la base perdu** (« base vide alors que des sauvegardes existent ») : la même commande marche, même si l'application n'a jamais
-démarré sur le disque neuf. **Disque des sauvegardes perdu aussi** : revenir d'abord à vos instantanés.
+démarré sur le disque neuf. La version de la sauvegarde n'est alors pas comparée : installez d'abord la même version, ou une plus récente.
+**Disque des sauvegardes perdu aussi** : revenir d'abord à vos instantanés.
 
 ### Exercice de restauration
 

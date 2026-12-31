@@ -28,8 +28,8 @@ die() {
 	exit 1
 }
 
-# forget <nom de l'export> : l'export et ses rôles.
-forget() { rm -f -- "${DIR:?}/${1:?}" "${DIR:?}/${1%.dump}.roles.sql"; }
+# forget <nom de l'export> : l'export, ses rôles et ses boîtes coupées.
+forget() { rm -f -- "${DIR:?}/${1:?}" "${DIR:?}/${1%.dump}.roles.sql" "${DIR:?}/${1%.dump}.held"; }
 
 # written <préfixe> : les exports écrits par ce script, du plus ancien au plus récent (le nom porte la date). Une copie renommée
 # à la main n'en est pas une : ni comptée, ni effacée.
@@ -42,7 +42,7 @@ written() {
 
 # save <préfixe> <nombre gardé>
 save() {
-	local prefix=$1 keep=$2 final days cutoff old taken
+	local prefix=$1 keep=$2 final days cutoff old taken held
 	final=$DIR/$prefix-$(date -u +%Y%m%dT%H%M%SZ)
 	# Restes d'une sauvegarde coupée : réécrits à chaque passage.
 	pg_dump -d waqf --format=custom >"$DIR/.part.dump" || die "export en échec"
@@ -50,7 +50,14 @@ save() {
 	pg_restore --list "$DIR/.part.dump" >/dev/null || die "export illisible, sauvegarde refusée"
 	pg_dumpall --roles-only --no-role-passwords >"$DIR/.part.roles.sql" || die "export des rôles en échec"
 	[[ -s $DIR/.part.roles.sql ]] || die "export des rôles vide"
+	# Boîtes qu'une restauration a coupées et pas encore rallumées : l'export dit « coupée », pas pourquoi (restore.sh).
+	held=$(psql -d waqf -v ON_ERROR_STOP=1 -tAXc "SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'waqf'") || {
+		echo "backup.sh : boîtes coupées par une restauration illisibles, pas notées avec cette sauvegarde" >&2
+		held=""
+	}
+	held=$(sed 1d <<<"$held")
 	sync "$DIR/.part.dump" "$DIR/.part.roles.sql"
+	[[ -z $held ]] || printf '%s\n' "$held" >"$final.held"
 	mv "$DIR/.part.dump" "$final.dump"
 	mv "$DIR/.part.roles.sql" "$final.roles.sql"
 	while IFS= read -r old; do
