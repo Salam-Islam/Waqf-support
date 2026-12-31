@@ -67,6 +67,8 @@ fn ac_p6_t10_topic_forms() {
         ("صندوق التبرعات", "صندوق البريد", false),
         ("بطاقة", "وبالبطاقة", true),
         ("شاشة", "الشاشات", true),
+        // « es » ne s'enlève qu'après x, z, ch, sh ou ss : « portes » n'est pas « port ».
+        ("port", "Les portes sont fermées", false),
     ];
     for (topic, text, wanted) in cases {
         assert_eq!(reserved(text, topic).unwrap(), wanted.then_some(Reserved::Topic), "{topic} : {text}");
