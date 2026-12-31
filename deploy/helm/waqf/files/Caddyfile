@@ -1,0 +1,61 @@
+# Caddy dans le pod (P2-T53) : mêmes règles que deploy/stack/Caddyfile, derrière l'entrée du cluster, qui porte le certificat.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		protocols h1
+		# L'IP du visiteur est lue dans X-Forwarded-For, de droite à gauche, en s'arrêtant à la première adresse qui n'est pas
+		# un proxy de confiance : ce qu'un visiteur d'Internet écrit lui-même est plus à gauche, donc pas cru. Qui vient d'une adresse
+		# de confiance (autre pod, réseau privé), lui, est cru : `trustedProxies` et `networkPolicy.from` ferment cette porte.
+		trusted_proxies static {$WAQF_TRUSTED_PROXIES}
+		trusted_proxies_strict
+	}
+	# Aucun journal d'accès. Le journal d'erreurs ne garde ni IP, ni URL (qui peut porter un jeton), ni en-têtes.
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			request>remote_ip delete
+			request>client_ip delete
+			request>remote_port delete
+			request>uri delete
+			request>headers delete
+		}
+	}
+}
+
+# Seul port donné au Service.
+http://:8081 {
+	encode zstd gzip
+	# État de la base et des tâches de fond : jamais au public.
+	respond /readyz 404
+	respond /tasksz 404
+	# IP du visiteur pour l'application : la valeur envoyée par le visiteur est toujours écrasée.
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Waqf-Client-Ip {client_ip}
+	}
+	# En-têtes de sécurité (SECURITY §5) seulement s'ils manquent, par exemple sur une page d'erreur de Caddy :
+	# l'application reste maîtresse des siens. Mêmes valeurs (test `ac_p0_t9b_caddy_fallback_headers_match_app`).
+	header {
+		-Server
+		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types htmx"
+		?Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+		?Cross-Origin-Opener-Policy "same-origin"
+		?Cross-Origin-Resource-Policy "same-site"
+	}
+}
+
+# Sondes du cluster, hors du Service : elles prouvent Caddy, l'application et la base.
+http://:8082 {
+	@probes path /readyz /tasksz
+	handle @probes {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		respond 404
+	}
+}
