@@ -8,6 +8,10 @@ Guide court pour une première installation. Il suffit de savoir ouvrir une conn
 
 ![Installer en cinq étapes : la machine, le nom de domaine, install.sh, le premier compte, la boîte mail ; puis le détail de ce que fait install.sh](schemas/installation.svg)
 
+> **La version numérotée 0.9.0 est plus ancienne que ce guide.** Tant que c'est la dernière, les commandes ci-dessous l'installent sur
+> Debian 13 seulement, sans la commande `waqf`, sans l'écran « Boîtes mail », sans le modèle AWS ni le chart Kubernetes. Pour une
+> vraie installation, attendez la version suivante : ce qu'apporte chacune est dans [`VERSIONS.md`](VERSIONS.md).
+
 ## Ce qu'il faut
 
 | Quoi | Détail |
@@ -123,10 +127,12 @@ Le script demande l'adresse web et l'email du premier propriétaire, dit ce qu'i
 À la fin, il affiche un lien valable 48 heures. Ouvrez-le pour créer votre clé d'accès (empreinte, visage ou clé de sécurité), et gardez
 les codes de secours. Ce lien donne tous les droits : ne le collez ni dans un message ni dans un document.
 
+Faites tout de suite une première sauvegarde : `sudo waqf backup`. Sans elle, `sudo waqf status` signale jusqu'à la nuit qu'il n'y en a aucune.
+
 ### Accès à l'image
 
 Tant que l'image est privée, le script s'arrête après avoir préparé le serveur et le dit. Le responsable du projet ouvre l'accès à votre
-compte GitHub, vous créez un jeton limité à `read:packages` avec une date de fin, puis :
+compte GitHub (demandez-le à la personne qui vous a présenté l'outil, ou par une « issue » du dépôt, sans y mettre de jeton), vous créez un jeton limité à `read:packages` avec une date de fin, puis :
 
 ```sh
 sudo -u deploy -H docker login ghcr.io             # nom GitHub, puis le jeton à la place du mot de passe
@@ -184,16 +190,17 @@ ici. Il ne contient aucun secret. Le site public, l'envoi, la boîte, l'IA et le
 
 ## Brancher la boîte mail
 
-1. Dans l'application : « Réglages », « Boîtes mail », « Ajouter une boîte ». Recopiez les serveurs donnés par votre hébergeur, gardez
-   `mailbox-support` comme nom du mot de passe, ne cochez pas encore « En service », puis confirmez avec votre clé d'accès.
-   Relisez les serveurs : ce nom leur est lié pour toujours. Après une faute de frappe, prenez un autre nom (`mailbox-support2`).
+1. Dans l'application : « Réglages », « Boîtes mail », « Ajouter une boîte ». Recopiez les serveurs donnés par votre hébergeur, écrivez
+   `mailbox-support` comme nom du mot de passe, ne cochez pas encore « En service », puis « Voir l'effet avant de confirmer »,
+   « Confirmer avec ma passkey » et « Enregistrer ». Relisez les serveurs : ce nom leur est lié pour toujours. Après une faute de frappe, prenez un autre nom (`mailbox-support2`).
 2. Sur le serveur, le mot de passe, tapé sans s'afficher (la page montre la commande exacte) :
 
    ```sh
    sudo bash /srv/waqf/stack/mailbox-secret.sh mailbox-support
    ```
 
-3. Dans l'application : « Modifier », cochez « En service », confirmez. Rien à redémarrer. Les emails déjà dans la boîte deviennent aussi des
+3. Dans l'application : « Tester » dit si la connexion, le mot de passe et les dossiers sont bons. Puis « Modifier », cochez
+   « En service », confirmez. Rien à redémarrer. Les emails déjà dans la boîte deviennent aussi des
    demandes.
 
 Écrivez à la boîte depuis une autre adresse : le message doit apparaître dans « Libres » en quelques minutes. **Les réponses ne partent pas
@@ -211,7 +218,7 @@ Ouvrez aussi la boîte une fois chez votre hébergeur, pour vérifier les noms d
 | `sudo waqf offsite` | Règle la copie chiffrée chez un autre fournisseur, ou dans votre compte AWS : questions, essai, première copie. |
 | `sudo waqf restore` | Remet une sauvegarde : elle est vérifiée d'abord, et la base en service est gardée tant que la restaurée n'a pas démarré. |
 | `sudo waqf resume` | Rallume l'envoi après une restauration, une fois les demandes relues. |
-| `sudo waqf domain <adresse>` | Change l'adresse web, par exemple d'un nom d'essai au vrai. Les clés d'accès sont à refaire ; la commande dit ce qui cesse de marcher avant de demander « oui ». Connexion coupée pendant ce temps : relancer la même commande, elle finit et donne le lien. |
+| `sudo waqf domain <adresse>` | Change l'adresse web, par exemple d'un nom d'essai au vrai. Créez d'abord l'enregistrement DNS du nouveau nom. Les clés d'accès sont à refaire ; la commande dit ce qui cesse de marcher avant de demander « oui ». Connexion coupée pendant ce temps : relancer la même commande, elle finit et donne le lien. |
 | `sudo waqf logs` | Montre les derniers messages de l'application. |
 
 Vous essayez l'outil sous un nom provisoire ? Prenez dès le début le nom définitif si vous le connaissez : avec une autre adresse, chacun doit
@@ -238,6 +245,7 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 - **Réglages** : nom de l'organisation, politique de confidentialité, délais et signature se règlent dans l'application, menu « Réglages ».
 - **Chiffres de l'équipe** : ils marchent dès l'installation, menu « Chiffres ». **Bot public** : il se montre dans « Réglages »,
   « Site public ». Voir [`OPERATIONS.md`](OPERATIONS.md) §2.
+  **Ne montrez pas encore un vrai bot au public** : une protection de la base reste à livrer (P5-T3c4).
 - **Mises à jour** : `sudo waqf update`. La commande trouve la dernière
   [version numérotée](https://github.com/salam-islam/waqf-support/releases), montre ce qui change et ce qu'il faut faire avant, puis attend
   « oui ». Elle sauvegarde d'abord ; si la nouvelle version ne démarre pas, l'ancienne est remise. `--check` montre sans rien changer. Le serveur cherche aussi
