@@ -102,3 +102,21 @@ test("ac_p1_t8d_search_page_with_an_arabic_keyboard_e2e", async ({ page }) => {
   await tap(page, "ء", "KeyX");
   await expect(page.locator("#lot-compte")).toHaveText("1");
 });
+
+test("ac_p1_t21_bulk_count_true_after_going_back_e2e", async ({ page }) => {
+  // Le navigateur remet les cases cochées au retour arrière : le nombre affiché doit être le leur, pas zéro.
+  request("بطاقة أولى");
+  request("بطاقة ثانية");
+  await page.goto(`/search?q=${encodeURIComponent("بطاقة")}`);
+  const count = page.locator("#lot-compte");
+  const boxes = page.locator("input.pick:visible");
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await expect(count).toHaveText("2");
+  await page.locator("a.res:visible").first().click();
+  await page.waitForURL((to) => to.pathname.startsWith("/c/"));
+  await page.goBack();
+  await expect(boxes.nth(0)).toBeChecked();
+  await expect(boxes.nth(1)).toBeChecked();
+  await expect(count).toHaveText("2");
+});
