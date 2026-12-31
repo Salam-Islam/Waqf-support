@@ -25,4 +25,7 @@ CREATE TABLE public.ai_service (
 );
 ALTER TABLE public.ai_service OWNER TO migrator;
 REVOKE ALL ON public.ai_service FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_service TO app_rw;
+GRANT SELECT, INSERT, DELETE ON public.ai_service TO app_rw;
+-- Ni `id` ni `address` : une autre adresse est une autre ligne, donc sans clé, sans réussite et sans déclaration.
+GRANT UPDATE (revision, model, key_version, key_nonce, key_sealed, key_saved_at, tested_at, tries, tries_since, contract_at, contract_by,
+  register_at, register_by) ON public.ai_service TO app_rw;
