@@ -1076,6 +1076,14 @@ async fn ac_p5_t7_discarded_block_stays_marked_in_a_sub_flow() -> R {
     assert_eq!(publish(&pool, act(vec![add("Ajouté.")?]).await?).await, Ok(7));
     assert_eq!(rollback(&pool, 11, 6).await, Ok(8));
     assert_eq!(publish(&pool, act(vec![into(next)?]).await?).await, refused);
+    // Le lien du Début, écarté lui aussi, est gardé : la marque du bloc suffit à retenir la mise en ligne.
+    let others = "SELECT id FROM bot_discarded WHERE change <> 'block_added'";
+    let others: Vec<i64> = sqlx::query_scalar(others).fetch_all(&pool).await?;
+    assert!(!others.is_empty());
+    for other in others {
+        confirm(&pool, other).await?;
+    }
+    assert_eq!(publish(&pool, act(vec![]).await?).await, refused);
     // Retiré avec son sous-parcours : la marque ne compte plus.
     let undone = act(vec![]).await?;
     let mut own = pool.acquire().await?;
