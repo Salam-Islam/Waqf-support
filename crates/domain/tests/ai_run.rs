@@ -70,7 +70,7 @@ fn ac_p6_t7_question_is_bounded() {
 #[test]
 fn ac_p6_t3_text_kind_reads_back() {
     use domain::ai_run::TextKind;
-    for kind in [TextKind::Message, TextKind::Reply] {
+    for kind in [TextKind::Message, TextKind::Reply, TextKind::Summary] {
         assert_eq!(TextKind::parse(kind.as_str()), Some(kind));
     }
     assert_eq!(TextKind::parse("autre"), None);

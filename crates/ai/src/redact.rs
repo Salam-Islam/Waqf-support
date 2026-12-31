@@ -88,6 +88,11 @@ impl Redacted {
         self.replace_tags(draft, |found| found.map(|(_, (_, original))| original.as_str()).ok_or(UnknownTag))
     }
 
+    /// `text`, composé de textes masqués avec celui-ci par [`redact_all`] et de nos propres mots.
+    pub(crate) fn composed(self, text: String) -> Self {
+        Self { text, checked: None, ..self }
+    }
+
     /// Le texte masqué sans ses repères : ce qui peut servir à une recherche.
     pub(crate) fn without_tags(&self) -> String {
         self.outside_tags(&self.text)

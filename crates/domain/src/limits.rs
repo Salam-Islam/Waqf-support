@@ -1002,6 +1002,15 @@ pub const AI_TOPICS_FORM_MAX_BYTES: usize = 256 * KIB;
 /// le modèle a ajouté du texte (P6-T3).
 pub const AI_TRANSLATION_GROWTH: usize = 3;
 pub const AI_TRANSLATION_SPARE_CHARS: usize = 100;
+/// IA : un résumé se propose à partir de ce nombre de messages échangés, et lit les derniers, au plus (P6-T3c).
+pub const AI_RECAP_MIN_MESSAGES: i64 = 4;
+pub const AI_RECAP_MESSAGES_MAX: i64 = 40;
+/// Début lu de chaque message, en caractères, et tout l'échange lu une fois masqué, en octets.
+pub const AI_RECAP_MESSAGE_MAX_CHARS: i32 = 2_000;
+pub const AI_RECAP_MAX_BYTES: usize = 12_000;
+/// Le résumé : ce que le modèle peut écrire, et ce qui est admis.
+pub const AI_RECAP_OUTPUT_TOKENS: u32 = 600;
+pub const AI_RECAP_MAX_CHARS: usize = 2_000;
 /// Et la traduction d'une réponse en a au moins un sur `AI_TRANSLATION_SHRINK` (le chinois en demande bien moins que le français).
 pub const AI_TRANSLATION_SHRINK: usize = 6;
 /// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.

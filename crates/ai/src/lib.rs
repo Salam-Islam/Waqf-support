@@ -12,6 +12,7 @@
 //! - [`draft`] : un brouillon, de la question à la réponse vérifiée ;
 //! - [`personal`] : noms, adresses et secrets annoncés ou déjà connus, pour le masquage ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
+//! - [`recap`] : résumé d'un échange pour un agent, vérifié de même ;
 //! - [`translate`] : traduction d'un texte pour un agent, vérifiée sans la comprendre ;
 //! - [`trial`] : essai d'un service extérieur, avec une phrase inventée ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
@@ -27,6 +28,7 @@ pub mod llm;
 pub mod openai;
 pub mod personal;
 pub mod profile;
+pub mod recap;
 pub mod redact;
 pub mod scripted;
 pub mod summary;

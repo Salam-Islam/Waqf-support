@@ -1,7 +1,7 @@
 //! P6-T3 (migration 0205) : textes que l'IA écrit pour un agent, ici la traduction d'un message reçu. Rôle de l'application, données
 //! inventées.
 
-use domain::ai_run::{Reason, TextKind, Usage};
+use domain::ai_run::{Reason, Usage, Voice};
 use domain::authz::{CanReply, can_reply};
 use domain::reply::ReplyBody;
 use domain::role::Role;
@@ -10,7 +10,8 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::ai_runs::{self, Asked, Plan};
 use store::ai_texts::{
-    self, Job, State, Text, ask_message, ask_reply, claim, finish, interrupt, of_messages, purge, reply, wanted,
+    self, Job, State, Summary, Text, Work, ask_message, ask_reply, ask_summary, claim, finish, interrupt, of_messages,
+    purge, reply, summary, wanted,
 };
 use store::conversation::RepoError;
 
@@ -122,7 +123,8 @@ async fn ac_p6_t3_original_always_kept() -> R {
     assert_eq!(b.asked("fr", 1).await?, Asked::Already, "un collègue l'a déjà demandée");
     assert_eq!(b.seen("fr").await?, b.at_message(State::Waiting));
     let job = b.taken(2).await?;
-    assert_eq!((job.text.as_str(), job.lang), ("La pantalla está negra", Locale::parse("fr")?));
+    assert_eq!(job.lang, Locale::parse("fr")?);
+    assert!(matches!(&job.work, Work::Message(text) if text == "La pantalla está negra"));
     assert_eq!((&job.names, &job.addresses), (&vec!["nadia".to_owned()], &vec!["nadia@example.net".to_owned()]));
     assert_eq!(b.seen("fr").await?, b.at_message(State::Running));
     assert!(b.done(&job, Ok(&text("L'écran est noir")), WORST, 3).await?);
@@ -289,10 +291,8 @@ async fn ac_p6_t3_reply_translation_belongs_to_its_author() -> R {
     assert_eq!(b.reply_asked(&b.cap, "Débranchez l'écran, Nadia.", 1).await?, Asked::Already);
     assert_eq!(b.reply_asked(&other, "Le mien", 2).await?, Asked::Queued, "chacun la sienne");
     let job = b.taken(3).await?;
-    assert_eq!(
-        (job.kind, job.text.as_str(), job.lang),
-        (TextKind::Reply, "Débranchez l'écran, Nadia.", Locale::parse("es")?)
-    );
+    assert_eq!(job.lang, Locale::parse("es")?);
+    assert!(matches!(&job.work, Work::Reply(text) if text == "Débranchez l'écran, Nadia."));
     assert_eq!(job.names, ["nadia"]);
     assert_eq!(b.reply_state(&b.cap).await?, Some(State::Running));
     assert_eq!(b.reply_state(&other).await?, Some(State::Waiting));
@@ -324,7 +324,7 @@ async fn ac_p6_t3_changed_reply_replaces_the_request() -> R {
     assert_eq!(b.reply_asked(&b.cap, "5 minutes", 0).await?, Asked::Queued);
     assert_eq!(b.reply_asked(&b.cap, "10 minutes", 1).await?, Asked::Queued);
     let first = b.taken(2).await?;
-    assert_eq!(first.text, "10 minutes");
+    assert!(matches!(&first.work, Work::Reply(text) if text == "10 minutes"));
     let english = (&ReplyBody::parse("10 minutes")?, Locale::parse("en")?);
     assert_eq!(ask_reply(&b.app, &b.cap, b.conversation, english, at(3)?).await?, Asked::Queued, "une autre langue");
     assert!(!wanted(&mut *b.app.acquire().await?, first.id).await?);
@@ -357,5 +357,161 @@ async fn ac_p6_t3_reply_translation_refused_when_useless() -> R {
     assert_eq!(b.reply_asked(&b.cap, "Salam", 3).await?, Asked::Closed);
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_texts").fetch_one(&b.pool).await?;
     assert_eq!(left, 0);
+    Ok(())
+}
+
+impl Bench {
+    /// Un message de plus dans la demande, écrit `secs` après le début ; `author` : le contact, ou l'agent.
+    async fn said(&self, kind: &str, delivery: &str, text: &str, secs: i64) -> R {
+        sqlx::query(
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery, created_at)
+             SELECT id, $2::message_kind, CASE WHEN $2 = 'inbound' THEN contact_id END, CASE WHEN $2 <> 'inbound' THEN $3::uuid END, $4,
+                    $5::message_delivery, 'epoch'::timestamptz + $6 * interval '1 microsecond'
+             FROM conversations WHERE id = $1::uuid",
+        )
+        .bind(self.conversation.to_string())
+        .bind(kind)
+        .bind(self.cap.agent().to_string())
+        .bind(text)
+        .bind(delivery)
+        .bind(at(secs)?.as_unix_micros())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn summary_asked(&self, secs: i64) -> R<Asked> {
+        Ok(ask_summary(&self.app, &self.cap, self.conversation, Locale::parse("fr")?, at(secs)?).await?)
+    }
+
+    async fn summary_seen(&self, lang: &str) -> R<Option<Summary>> {
+        let mut conn = self.app.acquire().await?;
+        Ok(summary(&mut conn, &self.cap, self.conversation, Locale::parse(lang)?).await?)
+    }
+}
+
+/// Un échange de quatre messages, dont deux réponses parties. Ni la note interne ni la réponse annulée ne comptent.
+async fn exchange() -> R<Bench> {
+    let b = bench().await?;
+    sqlx::query("UPDATE messages SET created_at = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(at(-100)?.as_unix_micros())
+        .execute(&b.pool)
+        .await?;
+    b.said("public_reply", "sent", "Débranchez-la", -90).await?;
+    b.said("internal_note", "none", "Note secrète", -80).await?;
+    b.said("public_reply", "cancelled", "Annulée", -70).await?;
+    b.said("inbound", "none", "Toujours noire", -60).await?;
+    Ok(b)
+}
+
+/// Le résumé lit l'échange, dans l'ordre, sans note interne ni réponse annulée ; il est commun à l'équipe, et se dit dépassé dès qu'un
+/// message suit. À jour, il n'est pas refait.
+#[tokio::test]
+async fn ac_p6_t3_summary_reads_the_exchange_only() -> R {
+    let b = exchange().await?;
+    assert_eq!(b.summary_asked(0).await?, Asked::NoMessage, "trois messages : trop court");
+    assert_eq!(b.summary_seen("fr").await?, None);
+    b.said("public_reply", "sent", "Nous envoyons un technicien", -50).await?;
+    assert_eq!(b.summary_seen("fr").await?, Some(Summary { state: None, written: None }));
+    assert_eq!(b.summary_asked(0).await?, Asked::Queued);
+    assert_eq!(b.summary_asked(1).await?, Asked::Already);
+    let job = b.taken(2).await?;
+    let Work::Summary { turns, older } = &job.work else { return Err("pas un résumé".into()) };
+    let turns: Vec<_> = turns.iter().map(|turn| (turn.voice, turn.text.as_str())).collect();
+    assert_eq!(
+        turns,
+        [
+            (Voice::Contact, "La pantalla está negra"),
+            (Voice::Team, "Débranchez-la"),
+            (Voice::Contact, "Toujours noire"),
+            (Voice::Team, "Nous envoyons un technicien"),
+        ]
+    );
+    assert!(!older);
+    assert_eq!(job.names, ["nadia"]);
+    b.done(&job, Ok(&text("- Écran noir")), WORST, 3).await?;
+    let written = |state, stale| Some(Summary { state: Some(state), written: Some((text("- Écran noir"), stale)) });
+    let done = || State::Written(text("- Écran noir"));
+    assert_eq!(b.summary_seen("fr").await?, written(done(), false));
+    assert_eq!(b.summary_seen("ar").await?, Some(Summary { state: None, written: None }));
+    assert_eq!(b.summary_asked(4).await?, Asked::Already, "encore à jour");
+    b.said("internal_note", "none", "Vu", 5).await?;
+    assert_eq!(b.summary_seen("fr").await?, written(done(), false));
+    // Une réponse encore annulable n'est ni lue ni comptée ; partie, elle compte, même datée d'avant.
+    b.said("public_reply", "queued", "Au revoir", -200).await?;
+    assert_eq!(b.summary_seen("fr").await?, written(done(), false));
+    sqlx::query("UPDATE messages SET delivery = 'sent' WHERE delivery = 'queued'").execute(&b.pool).await?;
+    assert_eq!(b.summary_seen("fr").await?, written(done(), true));
+    assert_eq!(b.summary_asked(7).await?, Asked::Queued);
+    // L'ancien reste lisible pendant que le nouveau se prépare, puis s'il échoue.
+    assert_eq!(b.summary_seen("fr").await?, written(State::Waiting, true));
+    let job = b.taken(8).await?;
+    b.done(&job, Err(Reason::Budget), WORST, 9).await?;
+    assert_eq!(b.summary_seen("fr").await?, written(State::Nothing(Reason::Budget), true));
+    assert_eq!(b.seen("fr").await?, [], "pas pris pour une traduction");
+    Ok(())
+}
+
+/// Les plus récents seulement, et chacun coupé ; le nom d'une autre personne de l'échange est à masquer aussi.
+#[tokio::test]
+async fn ac_p6_t3_summary_is_bounded_and_knows_everyone() -> R {
+    let b = exchange().await?;
+    let max = usize::try_from(limits::AI_RECAP_MESSAGES_MAX)?;
+    let long = "a".repeat(usize::try_from(limits::AI_RECAP_MESSAGE_MAX_CHARS)? + 1);
+    for i in 0..max {
+        b.said("inbound", "none", &long, i64::try_from(i)? - 50).await?;
+    }
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Samira') RETURNING id)
+         UPDATE messages SET author_contact_id = (SELECT id FROM c) WHERE id = (SELECT max(id::text)::uuid FROM messages)",
+    )
+    .execute(&b.pool)
+    .await?;
+    assert_eq!(b.summary_asked(100).await?, Asked::Queued);
+    let job = b.taken(101).await?;
+    assert_eq!(job.names, ["Samira", "nadia"]);
+    let Work::Summary { turns, older } = job.work else { return Err("pas un résumé".into()) };
+    assert_eq!((turns.len(), older), (max, true));
+    assert!(turns.iter().all(|turn| turn.text.len() == long.len() - 1 && turn.cut));
+    // Effacée, cette autre personne emporte le résumé qui l'a lue.
+    sqlx::raw_sql(
+        "BEGIN; INSERT INTO contact_erasures (contact_id, erased_at) SELECT id, now() FROM contacts WHERE display_name = 'Samira';
+         UPDATE contacts SET erased_at = now(), display_name = NULL WHERE display_name = 'Samira'; COMMIT;",
+    )
+    .execute(&b.pool)
+    .await?;
+    assert_eq!(b.summary_seen("fr").await?, Some(Summary { state: None, written: None }));
+    // Son message était le dernier : le résumé se redemande quand même.
+    assert_eq!(b.summary_asked(102).await?, Asked::Queued);
+    Ok(())
+}
+
+/// Un effacement en cours : la demande de résumé l'attend, puis ne garde rien de la personne.
+#[tokio::test]
+async fn ac_p6_t3_summary_waits_for_an_erasure() -> R {
+    let b = exchange().await?;
+    b.said("inbound", "none", "Encore", -50).await?;
+    let mut erasing = b.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM contacts FOR UPDATE").execute(&mut *erasing).await?;
+    let asking = tokio::time::timeout(std::time::Duration::from_millis(300), b.summary_asked(0)).await;
+    assert!(asking.is_err(), "elle attend");
+    erasing.rollback().await?;
+    assert_eq!(b.summary_asked(1).await?, Asked::Queued);
+    Ok(())
+}
+
+/// Demande inconnue ou file pleine : rien n'est demandé.
+#[tokio::test]
+async fn ac_p6_t3_summary_refused_when_impossible() -> R {
+    let b = exchange().await?;
+    let nobody = ConversationId::parse("0190a8f0-0000-7000-8000-00000000ffff")?;
+    let unknown = ask_summary(&b.app, &b.cap, nobody, Locale::parse("fr")?, at(0)?).await;
+    assert!(matches!(unknown, Err(RepoError::NotFound)), "{unknown:?}");
+    b.said("inbound", "none", "Encore", -50).await?;
+    for i in 0..limits::AI_RUNS_OPEN_MAX {
+        let place = request(&b.pool, &format!("contact{i}")).await?;
+        ask_message(&b.app, &b.cap, place, Locale::parse("fr")?, at(0)?).await?;
+    }
+    assert_eq!(b.summary_asked(1).await?, Asked::Full);
     Ok(())
 }
