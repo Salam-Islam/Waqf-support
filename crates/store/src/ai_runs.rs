@@ -117,23 +117,14 @@ pub struct Plan<'a> {
 
 /// Prend le plus ancien passage en attente.
 pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> Result<Option<Job>, RepoError> {
-    type Row = (String, String, String, Vec<String>, Vec<String>);
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<(String, String, String, String)> = sqlx::query_as(
         "WITH taken AS (
            UPDATE ai_runs SET started_at = 'epoch'::timestamptz + $1 * interval '1 microsecond', model = $2, rules_version = $3,
                               calls = $4, input_used = $5, output_used = $6
            WHERE id = (SELECT id FROM ai_runs WHERE started_at IS NULL ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
            RETURNING id, lang, message_id)
-         SELECT r.id::text, r.lang, coalesce(m.body_new_text, m.body_text),
-                -- Les noms des fiches rangées dans celle de la demande aussi (P1-T16b), et ceux d'avant une correction (P1-T16d) :
-                -- ils peuvent signer le message.
-                ARRAY(SELECT DISTINCT n.name FROM contacts p, unnest(p.former_names || p.display_name) AS n (name)
-                       WHERE (p.id IN (m.author_contact_id, c.contact_id) OR p.merged_into = c.contact_id) AND n.name IS NOT NULL),
-                ARRAY(SELECT e.email::text FROM contact_emails e WHERE e.contact_id IN (m.author_contact_id, c.contact_id)
-                      UNION SELECT p.unverified_email::text FROM contacts p
-                       WHERE p.id IN (m.author_contact_id, c.contact_id) AND p.unverified_email IS NOT NULL
-                      UNION SELECT x.from_address::text FROM email_meta x WHERE x.message_id_pk = m.id AND x.from_address <> '')
-         FROM taken r JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id",
+         SELECT r.id::text, r.lang, coalesce(m.body_new_text, m.body_text), m.id::text
+         FROM taken r JOIN messages m ON m.id = r.message_id",
     )
     .bind(now.as_unix_micros())
     .bind(plan.model)
@@ -141,12 +132,29 @@ pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> R
     .bind(i64::from(plan.worst.calls))
     .bind(i64::from(plan.worst.input_tokens))
     .bind(i64::from(plan.worst.output_tokens))
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    let Some((id, lang, message, names, addresses)) = row else { return Ok(None) };
+    let Some((id, lang, message, place)) = row else { return Ok(None) };
+    let (names, addresses) = known(conn, &place).await?;
     let id = AiRunId::parse(&id).map_err(|_| RepoError::Corrupt)?;
     let lang = Locale::parse(&lang).map_err(|_| RepoError::Corrupt)?;
     Ok(Some(Job { id, lang, message, names, addresses }))
+}
+
+/// Noms, puis adresses, de la personne qui écrit ce message et de celle de la demande : à masquer avant tout appel.
+pub(crate) async fn known(conn: &mut PgConnection, message: &str) -> Result<(Vec<String>, Vec<String>), RepoError> {
+    let known = sqlx::query_as(
+        "SELECT -- Les noms des fiches rangées dans celle de la demande aussi (P1-T16b), et ceux d'avant une correction (P1-T16d) :
+                -- ils peuvent signer le message.
+                ARRAY(SELECT DISTINCT n.name FROM contacts p, unnest(p.former_names || p.display_name) AS n (name)
+                       WHERE (p.id IN (m.author_contact_id, c.contact_id) OR p.merged_into = c.contact_id) AND n.name IS NOT NULL),
+                ARRAY(SELECT e.email::text FROM contact_emails e WHERE e.contact_id IN (m.author_contact_id, c.contact_id)
+                      UNION SELECT p.unverified_email::text FROM contacts p
+                       WHERE p.id IN (m.author_contact_id, c.contact_id) AND p.unverified_email IS NOT NULL
+                      UNION SELECT x.from_address::text FROM email_meta x WHERE x.message_id_pk = m.id AND x.from_address <> '')
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = $1::uuid",
+    );
+    Ok(known.bind(message).fetch_one(conn).await?)
 }
 
 /// Une fiche citée, avec son titre au moment du passage.
@@ -261,9 +269,12 @@ pub async fn wanted(conn: &mut PgConnection, id: AiRunId) -> Result<bool, RepoEr
     Ok(wanted)
 }
 
-/// Un agent attend-il un brouillon que personne ne prépare encore ?
+/// Un agent attend-il un brouillon, ou un autre texte (P6-T3), que personne ne prépare encore ?
 pub async fn waiting(conn: &mut PgConnection) -> Result<bool, RepoError> {
-    let waiting = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_runs WHERE started_at IS NULL)");
+    let waiting = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE started_at IS NULL)
+             OR EXISTS (SELECT 1 FROM ai_texts WHERE started_at IS NULL)",
+    );
     Ok(waiting.fetch_one(conn).await?)
 }
 
@@ -282,12 +293,13 @@ pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, R
     u64::try_from(count).map_err(|_| RepoError::Corrupt)
 }
 
-/// Dépense du jour UTC de `now`, d'après les passages et les essais (P6-T7) commencés ce jour-là : elle fait foi, l'application n'en garde pas
+/// Dépense du jour UTC de `now`, d'après les passages, les autres textes (P6-T3) et les essais (P6-T7) commencés ce jour-là : elle fait foi, l'application n'en garde pas
 /// d'autre. Un contact effacé emporte la dépense de ses passages : le budget protège le serveur, l'effacement passe avant.
 pub async fn spent(conn: &mut PgConnection, now: Timestamp) -> Result<Usage, RepoError> {
     let (calls, input, output): (i64, i64, i64) = sqlx::query_as(
         "SELECT coalesce(sum(calls), 0)::bigint, coalesce(sum(input_used), 0)::bigint, coalesce(sum(output_used), 0)::bigint
          FROM (SELECT started_at, calls, input_used, output_used FROM ai_runs
+               UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_texts
                UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_sandbox) r
          WHERE started_at >= 'epoch'::timestamptz + $1 * interval '1 day'",
     )

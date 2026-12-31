@@ -268,8 +268,8 @@ async function sandbox(page: Page, context: BrowserContext, info: TestInfo, lang
 /** Réserver un sujet au clavier : la ligne fautive est dite, la saisie reste, la liste enregistrée revient. */
 async function topics(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
   const t = {
-    fr: { title: "Sujets réservés à une personne", typed: "Dons : don, remboursement\nxx", wrong: "Ligne 2", saved: "Dons : don, remboursement" },
-    ar: { title: "مواضيع يجيب عنها شخص", typed: "التبرعات : تبرع\nxx", wrong: "السطر 2", saved: "التبرعات : تبرع" },
+    fr: { title: "Sujets réservés à une personne", typed: "Dons : don, remboursement\nxx", wrong: "Ligne 2", saved: "Dons : don, remboursement", read: ["don", "remboursement"] },
+    ar: { title: "مواضيع يجيب عنها شخص", typed: "التبرعات : تبرع\nxx", wrong: "السطر 2", saved: "التبرعات : تبرع", read: ["تبرع"] },
   }[lang];
   const problems: string[] = [];
   page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
@@ -297,6 +297,8 @@ async function topics(page: Page, context: BrowserContext, info: TestInfo, lang:
   await expect(page.locator("p.fait")).toBeFocused();
   await page.reload();
   await expect(field).toHaveValue(t.saved);
+  // Les mots retenus, un par un : c'est là qu'une liste mal ponctuée se voit (P6-T10c).
+  await expect(page.locator("#sujets-lus li")).toHaveText(t.read);
   for (const [width, height, colorScheme] of [[1440, 900, "light"], [390, 844, "dark"]] as const) {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme });

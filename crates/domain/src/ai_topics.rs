@@ -62,8 +62,8 @@ impl TopicsError {
 }
 
 impl Topics {
-    /// Un sujet par ligne : `Dons : don, remboursement`. Sans deux-points, la ligne est à la fois le nom et le mot. Les lignes
-    /// vides et les mots répétés sont ignorés.
+    /// Un sujet par ligne : `Dons : don, remboursement`, avec des virgules ou des points-virgules. Sans deux-points, la ligne est à la
+    /// fois le nom et la liste. Les lignes vides et les mots répétés sont ignorés.
     pub fn parse(text: &str) -> Result<Self, TopicsError> {
         let mut topics = Vec::new();
         for (n, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
@@ -100,7 +100,7 @@ fn topic(line: &str, n: usize) -> Result<Topic, TopicsError> {
     let (name, list) = line.split_once(':').unwrap_or((line, line));
     let name = tidy(name);
     let mut words: Vec<String> = Vec::new();
-    for word in list.split([',', '،']).map(tidy).filter(|word| !word.is_empty()) {
+    for word in list.split([',', '،', ';', '؛']).map(tidy).filter(|word| !word.is_empty()) {
         let bare = normalize(&word);
         if bare.chars().filter(|c| c.is_alphanumeric()).count() < limits::AI_TOPIC_WORD_MIN_LETTERS {
             return Err(TopicsError::TooShort(n));

@@ -479,7 +479,14 @@ pub async fn finish_failed(
 /// annonce refusée définitivement (P2-T40a6) compte si elle l'est encore une heure après sa mise en file et que rien d'autre
 /// n'est parti de sa boîte depuis l'heure d'avant ce refus : l'expéditeur est sans doute refusé. Avec `Sending::Off`, les annonces
 /// partent encore : elles seules comptent, une réponse qui attend n'est pas en panne. Lu par la surveillance.
-pub async fn blocked_by_mailbox(pool: &PgPool, sending: Sending) -> Result<bool, RepoError> {
+///
+/// Une réponse ou un accusé refusé définitivement est clos, donc plus en file (P2-T40a7) : la boîte est dite bloquée quand, sur
+/// `OUTBOX_HOLD_MAX`, elle a refusé `REFUSED_RECIPIENTS_ALERT` destinataires différents, dont une réponse, sans que rien ne soit
+/// parti vers une personne depuis. Les accusés seuls ne suffisent pas : n'importe qui peut écrire avec une adresse inventée. Une
+/// annonce partie ne prouve rien : l'équipe est souvent acceptée quand les contacts ne le sont pas. Une non-remise
+/// (`smtp_permanent` sans code) ne compte pas : le serveur d'envoi avait accepté. La seconde borne sur `sent_at` ne change
+/// pas le résultat : elle évite de relire toute la table pour chaque refus.
+pub async fn blocked_by_mailbox(pool: &PgPool, sending: Sending, now: Timestamp) -> Result<bool, RepoError> {
     let blocked = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM outbox o WHERE sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL AND ($3 OR kind = 'notify_agent')
                         AND (kind IN ('send_email', 'ack_email', 'notify_agent') AND attempts >= 2 AND send_error ~ $1
@@ -490,11 +497,22 @@ pub async fn blocked_by_mailbox(pool: &PgPool, sending: Sending) -> Result<bool,
                                 AND NOT EXISTS (SELECT 1 FROM outbox s LEFT JOIN messages m ON m.id = s.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
                                     WHERE s.sent_at > o.next_attempt_at - 2 * $2::bigint * interval '1 second'
                                       AND (s.kind = 'notify_agent' OR (s.kind IN ('send_email', 'ack_email')
-                                           AND c.mailbox_id = (SELECT id FROM mailboxes WHERE enabled ORDER BY id LIMIT 1))))))",
+                                           AND c.mailbox_id = (SELECT id FROM mailboxes WHERE enabled ORDER BY id LIMIT 1))))))
+             OR $3 AND EXISTS (SELECT 1 FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+                                      JOIN mailboxes b ON b.id = c.mailbox_id AND b.enabled
+                    WHERE o.kind IN ('send_email', 'ack_email') AND starts_with(o.send_error, 'smtp_permanent:') AND o.sent_at IS NULL
+                      AND o.dead_at > 'epoch'::timestamptz + ($4::bigint - $5::bigint * 1000000) * interval '1 microsecond'
+                      AND NOT EXISTS (SELECT 1 FROM outbox s JOIN messages sm ON sm.id = s.message_id JOIN conversations sc ON sc.id = sm.conversation_id
+                          WHERE s.sent_at > o.dead_at AND s.sent_at > 'epoch'::timestamptz + ($4::bigint - $5::bigint * 1000000) * interval '1 microsecond'
+                            AND s.kind IN ('send_email', 'ack_email') AND sc.mailbox_id = b.id)
+                    GROUP BY b.id HAVING count(DISTINCT lower(o.recipient)) >= $6 AND bool_or(o.kind = 'send_email'))",
     )
     .bind(AUTH_REFUSED)
     .bind(i64::try_from(limits::NOTICE_REFUSED_RETRY.as_secs()).map_err(|_| RepoError::Corrupt)?)
-    .bind(sending != Sending::Off);
+    .bind(sending != Sending::Off)
+    .bind(now.as_unix_micros())
+    .bind(i64::try_from(limits::OUTBOX_HOLD_MAX.as_secs()).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::from(limits::REFUSED_RECIPIENTS_ALERT));
     Ok(blocked.fetch_one(pool).await?)
 }
 

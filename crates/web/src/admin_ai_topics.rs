@@ -53,6 +53,8 @@ struct Page<'a> {
     notice: Option<Notice>,
     version: i64,
     typed: String,
+    /// La liste en vigueur, telle que le code la lit : une ligne mal coupée se voit.
+    known: Topics,
     /// Saisie refusée parce que la page était périmée : à recopier.
     lost: Option<String>,
 }
@@ -77,14 +79,16 @@ async fn show(
         Err(error) => return internal(&error),
     };
     // Une liste que le code n'accepte plus arrête l'IA : la page dit la ligne à corriger.
-    let notice = notice.or_else(|| Topics::parse(&stored).err().map(Notice::Wrong));
+    let read = Topics::parse(&stored);
+    let notice = notice.or_else(|| read.as_ref().err().copied().map(Notice::Wrong));
+    let known = read.unwrap_or_default();
     let (typed, version, lost) = match refused {
         Some(Refused::Kept(typed, seen)) => (typed, seen, None),
         Some(Refused::Lost(typed)) => (stored, version, Some(typed)),
         None => (stored, version, None),
     };
     let mut res = with_nav(state, headers, principal, "/admin/ai", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, notice, version, typed, lost })
+        render(&Page { tr, nav, csrf_token, notice, version, typed, known, lost })
     })
     .await;
     if res.status().is_success() {

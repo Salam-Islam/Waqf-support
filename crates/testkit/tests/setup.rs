@@ -37,7 +37,7 @@ fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
         "deploy.sh",
         "release.sh",
         "rename-stack.sh",
-        "set-ro-password.sh",
+        "app-ro.sh",
         "mailbox-secret.sh",
         "waqf-firewall.sh",
         "waqf",
@@ -78,7 +78,7 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
     let firewall = script.find("\"$here/waqf-firewall.sh\"").ok_or("pare-feu absent")?;
     let docker = script.find("apt-get install -y -qq docker-ce").ok_or("installation de Docker absente")?;
     assert!(firewall < docker, "le pare-feu est posé avant Docker");
-    // Les sept secrets aléatoires de la pile (option de l'empreinte d'audit comprise), générés au hasard et jamais affichés.
+    // Les sept secrets aléatoires de la pile, générés au hasard et jamais affichés.
     let secrets = [
         "csrf_key",
         "db_password",
@@ -311,39 +311,36 @@ fn ac_p0_t9c_first_deploy_refuses_tag_or_bad_domain() -> TestResult {
     Ok(())
 }
 
-/// P2-T18 : le mot de passe du rôle de lecture est posé depuis son secret, sans jamais passer par un argument de
+/// P2-T18, P2-T54j : le mot de passe du rôle de lecture est posé depuis son secret, sans jamais passer par un argument de
 /// commande (visible dans la liste des processus) ni être affiché ; un secret qui n'a pas la forme attendue est refusé
-/// avant toute commande, et le rôle doit exister (migrations jouées).
+/// avant toute commande SQL, et un échec se voit.
 #[test]
 fn ac_p2_t18_read_role_password_set_without_showing_it() -> TestResult {
-    let script = read("set-ro-password.sh")?;
-    for line in ["set -euo pipefail", "# Ne jamais le lancer avec `bash -x` : la trace afficherait le mot de passe."] {
-        assert!(has_line(&script, line), "set-ro-password.sh : {line}");
-    }
-    assert!(script.contains("SELECT 1 FROM pg_roles WHERE rolname = 'app_ro'"), "rôle vérifié avant le mot de passe");
-
-    // Faux `docker` : note ses arguments et ce qu'il reçoit sur son entrée standard ; `ps` rend un conteneur, la
-    // question « le rôle existe-t-il ? » rend 1, et la pose du mot de passe échoue si FAKE_PSQL_FAIL est posé.
+    let script = read("app-ro.sh")?;
+    assert!(has_line(&script, "set -euo pipefail"));
     let dir = std::env::temp_dir().join(format!("waqf-ro-password-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("bin"))?;
     fs::create_dir_all(dir.join("secrets"))?;
+    // Le script lit les secrets là où le conteneur les reçoit : seule cette racine change ici.
+    fs::write(dir.join("app-ro.sh"), script.replace("/run/secrets", &dir.join("secrets").display().to_string()))?;
+    fs::write(dir.join("secrets/superuser_password"), "maitre-de-la-base")?;
+    // Faux `psql` : note ses arguments et son entrée standard, et échoue si FAKE_PSQL_FAIL est posé.
     let (args, stdin) = (dir.join("args.log"), dir.join("stdin.log"));
     let fake = format!(
-        "#!/bin/sh\necho \"docker $*\" >> '{}'\ncase \"$*\" in\n'ps '*) echo cid123;;\n*pg_roles*) echo 1;;\n*) cat >> '{}'; [ -z \"${{FAKE_PSQL_FAIL:-}}\" ];;\nesac\n",
+        "#!/bin/sh\necho \"psql $*\" >> '{}'\ncat >> '{}'\n[ -z \"${{FAKE_PSQL_FAIL:-}}\" ]\n",
         args.display(),
         stdin.display()
     );
-    fs::write(dir.join("bin/docker"), fake)?;
-    fs::set_permissions(dir.join("bin/docker"), fs::Permissions::from_mode(0o755))?;
+    fs::write(dir.join("bin/psql"), fake)?;
+    fs::set_permissions(dir.join("bin/psql"), fs::Permissions::from_mode(0o755))?;
     let run = |secret: &str, fail: bool| -> Result<(bool, String), Box<dyn Error>> {
         let _ = fs::remove_file(&args);
         let _ = fs::remove_file(&stdin);
         fs::write(dir.join("secrets/db_ro_password"), secret)?;
         let mut command = Command::new("bash");
-        command.arg(staging().join("set-ro-password.sh")).env_clear();
+        command.arg(dir.join("app-ro.sh")).env_clear();
         command.env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()));
-        command.env("WAQF_SECRETS", dir.join("secrets"));
         if fail {
             command.env("FAKE_PSQL_FAIL", "1");
         }
@@ -355,21 +352,20 @@ fn ac_p2_t18_read_role_password_set_without_showing_it() -> TestResult {
     let (ok, shown) = run(&secret, false)?;
     let (seen_args, seen_stdin) = (fs::read_to_string(&args)?, fs::read_to_string(&stdin)?);
     assert!(ok, "{shown}");
-    assert!(!shown.contains(&secret) && !seen_args.contains(&secret), "ni affiché, ni en argument : {seen_args}");
-    assert!(seen_args.contains("exec -i cid123"), "{seen_args}");
+    for hidden in [secret.as_str(), "maitre-de-la-base"] {
+        assert!(!shown.contains(hidden) && !seen_args.contains(hidden), "ni affiché, ni en argument : {seen_args}");
+    }
     let alter = format!("ALTER ROLE app_ro PASSWORD '{secret}';");
-    assert!(seen_stdin.contains(&alter), "posé par l'entrée standard");
     let quiet = "SET log_min_error_statement = 'panic'; SET log_statement = 'none';";
     let order = (seen_stdin.find(quiet), seen_stdin.find(&alter));
     assert!(order.0.is_some() && order.0 < order.1, "journal de PostgreSQL coupé avant la commande : {order:?}");
-    // La pose échoue : le script le dit par son code de sortie, sans afficher le secret.
     let (ok, shown) = run(&secret, true)?;
-    assert!(!ok && shown.contains("mot de passe non posé") && !shown.contains(&secret), "{shown}");
-    // Secret mal formé : refus avant toute commande Docker.
+    assert!(!ok && !shown.contains(&secret), "{shown}");
+    // Secret mal formé : refus avant toute commande SQL, sans le recopier.
     let (ok, shown) = run("pas-un-secret'; DROP ROLE app_rw; --", false)?;
     let untouched = !args.exists();
     let _ = fs::remove_dir_all(&dir);
-    assert!(!ok && shown.contains("mal formé") && untouched, "refus sans Docker : {shown}");
+    assert!(!ok && shown.contains("mal formé") && !shown.contains("DROP") && untouched, "{shown}");
     Ok(())
 }
 

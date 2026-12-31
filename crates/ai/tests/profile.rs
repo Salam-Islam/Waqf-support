@@ -25,6 +25,7 @@ fn ac_p6_t9_local_profile_values() -> R {
     assert_eq!(local.question_max_bytes(), 2_000);
     assert_eq!(local.redact_max_chars(), 8_000);
     assert_eq!(local.summary_max_chars(), 40_500);
+    assert_eq!(local.translation_max_bytes(), 6_000);
     // Les mêmes bornes à l'usage.
     redact(&local, &"a".repeat(8_000), &[])?;
     assert_eq!(redact(&local, &"a".repeat(8_001), &[]), Err(LlmError::RequestTooLarge));
@@ -48,6 +49,8 @@ fn ac_p6_t9_profile_over_the_ceiling_refused() -> R {
     assert_eq!(new("p", 16_000, 3_000, Duration::from_mins(10) + Duration::from_nanos(1)), Err(ProfileError::Timeout));
     // La sortie laisse au moins 10 000 jetons d'entrée, marge d'un huitième retirée : 16 000 − 2 000 − 4 000.
     assert_eq!(new("p", 16_000, 4_000, minute), Ok(()));
+    // Là, c'est l'entrée qui borne un texte à traduire (la moitié de ses jetons), plus la sortie.
+    assert_eq!(Profile::new("p", Hosting::Local, 16_000, 4_000, minute)?.translation_max_bytes(), 5_000);
     assert_eq!(new("p", 16_000, 4_001, minute), Err(ProfileError::NoRoomForInput));
     assert_eq!(new("p", 16_000, 15_000, minute), Err(ProfileError::NoRoomForInput));
     assert_eq!(new("p", 0, 1, minute), Err(ProfileError::NoRoomForInput));

@@ -1,5 +1,7 @@
 //! Version en service (P2-T51), inscrite dans l'image à sa construction (`deploy/version.sh`) et montrée dans les réglages.
 
+use domain::updates::Release;
+
 /// Longueur du code d'un commit dans une version d'essai.
 const COMMIT_CHARS: usize = 12;
 /// Chiffres au plus dans chaque partie d'un numéro.
@@ -40,5 +42,14 @@ impl Version {
             return Err(VersionError);
         }
         Ok(Self::After { release, commit: commit.to_owned() })
+    }
+
+    /// Le numéro à comparer à celui d'une autre version ; aucun en développement.
+    #[must_use]
+    pub fn release(&self) -> Option<Release> {
+        match self {
+            Self::Development => None,
+            Self::Release(release) | Self::After { release, .. } => Release::parse(release).ok(),
+        }
     }
 }

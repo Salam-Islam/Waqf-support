@@ -192,10 +192,12 @@ fn person(head: &ConversationHead) -> String {
     name.unwrap_or_default()
 }
 
-/// La raison d'un échec et la suite, d'après `outbox.send_error` (`SendFailure::error_code`, codes du travailleur). Seul un
-/// refus définitif accuse l'adresse ; le reste vient de chez nous ou du réseau.
+/// La raison d'un échec et la suite, d'après `outbox.send_error` (`SendFailure::error_code`, codes du travailleur). Seule une
+/// non-remise (`smtp_permanent` sans code, ou plus rarement une adresse que nous ne savons pas écrire) accuse la seule adresse du contact ; un refus de notre serveur d'envoi, avec son
+/// code, peut aussi viser l'adresse de la boîte (P2-T40a7) ; le reste vient de chez nous ou du réseau.
 fn why_failed(code: Option<&str>) -> &'static str {
     match code.map(|code| code.split_once(':').map_or(code, |(kind, _)| kind)) {
+        Some("smtp_permanent") if code != Some("smtp_permanent") => "reply-why-rejected",
         Some("smtp_permanent") => "reply-why-refused",
         Some("no_recipient") => "reply-why-no-address",
         Some("attachment_missing") => "reply-why-file",

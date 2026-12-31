@@ -88,6 +88,12 @@ INSERT INTO ai_runs (id, conversation_id, message_id, requested_by, requested_at
     ('0190a8f0-0000-7000-8000-000000000503', '0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e4')) AS run (id, conversation_id, message_id);
 INSERT INTO ai_drafts (run_id, body) VALUES ('0190a8f0-0000-7000-8000-000000000501', 'nadia-ia'),
   ('0190a8f0-0000-7000-8000-000000000502', 'nadia-ia-chez-karim'), ('0190a8f0-0000-7000-8000-000000000503', 'karim-ia');
+INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at, model, rules_version, body)
+  SELECT kind, conversation_id, message_id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'en', now(), now(), 'm', 1, body FROM (VALUES
+    ('0190a8f0-0000-7000-8000-0000000000d1'::uuid, '0190a8f0-0000-7000-8000-0000000002e1'::uuid, 'message', 'nadia-traduite'),
+    ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e8', 'message', 'nadia-traduite-chez-karim'),
+    ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e4', 'message', 'karim-traduite'),
+    ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e4', 'summary', 'nadia-resumee-chez-karim')) AS text (conversation_id, message_id, kind, body);
 INSERT INTO reply_files (conversation_id, agent_id, message_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at) VALUES
   ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', '0190a8f0-0000-7000-8000-0000000002f1',
    decode(repeat('f1', 32), 'hex'), 'nadia-facture.pdf', 'application/pdf', 10, now());

@@ -93,6 +93,7 @@ fn label(name: &str) -> String {
         "accent" => "org-accent",
         "languages" => "org-languages",
         "time_zone" => "org-zone",
+        "team_hours" => "org-hours",
         "routing" => "settings-routing",
         "follow_ups" => "settings-follow",
         "signatures" => "settings-signature",
@@ -157,6 +158,7 @@ fn values(tr: &i18n::Tr<'_>, copy: &SettingsCopy) -> Vec<(&'static str, String)>
         ("languages", offered),
         ("language-default", default),
         ("time_zone", copy.zone.spoken()),
+        ("team_hours", copy.hours.spoken(tr.lang()).unwrap_or_default()),
     ];
     all.extend(organisation(tr, copy.organisation.as_ref()));
     let signatures = copy.signatures.texts().map(|text| text.unwrap_or_default().to_owned());
