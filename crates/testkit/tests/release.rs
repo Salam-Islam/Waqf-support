@@ -35,7 +35,13 @@ impl Sandbox {
         let dir = std::env::temp_dir().join(format!("waqf-release-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let this = Self(dir);
-        for d in ["bin", "server/srv/waqf/stack", "server/srv/waqf/state", "server/srv/extra-sites"] {
+        for d in [
+            "bin",
+            "server/srv/waqf/stack",
+            "server/srv/waqf/state",
+            "server/srv/waqf/secrets",
+            "server/srv/extra-sites",
+        ] {
             fs::create_dir_all(this.0.join(d))?;
         }
         for d in ["server/usr/local/sbin", "server/etc/systemd/system"] {
@@ -75,8 +81,13 @@ impl Sandbox {
         let state = this.0.join("server/srv/waqf/state");
         fs::write(
             target.join("waqf.env"),
-            format!("WAQF_DOMAIN=staging.example.org\nWAQF_STATE={}\n", state.display()),
+            format!(
+                "WAQF_DOMAIN=staging.example.org\nWAQF_STATE={}\nWAQF_SECRETS={}\n",
+                state.display(),
+                this.0.join("server/srv/waqf/secrets").display()
+            ),
         )?;
+        fs::write(this.0.join("server/srv/waqf/secrets/db_ro_password"), "ab".repeat(32))?;
         fs::write(state.join("current-digest"), format!("{OLD}\n"))?;
 
         let tools = [
@@ -372,5 +383,17 @@ fn ac_p2_t50_release_asks_for_the_rename_first() -> TestResult {
     assert!(text(&out).contains(&format!("sudo bash {}", rename.display())), "{}", text(&out));
     assert!(sandbox.copies()?.is_empty() && sandbox.calls().is_empty(), "{}", sandbox.calls());
     assert_eq!(sandbox.compose()?, "ancien\n");
+    Ok(())
+}
+
+/// P2-T54j : la pile exige le secret du rôle de lecture. Un serveur préparé avant lui l'apprend avant toute écriture.
+#[test]
+fn ac_p2_t54_release_refuses_without_the_read_only_secret() -> TestResult {
+    let sandbox = Sandbox::new("no-read-secret")?;
+    fs::remove_file(sandbox.0.join("server/srv/waqf/secrets/db_ro_password"))?;
+    let out = sandbox.run(&[])?;
+    assert!(!out.status.success() && text(&out).contains("setup-server.sh"), "{}", text(&out));
+    assert_eq!(sandbox.compose()?, "ancien\n");
+    assert!(sandbox.copies()?.is_empty() && !sandbox.calls().contains("deploy.sh"), "{}", sandbox.calls());
     Ok(())
 }

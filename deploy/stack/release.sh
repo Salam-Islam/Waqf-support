@@ -74,6 +74,9 @@ flock --nonblock 8 || die "une autre livraison est en cours"
 [[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest illisible"
 previous=$(<"$STATE/current-digest")
 systemctl is-active --quiet waqf-egress.service || die "filtre de sortie inactif (waqf-egress.service)"
+# Exigé par la pile depuis P2-T54j ; un serveur préparé avant ce secret ne l'a pas.
+[[ -s ${WAQF_SECRETS:?dossier WAQF_SECRETS exigé (waqf.env)}/db_ro_password ]] ||
+	die "secret db_ro_password absent : lancer d'abord « sudo bash $HERE/setup-server.sh » (OPERATIONS §2), puis cette commande"
 free=$(df --output=avail -k "$TARGET" | tail -1)
 ((free >= MIN_FREE_KIB)) || die "moins de 2 Gio libres sur le disque"
 cd "$TARGET"

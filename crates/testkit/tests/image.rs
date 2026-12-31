@@ -193,6 +193,8 @@ fn staging_stack() -> Result<(DirGuard, Stack, u16), Box<dyn Error>> {
         ("db_password", format!("app-{}", std::process::id())),
         ("migrator_password", format!("migrator-{}", std::process::id())),
         ("superuser_password", format!("superuser-{}", std::process::id())),
+        // Rôle de lecture seule (P2-T54j) : 64 chiffres hexadécimaux, comme setup-server.sh les tire.
+        ("db_ro_password", "5a".repeat(32)),
         // Courrier (P0-T9c4) : les deux fichiers doivent exister pour que compose démarre `app` ; aucune boîte ne les désigne ici.
         ("reply_key", "12".repeat(32)),
         ("mailbox-support", String::new()),
@@ -379,6 +381,9 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     stack.ok(&["up", "--detach", "--wait", "postgres"])?;
     stack.ok(&["run", "--rm", "bootstrap"])?;
     stack.ok(&["run", "--rm", "migrate"])?;
+    // Relancé sans danger, comme à chaque livraison (P2-T54j).
+    stack.ok(&["run", "--rm", "read-only-role"])?;
+    stack.ok(&["run", "--rm", "read-only-role"])?;
     stack.ok(&["up", "--detach", "app", "caddy"])?;
     // `/readyz` sur le réseau interne seulement (relecture de sécurité de P0, B9), comme les tests de fumée de deploy.sh.
     let readyz = ["exec", "-T", "caddy", "wget", "-q", "-T", "2", "-O-", "http://app:8080/readyz"];
@@ -422,6 +427,19 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     let no_password = ["exec", "-T", "postgres", "psql", "-h", "/run/waqf-pg", "-U", "app_rw", "-d", "waqf"];
     let refused = stack.compose(&[&no_password[..], &["-w", "-c", "SELECT 1"]].concat())?;
     assert!(!refused.status.success(), "connexion sans mot de passe acceptée");
+    // P2-T54j : le rôle de lecture entre avec son mot de passe et n'écrit rien ; l'application sert donc les chiffres.
+    let as_reader = |sql: &str| {
+        let command = format!(
+            "PGPASSWORD={} exec psql -h /run/waqf-pg -U app_ro -d waqf -XqAt -v ON_ERROR_STOP=1 -c \"$1\"",
+            "5a".repeat(32)
+        );
+        stack.compose(&["exec", "-T", "postgres", "sh", "-c", &command, "sh", sql])
+    };
+    let read = as_reader("SELECT count(*) FROM audit.audit_log")?;
+    assert!(read.status.success(), "{}", String::from_utf8_lossy(&read.stderr));
+    let refused = as_reader("SET default_transaction_read_only = off; DELETE FROM public.conversations")?;
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("permission denied"));
+    assert!(!logs().contains("chiffres de l'équipe non servis"), "journaux :\n{}", logs());
     let in_caddy = stack.compose(&["exec", "-T", "caddy", "test", "-e", "/run/waqf-pg"])?;
     assert!(!in_caddy.status.success(), "le socket ne doit pas être visible de Caddy");
     // Le dossier du brut des emails (`blob_dir` de config.toml, monté par compose.yaml) est accepté par l'application.
