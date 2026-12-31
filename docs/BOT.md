@@ -937,6 +937,8 @@ autorisés se remplit avant l'import.
   l'écrit sur place ; le texte passe par le champ du panneau (`data-ecrit`), donc par les mêmes contrôles. Un clic droit ouvre les actions du bloc,
   ou de la flèche (insérer, défaire). Dupliquer, copier et retirer sont en haut du panneau. « ? » montre les touches. Rien de tout cela n'est
   le seul chemin : chaque geste a son bouton ou son champ dans le panneau. Sur téléphone, un bloc ouvert réduit l'en-tête à l'essentiel.
+  La palette s'ouvre à côté du « + » (au milieu sur un petit écran) ; quelques lettres ou les flèches y mènent à une sorte. Entrée dans le texte
+  d'un bouton va au suivant, en ajoute un après le dernier, et retire le dernier resté vide.
 - **Avant et après** (P5-T12c, `web::bot_editor`, `web::bot_changes::show_drawn`, **existe**), pour qui suit le bot (D8) : dans la couche « Changements », « Avant »
   dessine la version en ligne, avec ce qui va disparaître (« Retiré ») et ce qui change ; « Après », les changements en attente. Une version de
   l'historique se dessine pareil (`/bot?version=12`), telle qu'elle a été mise en ligne (texte des réponses compris, titres du jour), à côté de celle d'avant.

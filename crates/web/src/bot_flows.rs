@@ -317,6 +317,10 @@ fn plan(graph: &Graph, asked: &Asked, (typed, allowed): (&Typed, &AllowedLinks))
                 let sub = matches!(flow.kind, FlowKind::Sub { .. });
                 return Err(changed(if sub { "flows-sub-changed" } else { "flows-changed" }));
             }
+            if matches!(kind, FlowKind::Sub { .. }) && name != flow.name && bot_subs::named(graph, &name, Some(flow.id))
+            {
+                return Err(refused("flows-same-name"));
+            }
             Ok(Some(GraphOp::SetFlow { id: flow.id, name, kind }))
         }
         Asked::Move { flow, up, was } => {

@@ -319,6 +319,8 @@ struct Page<'a> {
     /// Une version de l'historique.
     held: Option<u64>,
     sides: Option<Sides>,
+    /// Le parcours à montrer de l'autre côté.
+    across: Option<u32>,
     /// Bot vide : l'exemple est offert.
     vacant: bool,
     follows: bool,
@@ -654,6 +656,9 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let listed = graph.as_ref().map_or(&[][..], Graph::flows);
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
+    // Un parcours que ce côté n'a pas : le dire, et y revenir par l'autre côté.
+    let lacking = wanted.filter(|wanted| sides.is_some() && flow.is_some_and(|flow| flow.get() != *wanted));
+    let across = wanted.filter(|_| sides.is_some()).or(flow.map(|flow| flow.get()));
     let edits = found.is_some() && !past && can_edit_bot(principal).is_ok();
     let review = reminder(state, principal).await;
     with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
@@ -680,6 +685,10 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let news = New::ALL.into_iter().filter(fits).collect();
         let steps = found.as_ref().map(|found| found.steps).unwrap_or_default();
         let says = sides.as_ref().and_then(|sides| sides.says(&tr)).unwrap_or_else(|| tr.msg(shown.says()));
+        let says = match (lacking, chosen) {
+            (Some(_), Some(flow)) => format!("{says} {}", tr.with("drawn-flow-lacking", flow.name.as_str())),
+            _ => says,
+        };
         let flows = flows.collect();
         let held = number.map(|number| number.to_string());
         let version = live.then_some("live").or(example.then_some("example")).or(held.as_deref());
@@ -695,6 +704,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             example,
             held: number,
             sides,
+            across,
             vacant: shown == Shown::Empty,
             follows,
             review,

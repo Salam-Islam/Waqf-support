@@ -1300,6 +1300,10 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .plan li:focus-visible { outline-offset: -2px; }
 .plan li[aria-selected="true"] { background: var(--action-fond); }
 .plan bdi { min-inline-size: 0; overflow-wrap: anywhere; }
+/* Une longue marque passe dessous : à côté, elle réduisait le titre à un mot par ligne. */
+.plan li:has(> small) { flex-wrap: wrap; }
+.plan li:has(> small) > bdi { max-inline-size: calc(100% - 2rem); }
+.plan li > small:not(.plan-faute) { min-inline-size: 0; overflow-wrap: anywhere; }
 .plan .icon { align-self: flex-start; margin-block-start: 3px; color: var(--encre-2); }
 .plan small { color: var(--encre-3); font-size: var(--t-12); }
 :is(.a-corriger summary, .fautes h3) .icon { vertical-align: -3px; }
@@ -1431,6 +1435,10 @@ button[data-fautif]::after { background: var(--alerte); }
 .toile[data-tire] .liens path[data-prise-de] { pointer-events: none; }
 .lien-plus[data-montre] { display: block; inset: auto; z-index: 1; }
 [data-loin] .liens path[data-prise-de] { stroke-width: 24; }
+.ajouter-pres { position: fixed; inset: auto; box-sizing: border-box; inline-size: 24rem; max-block-size: calc(100dvh - 16px); margin: 0; padding: var(--u3); overflow: auto; }
+.ajouter-pres::backdrop { background: rgb(0 0 0 / 12%); }
+.ajouter-pres h2 { font-size: var(--t-14); margin-block: 0 var(--u1); }
+.ajouter.ajouter-pres li button { min-block-size: 0; padding-block: 5px; font-size: var(--t-13); }
 .ajouter ul { margin: 0 0 var(--u3); padding: 0; list-style: none; }
 .ajouter li button { display: flex; align-items: center; gap: var(--u3); inline-size: 100%; block-size: auto; min-block-size: 3rem; padding: var(--u2) var(--u3); border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-14); font-weight: var(--gras-texte); text-align: start; white-space: normal; }
 .ajouter li button:hover { background: var(--trait-doux); }
