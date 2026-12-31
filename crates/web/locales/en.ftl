@@ -2180,7 +2180,7 @@ privacy-who = Who is responsible for your data
 privacy-contact = For any question about your data, write to:
 privacy-what = The information we receive
 privacy-what-form = Through the form: your email address, your message and any files you choose to attach.
-privacy-what-bot = Through the site's bot: your answers to its questions. They reach us only if you send a request, and are attached to it.
+privacy-what-bot = Through the site's bot: your answers to its questions, your choices and the screen you write to us from. They reach us only if you send a request, and are attached to it.
 privacy-what-list = An idea or a correction sent through the bot without expecting a reply: its text, and your first name or email address if you give them.
 privacy-what-count = How the bot is used, as numbers only: how many times each of its screens is seen and how it is left, per day, per language, per version of the bot, on a website or in an app. These numbers are kept for 25 months at most. They contain no IP address, no answer and nothing that points to a person.
 privacy-what-email = By email: your address, display name, subject, message, attachments and the technical details every email carries.
@@ -2224,8 +2224,8 @@ privacy-kept-list-email = { $v ->
    *[other] { $v } months after it was sent.
 }
 privacy-kept-request = { $v ->
-    [one] { $v } month after your last request is over, or sooner if you ask us to erase them. They then become anonymous: only their number, dates, language, status and classification stay.
-   *[other] { $v } months after your last request is over, or sooner if you ask us to erase them. They then become anonymous: only their number, dates, language, status and classification stay.
+    [one] { $v } month after your last request is over, or sooner if you ask us to erase them. They then become anonymous: what stays is mainly their number, dates, how they arrived (email or form), language, status and classification.
+   *[other] { $v } months after your last request is over, or sooner if you ask us to erase them. They then become anonymous: what stays is mainly their number, dates, how they arrived (email or form), language, status and classification.
 }
 privacy-kept-list = { $v ->
     [one] { $v } month after we dealt with it or set it aside. Until then it stays, unless you ask us to erase it.

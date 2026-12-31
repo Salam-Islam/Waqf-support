@@ -135,7 +135,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-20 | P5-T15 | `ac_p5_t15_answer_markup_inert` (`e2e/`, parcours et formulaire) ; chez l'agent : `ac_p5_t15_agent_reads_the_answers` |
 | AC-BOT-21 | P5-T15 | `ac_p5_t15_forged_answer_dropped_request_kept`, `ac_p5_t15_forged_answers_dropped` |
 | AC-BOT-22 | P5-T5 | `ac_p5_t5_preview_same_screens_as_public`, `ac_p5_t5_preview_same_as_the_running_version` |
-| AC-BOT-23 | P5-T15, P2-T8b | `ac_p5_t15_answers_erased_with_request` (contact effacé) ; `ac_p2_t8b_old_request_made_anonymous` (P2-T8b5) ; `ac_p2_t8_erasure_takes_the_bot_path` (P2-T8b7) |
+| AC-BOT-23 | P5-T15, P2-T8b | `ac_p5_t15_answers_erased_with_request` (contact effacé) ; `ac_p2_t8b_old_request_made_anonymous` (P2-T8b5) ; `ac_p2_t8_erasure_takes_the_bot_path` (P2-T8b7) ; `ac_p2_t8_erasure_takes_the_bot_step`, `ac_p2_t8_bot_step_only_cleared_by_an_erasure`, `ac_p2_t8_bot_steps_of_past_erasures_cleared` (P2-T8b9) |
 | AC-BOT-24 | P5-T7 | `ac_p5_t7_undo_all_restores_graph` |
 | AC-BOT-25 | P5-T16 | `ac_p5_t16_list_entry_once_no_conversation`, `ac_p5_t16_concurrent_resend_one_entry`, `ac_p5_t16_idea_received_without_a_request`, `ac_p5_t16_ideas_and_requests_counted_apart` |
 | AC-BOT-26 | P5-T7 | `ac_p5_t7_offline_gestures_applied_once`, `ac_p5_t7_offline_gestures_applied_once_e2e` |
