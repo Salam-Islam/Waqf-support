@@ -1,4 +1,4 @@
-//! Numéros de téléphone isolés à l'affichage (P1-T22w) : rien n'est ajouté ni perdu.
+//! Numéros de téléphone isolés à l'affichage (P1-T22x) : rien n'est ajouté ni perdu.
 
 use domain::richtext::phones;
 use proptest::prelude::*;

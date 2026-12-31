@@ -1,5 +1,5 @@
 {#- Texte mis en forme (`domain::richtext`) : un fil de demande (`message.html`), la page de suivi et la lecture d'une réponse type. Un bloc fait de seuls liens suit le sens de la page. -#}
-{#- Un numéro de téléphone se lit de gauche à droite, même dans une phrase arabe (P1-T22w). #}
+{#- Un numéro de téléphone se lit de gauche à droite, même dans une phrase arabe (P1-T22x). #}
 {% macro isole(text) %}{% for (phone, piece) in domain::richtext::phones(text) %}{% if phone %}<bdi dir="ltr">{{ piece }}</bdi>{% else %}{{ piece }}{% endif %}{% endfor %}{% endmacro %}
 {% macro line(parts, links) %}{% for part in parts %}{% match part %}{% when Inline::Text(text) %}{% call isole(text) %}{% endcall %}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% when Inline::Bold(text) %}<strong>{% call isole(text) %}{% endcall %}</strong>{% when Inline::Named with { label, url } %}{% if links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer"><bdi>{{ label }}</bdi></a>{% else %}{{ label }} (<bdi dir="ltr">{{ url }}</bdi>){% endif %}{% endmatch %}{% endfor %}{% endmacro %}
 {% macro blocks(list, links) %}

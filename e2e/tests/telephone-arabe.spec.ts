@@ -1,4 +1,4 @@
-// P1-T22w : défauts de l'arabe et du téléphone (deuxième essai complet du 31 déc. 2026), dans un vrai navigateur à 390 px.
+// P1-T22x : défauts de l'arabe et du téléphone (deuxième essai complet du 31 déc. 2026), dans un vrai navigateur à 390 px.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
@@ -19,14 +19,14 @@ function sql(input: string): string {
 test.use({ viewport: { width: 390, height: 844 } });
 
 test.beforeAll(() => {
-  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${id}', 'telephone.t22w@example.org', 'Telephone', 'owner'), ('${other}', 'collegue.t22w@example.org', '${long}', 'agent') ON CONFLICT (id) DO NOTHING;
-    INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position) VALUES ('product', 'ecran-t22w', 'Écran', 'شاشة', 'Screen', 901) ON CONFLICT DO NOTHING;
+  sql(`INSERT INTO agents (id, email, display_name, role) VALUES ('${id}', 'telephone.t22x@example.org', 'Telephone', 'owner'), ('${other}', 'collegue.t22x@example.org', '${long}', 'agent') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position) VALUES ('product', 'ecran-t22x', 'Écran', 'شاشة', 'Screen', 901) ON CONFLICT DO NOTHING;
     INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${id}', now() + interval '1 day');
     WITH c AS (INSERT INTO contacts (display_name) VALUES ('Zainab Telephone') RETURNING id),
       n AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, assignee_id) SELECT id, 'email', 'Essai du telephone', 'open', now(), '${other}' FROM c RETURNING id, contact_id)
     INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, 'Bonjour' FROM n;
-    INSERT INTO tags (slug, label, color, description) SELECT 'noire-t22w', '{"fr":"Noire","ar":"سوداء","en":"Black"}', '#000000', 'Une description assez longue pour tenir sur plusieurs mots'
-      WHERE NOT EXISTS (SELECT 1 FROM tags WHERE slug = 'noire-t22w');`);
+    INSERT INTO tags (slug, label, color, description) SELECT 'noire-t22x', '{"fr":"Noire","ar":"سوداء","en":"Black"}', '#000000', 'Une description assez longue pour tenir sur plusieurs mots'
+      WHERE NOT EXISTS (SELECT 1 FROM tags WHERE slug = 'noire-t22x');`);
 });
 
 async function open(context: BrowserContext, page: Page, lang: string, address: string) {

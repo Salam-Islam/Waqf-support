@@ -272,7 +272,11 @@ async fn ac_p2_t37_page_tells_what_leaves_and_what_is_missing() -> R {
     let html = get(&app, PAGE, &owner).await?.2;
     assert!(html.contains("Aucun email en attente."), "{html}");
     assert!(html.contains("aide@example.org") && !html.contains("complete@example.org"), "{html}");
-    assert!(html.contains("authserv_id") && html.contains("sent_folder"), "{html}");
+    assert!(
+        html.contains("Serveur qui vérifie les expéditeurs") && html.contains("Dossier des emails envoyés"),
+        "{html}"
+    );
+    assert!(!html.contains("authserv_id") && html.contains(r#"href="/admin/mailboxes""#), "{html}");
     sqlx::query(
         "WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)

@@ -770,7 +770,7 @@ summary { display: list-item; min-block-size: 2.5rem; padding-block: 0.5rem; box
 
 /* Formulaires. */
 label { display: block; margin-block: 0.5rem 0.25rem; }
-/* Une option longue ou le nom d'une personne n'élargit jamais la page (P1-T22w) ; un `fieldset` suit sa colonne, pas son contenu. */
+/* Une option longue ou le nom d'une personne n'élargit jamais la page (P1-T22x) ; un `fieldset` suit sa colonne, pas son contenu. */
 select { max-inline-size: 100%; }
 fieldset { min-inline-size: 0; }
 input:not([type="checkbox"], [type="radio"]), select, textarea, button, .button {

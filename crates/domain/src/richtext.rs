@@ -48,7 +48,7 @@ pub fn has_direction(lines: &[Line], linked: bool) -> bool {
 
 /// Découpe un texte en morceaux `(numéro, texte)`, sans rien ajouter ni perdre : un numéro de téléphone écrit avec des
 /// espaces (« +33 6 12 34 56 78 ») se lit à l'envers dans un texte arabe, et l'affichage l'isole de gauche à droite
-/// (P1-T22w). Un numéro commence par `+` ou `0`, hors d'un mot ou d'une adresse, et compte 8 à 18 chiffres ; deux signes au plus séparent ses groupes.
+/// (P1-T22x). Un numéro commence par `+` ou `0`, hors d'un mot ou d'une adresse, et compte 8 à 18 chiffres ; deux signes au plus séparent ses groupes.
 #[must_use]
 pub fn phones(text: &str) -> Vec<(bool, &str)> {
     let mut out = Vec::new();

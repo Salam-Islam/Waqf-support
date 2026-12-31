@@ -149,7 +149,7 @@ impl Tr<'_> {
         if name.trim().is_empty() { self.msg("merge-no-name") } else { name.to_owned() }
     }
 
-    /// Le nom d'une passkey : celui donné à sa création, « Passkey 2 », est montré dans la langue de la page (P1-T22w).
+    /// Le nom d'une passkey : celui donné à sa création, « Passkey 2 », est montré dans la langue de la page (P1-T22x).
     pub(crate) fn passkey(&self, label: &str) -> String {
         match label.strip_prefix("Passkey ").and_then(|n| n.parse::<i64>().ok()) {
             Some(n) => self.with("passkeys-default-name", n),
