@@ -940,6 +940,9 @@ async fn ac_p5_t6_discarded_changes_are_settled_on_the_page() -> R {
     assert!(Seen::of(&html).is_err(), "rien à signer avant d'avoir tranché");
     assert!(html.contains("tranchez d’abord"), "{html}");
     let (question, answer) = (mark(&pool, "text").await?, mark(&pool, "response").await?);
+    // L'éditeur ne dit pas « Rien à corriger » tant que la mise en ligne les attend (P5-T18a).
+    let (_, editor) = get(&app, "/bot", &team.admin).await?;
+    assert!(editor.contains("Changements écartés à trancher : 2") && !editor.contains("Rien à corriger"), "{editor}");
 
     // Le texte de la réponse reprend celui de la version en ligne, dans la bibliothèque ; il faut la révision montrée.
     let revision = field(&html, "revision")?;

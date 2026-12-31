@@ -165,13 +165,14 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
         .collect();
     let returned = returned(graph);
     let reached: Vec<BTreeSet<BlockId>> = graph.flows().iter().map(|f| reach(f, &returned)).collect();
-    // (parcours appelant, sous-parcours appelé), une fois chacun ; un appel depuis un bloc non atteint ne compte pas.
-    let calls: BTreeSet<(FlowId, FlowId)> = graph
+    // (bloc appelant, sous-parcours appelé) : un sous-parcours sert une fois par bloc, même dans un seul parcours ; un bloc non atteint ne
+    // compte pas.
+    let calls: BTreeSet<(BlockId, FlowId)> = graph
         .flows()
         .iter()
         .zip(&reached)
-        .flat_map(|(flow, seen)| flow.blocks.iter().filter(move |b| seen.contains(&b.id)).map(move |b| (flow.id, b)))
-        .filter_map(|(caller, b)| Some((caller, b.kind.called()?)))
+        .flat_map(|(flow, seen)| flow.blocks.iter().filter(move |b| seen.contains(&b.id)))
+        .filter_map(|b| Some((b.id, b.kind.called()?)))
         .collect();
     let mut earlier: Vec<&Trigger> = Vec::new();
     let everything = Trigger { channels: Vec::new(), paths: Vec::new(), locales: Vec::new() };
