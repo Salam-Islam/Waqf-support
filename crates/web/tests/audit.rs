@@ -212,6 +212,81 @@ async fn ac_p1_t22_setting_change_reads_before_then_after() -> R {
     Ok(())
 }
 
+/// Un réglage enregistré sans changer de valeur ne se lit pas « avant 0, après 0 » : la valeur est dite une fois.
+#[tokio::test]
+async fn ac_p1_t22_unchanged_setting_is_said_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true).await?;
+    let (_, cookie) = signed_in(&pool, "Amina", "owner").await?;
+    let mut details = detail("setting", AuditValue::Code(AuditCode::from_static("bot_lockout_hours")?))?;
+    for key in ["from", "to"] {
+        details.insert(AuditCode::from_static(key)?, AuditValue::Int(0))?;
+    }
+    write(&pool, AuditActor::System, "settings.changed", details).await?;
+    for (lang, once) in [
+        ("fr", "<bdi>valeur inchangée</bdi> : <bdi>0</bdi>"),
+        ("en", "<bdi>value unchanged</bdi> : <bdi>0</bdi>"),
+        ("ar", "<bdi>القيمة دون تغيير</bdi>"),
+    ] {
+        let page = open(&app, "/admin/audit", &cookie, lang).await?.1;
+        assert!(page.contains(once), "{lang} : {page}");
+        assert!(!page.contains("<bdi>avant</bdi>") && !page.contains("<bdi>après</bdi>"), "{lang} : {page}");
+    }
+    // Service gardé, clé remplacée : rien ne se dit « inchangé ».
+    let mut details = detail("setting", AuditValue::Code(AuditCode::from_static("ai_service")?))?;
+    for (key, value) in [("from", "set"), ("to", "set"), ("api_key", "changed")] {
+        details.insert(AuditCode::from_static(key)?, AuditValue::Code(AuditCode::from_static(value)?))?;
+    }
+    write(&pool, AuditActor::System, "settings.changed", details).await?;
+    let page = open(&app, "/admin/audit", &cookie, "fr").await?.1;
+    assert!(page.contains("<bdi>état</bdi> : <bdi>enregistré</bdi>"), "{page}");
+    assert_eq!(page.matches("inchangée").count(), 1, "{page}");
+    Ok(())
+}
+
+/// Un droit donné, retiré ou en attente, et tout réglage ou toute cible que le code écrit, se lisent en mots.
+#[tokio::test]
+async fn ac_p1_t22_every_setting_and_target_has_a_word() -> R {
+    let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("../store/src");
+    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let domain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/src");
+    let (mut settings, mut targets) = (BTreeSet::new(), BTreeSet::new());
+    let words = |line: &str| line.split('"').skip(1).step_by(2).map(str::to_owned).collect::<Vec<_>>();
+    for dir in [store.clone(), store.join("service_settings"), web, domain] {
+        for file in std::fs::read_dir(dir)? {
+            let path = file?.path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            for line in std::fs::read_to_string(&path)?.lines() {
+                if let Some((_, rest)) = line.split_once("AuditTarget::new(\"") {
+                    targets.extend(rest.split('"').next().map(str::to_owned));
+                } else if let Some((_, rest)) = line.split_once("Field::new(\"") {
+                    settings.extend(rest.split('"').next().map(str::to_owned));
+                } else if line.contains("(\"setting\"") {
+                    settings.extend(
+                        words(line).into_iter().nth(1).filter(|w| !["cancelled", "from"].contains(&w.as_str())),
+                    );
+                }
+            }
+        }
+    }
+    settings.extend(["signature_fr", "signature_ar", "signature_en", "given", "removed", "waits"].map(str::to_owned));
+    assert!(
+        settings.len() > 30 && settings.contains("logo") && targets.contains("mailbox"),
+        "{settings:?} {targets:?}"
+    );
+    for lang in ["fr", "ar", "en"] {
+        let source = std::fs::read_to_string(format!("{}/locales/{lang}.ftl", env!("CARGO_MANIFEST_DIR")))?;
+        let missing = |prefix: &str, names: &BTreeSet<String>| {
+            let known = |name: &&String| !source.contains(&format!("\n{prefix}-{name} = "));
+            names.iter().filter(known).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!((missing("audit-v", &settings), missing("audit-t", &targets)), (vec![], vec![]), "{lang}");
+    }
+    Ok(())
+}
+
 /// Les détails et la cible se lisent en mots : rôle, comptes nommés, dates, oui et non ; l'inconnu reste tel quel.
 #[tokio::test]
 async fn ac_p2_t24_details_and_target_read_in_words() -> R {

@@ -147,7 +147,7 @@ async fn ac_p6_t11_service_chosen_saved_and_tested_on_screen() -> R {
     let (status, html) = get(&app, &ask, &owner).await?;
     assert_eq!(status, StatusCode::OK);
     for said in [
-        "<bdi>rien</bdi></td><td><bdi>https://api.eu.mistral.ai/v1</bdi>",
+        r#"<bdi class="valeur">rien</bdi></td><td><bdi class="valeur">https://api.eu.mistral.ai/v1</bdi>"#,
         r#"name="contract" value="0""#,
         r#"name="register" value="0""#,
         r#"type="password" name="key""#,
@@ -157,6 +157,8 @@ async fn ac_p6_t11_service_chosen_saved_and_tested_on_screen() -> R {
     ] {
         assert!(html.contains(said), "{said} : {html}");
     }
+    // Les conditions, pas encore déclarées, ne changent pas : elles ne sont pas listées.
+    assert_eq!(html.matches(r#"<th scope="row">"#).count(), 2, "{html}");
     assert_eq!(revision(&pool).await?, "", "rien n'est enregistré avant la confirmation");
     assert_eq!(save(&app, &pool, &owner, MISTRAL, SECRET).await?.0, StatusCode::NO_CONTENT);
     let (_, html) = get(&app, PAGE, &owner).await?;
@@ -190,6 +192,10 @@ async fn ac_p6_t11_service_chosen_saved_and_tested_on_screen() -> R {
     let sql = "SELECT contract_at IS NOT NULL, register_at IS NOT NULL FROM ai_service";
     let declared: (bool, bool) = sqlx::query_as(sql).fetch_one(&pool).await?;
     assert_eq!(declared, (true, false), "seul le contrat est déclaré");
+    // Rien d'autre que la clé à remplacer : pas de tableau vide, la page le dit.
+    let same = format!("{CONFIRM}?service=mistral&address=&model=modele-1&contract=1");
+    let (_, html) = get(&app, &same, &owner).await?;
+    assert!(!html.contains("<table") && html.contains("Rien d’autre ne change"), "{html}");
     let (_, html) = get(&app, &format!("{CONFIRM}?forget=1"), &owner).await?;
     assert!(html.contains(r#"name="forget" value="1""#) && !html.contains(r#"type="password""#), "{html}");
     key(&pool).await?;
@@ -289,6 +295,10 @@ async fn ac_p6_t11_recently_changed_account_waits() -> R {
     assert_eq!(refused, (StatusCode::CONFLICT, "locked".to_owned()));
     let (_, html) = get(&app, &format!("{CONFIRM}?service=mistral&model=m"), &owner).await?;
     assert!(!html.contains(r#"type="password""#) && html.contains(" UTC</time>"), "{html}");
+    let same = format!("{CONFIRM}?service=mistral&model=MODELE&contract=1&register=1");
+    let model: String = sqlx::query_scalar("SELECT model FROM ai_service").fetch_one(&pool).await?;
+    let (_, html) = get(&app, &same.replace("MODELE", &model), &owner).await?;
+    assert!(html.contains(" UTC</time>") && !html.contains("remplacer la clé"), "{html}");
     let (_, html) = get(&app, &format!("{CONFIRM}?forget=1"), &owner).await?;
     assert!(html.contains(r#"name="forget""#), "{html}");
     sqlx::query("UPDATE ai_service SET address = 'https://illisible'").execute(&pool).await?;

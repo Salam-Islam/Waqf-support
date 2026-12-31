@@ -1023,6 +1023,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 #revue:not(:has([form="settings-file"])) ~ #revue-cle { display: none; }
 .tableau { position: relative; overflow-x: auto; }
 .tableau bdi { overflow-wrap: break-word; }
+.tableau .valeur { overflow-wrap: anywhere; }
 /* Semaines en colonnes (`/reports`) : l'intitulé reste en vue pendant que les semaines défilent. */
 .semaines :is(th, td) { min-inline-size: 7rem; }
 .semaines tr > :first-child { position: sticky; inset-inline-start: 0; min-inline-size: min(14rem, 30vw); background: var(--bg); }
@@ -1438,6 +1439,8 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 /* Listes sans demande (P5-T16c) : ce que la personne a écrit d'abord, l'état et les gestes dessous. */
 .cles .entree { flex-direction: column; align-items: stretch; gap: var(--u2); overflow-wrap: anywhere; }
 .entree :is(dl, dd, p) { margin: 0; }
+.entree > .article-nom { flex: none; }
+.entree > .repli { margin: 0; }
 .entree dl { display: flex; flex-direction: column; gap: var(--u2); }
 .entree dt { color: var(--encre-2); font-size: var(--t-13); }
 /* À la largeur du texte : l'arabe reste près de sa question dans une page en français, et l'inverse. */

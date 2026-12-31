@@ -115,8 +115,18 @@ fn line(tr: &i18n::Tr<'_>, row: AuditRow, names: &[(String, String)]) -> Line {
     };
     let details = serde_json::from_str::<serde_json::Map<_, _>>(&row.details).unwrap_or_default();
     // Un changement se lit dans l'ordre : quoi, avant, après ; le reste garde l'ordre des clés.
-    let mut details: Vec<_> = details.iter().collect();
-    details.sort_by_key(|(key, _)| ["setting", "from", "to"].iter().position(|first| first == key).unwrap_or(3));
+    let mut details: Vec<_> = details.iter().map(|(key, value)| (key.as_str(), value)).collect();
+    // La même des deux côtés, une valeur se dit une fois : « inchangée », ou son état si le reste a changé (une clé, une
+    // adresse), que le journal ne montre jamais.
+    let once = if details.iter().any(|(_, value)| *value == "changed") { "status" } else { "same" };
+    let side = |name| details.iter().find(|(key, _)| *key == name).map(|(_, value)| *value);
+    if side("from").is_some() && side("from") == side("to") {
+        details.retain(|(key, _)| *key != "to");
+        details.iter_mut().filter(|(key, _)| *key == "from").for_each(|(key, _)| *key = once);
+    }
+    details.sort_by_key(|(key, _)| {
+        ["setting", "from", "same", "status", "to"].iter().position(|first| first == key).unwrap_or(5)
+    });
     Line {
         datetime: iso_minute(&row.at),
         at: row.at,
