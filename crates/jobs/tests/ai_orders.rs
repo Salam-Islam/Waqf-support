@@ -3,9 +3,9 @@
 use ai::llm::{ChatReply, ChatRequest, LlmClient, LlmError};
 use ai::profile::{Hosting, Profile};
 use ai::scripted::ScriptedLlm;
-use domain::Timestamp;
 use domain::ai_run::Usage;
 use domain::parole_menu::Unread;
+use domain::{Locale, Timestamp};
 use jobs::ai_orders::OrderReader;
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -100,5 +100,24 @@ async fn ac_p1_t25_model_reads_one_phrase_at_a_time_and_not_forever() -> R {
     assert_eq!(used(&pool).await?, Usage { calls: 1, input_tokens: 24_000, output_tokens: 60 });
     assert_eq!(reader.read(&MENU, PHRASE, now()?).await, Err(Unread::Failed), "son tour est venu");
     assert_eq!(used(&pool).await?.calls, 2);
+    Ok(())
+}
+
+/// P1-T25c : « dis-lui que c'est réparé » : même réglage, même budget ; un sujet réservé par l'organisation n'est pas écrit.
+#[tokio::test]
+async fn ac_p1_t25_told_words_are_written_within_the_same_budget() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let text = "Bonjour, le problème d'affichage est maintenant réparé.";
+    let reader = reader(&pool, Profile::local(), ScriptedLlm::new(vec![reply(text), reply("Réparé depuis 3 jours.")]));
+    let french = Locale::parse("fr")?;
+    allow(&pool, false, 5).await?;
+    assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Err(Unread::Off));
+    allow(&pool, true, 2).await?;
+    assert_eq!(reader.write(&french, "la prière est à 13h30", now()?).await, Err(Unread::Refused));
+    assert_eq!((reader.client.requests().len(), used(&pool).await?), (0, Usage::default()));
+    assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Ok(text.to_owned()));
+    assert_eq!(used(&pool).await?, Usage { calls: 1, input_tokens: 700, output_tokens: 9 });
+    assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Err(Unread::Refused));
+    assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Err(Unread::Budget));
     Ok(())
 }

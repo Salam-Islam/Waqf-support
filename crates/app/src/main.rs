@@ -1311,14 +1311,20 @@ fn ai_relay(config: &Config) -> Result<Option<ai::openai::Relay>> {
 }
 
 /// Lecture des phrases de « Demander » (P1-T25b), par le modèle des brouillons ; `None` sans `[ai]`.
-fn ai_orders(config: &Config, pool: &sqlx::PgPool) -> Result<Option<web::ReadOrder>> {
-    let Some((profile, client, model)) = local_model(config)? else { return Ok(None) };
+fn ai_orders(config: &Config, pool: &sqlx::PgPool) -> Result<(Option<web::ReadOrder>, Option<web::WriteTold>)> {
+    let Some((profile, client, model)) = local_model(config)? else { return Ok((None, None)) };
     let reader =
         Arc::new(jobs::ai_orders::OrderReader::new(pool.clone(), profile, client, model, limits::AI_ORDER_TIMEOUT));
-    Ok(Some(Arc::new(move |menu: Vec<&'static str>, phrase: String, now| {
+    let writer = reader.clone();
+    let read: web::ReadOrder = Arc::new(move |menu: Vec<&'static str>, phrase: String, now| {
         let reader = reader.clone();
         Box::pin(async move { reader.read(&menu, &phrase, now).await })
-    })))
+    });
+    let write: web::WriteTold = Arc::new(move |lang, said: String, now| {
+        let writer = writer.clone();
+        Box::pin(async move { writer.write(&lang, &said, now).await })
+    });
+    Ok((Some(read), Some(write)))
 }
 
 /// Enregistrer et essayer un service d'IA extérieur à l'écran ; l'essai passe par le relais, ou n'existe pas.
@@ -2274,6 +2280,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
+    let (ai_orders, ai_told) = ai_orders(&config, &pool)?;
     let options = web::Options {
         blobs,
         reports,
@@ -2285,7 +2292,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         copies,
         ai: drafts_with,
         ai_service: Some(ai_service(&config)?),
-        ai_orders: ai_orders(&config, &pool)?,
+        ai_orders,
+        ai_told,
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version,
         mail_secrets: credentials_dir(),

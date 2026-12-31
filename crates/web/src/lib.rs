@@ -142,7 +142,7 @@ mod search_articles;
 mod search_bulk;
 pub use admin_ai_service::{AiService, TrialFailure, TryService};
 pub use os_rng::{probe_token, secret_rng, tracking_token};
-pub use parole::ReadOrder;
+pub use parole::{ReadOrder, WriteTold};
 mod passkeys;
 pub mod pending;
 mod preferences;
@@ -284,6 +284,7 @@ struct AppState {
     ai: Option<AiModel>,
     ai_service: Option<AiService>,
     ai_orders: Option<ReadOrder>,
+    ai_told: Option<WriteTold>,
     version: Version,
     /// Dossier des secrets du serveur, pour dire si le mot de passe d'une boîte y est (P2-T38c).
     mail_secrets: Option<Arc<std::path::Path>>,
@@ -405,6 +406,8 @@ pub struct Options {
     pub ai_service: Option<AiService>,
     /// Phrases de « Demander » que le modèle lit (P1-T25b) ; l'IA éteinte, il ne lit rien.
     pub ai_orders: Option<ReadOrder>,
+    /// Écrit une réponse dictée dans « Demander » (P1-T25c) ; même modèle, même budget.
+    pub ai_told: Option<WriteTold>,
     /// Version en service (P2-T51).
     pub version: Version,
     /// Dossier des secrets du serveur (P2-T38c) ; sans lui, aucune boîte n'entre en service depuis l'écran.
@@ -605,6 +608,7 @@ fn build(
         ai: options.ai,
         ai_service: options.ai_service,
         ai_orders: options.ai_orders,
+        ai_told: options.ai_told,
         version: options.version,
         mail_secrets: options.mail_secrets.map(Arc::from),
         cluster: options.cluster.map(Arc::new),
@@ -671,6 +675,7 @@ fn build(
         .route("/search/bulk", post(search_bulk::post).layer(DefaultBodyLimit::max(limits::BULK_FORM_MAX_BYTES)))
         .route("/parole", post(parole::understand).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/parole/ia", post(parole::read_by_model).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
+        .route("/parole/ecrire", post(parole::write_told).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))
         .route(

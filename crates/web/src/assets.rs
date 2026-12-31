@@ -37,7 +37,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-nPOkwYXJ/Kqht7WAzaG39CcBPzaZ10nPZKD9PI8M1kvTVYJsVcXC88bgyUr5vxN2",
+        integrity: "sha384-Qv6+r3HTfFDPeDS7Onq4VgT44dAuinkWKhGw8Ur8TBB1TSfngvDALukLlRNj/E4X",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {

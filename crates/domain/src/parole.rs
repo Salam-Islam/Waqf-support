@@ -101,6 +101,8 @@ pub enum Order {
     Pass(String),
     /// Rendre la demande ouverte à l'équipe.
     PassToTeam,
+    /// Écrire au contact ce que ces mots disent, tels que tapés : une proposition dans le champ de réponse (P1-T25c).
+    Tell(String),
     /// Envoyer ou publier : refusé à la parole.
     Refused,
 }
@@ -242,6 +244,26 @@ const GESTURES: &[(Gesture, &[&str])] = &[
     (Gesture::Spam, &["spam", "classer en spam", "indesirable", "مزعج"]),
 ];
 
+/// Débuts qui dictent ce qu'il faut répondre au contact.
+const TELL: &[&str] = &[
+    "dis lui",
+    "dites lui",
+    "reponds lui",
+    "repondez lui",
+    "ecris lui",
+    "explique lui",
+    "tell him",
+    "tell her",
+    "tell them",
+    "let them know",
+    "قل له",
+    "قل لها",
+    "اخبره",
+    "اخبرها",
+    "اكتب له",
+    "اكتب لها",
+];
+
 /// Débuts qui cherchent des demandes ; les mots qui suivent sont ceux de la recherche.
 const FIND: &[&str] = &[
     "cherche",
@@ -349,8 +371,22 @@ const AND: &[&str] = &["et", "puis", "ou", "and", "then", "or", "ثم", "او"];
 pub fn table_phrases() -> impl Iterator<Item = &'static str> {
     let views = VIEWS.iter().flat_map(|(_, p)| p.iter());
     let pages = PAGES.iter().flat_map(|(_, p)| p.iter());
-    let words =
-        [FIND, OPENERS, LINKS, REQUEST_WORDS, SETTINGS, PASS, PASS_BETWEEN, PUT, ASIDE, PASS_TO, MYSELF, TEAM, AND];
+    let words = [
+        FIND,
+        OPENERS,
+        LINKS,
+        REQUEST_WORDS,
+        SETTINGS,
+        PASS,
+        PASS_BETWEEN,
+        TELL,
+        PUT,
+        ASIDE,
+        PASS_TO,
+        MYSELF,
+        TEAM,
+        AND,
+    ];
     let words = words.into_iter().flatten().chain(pages);
     TRIGGERS.iter().chain(PREPARE).chain(views).chain(GESTURES.iter().flat_map(|(_, p)| p.iter())).chain(words).copied()
 }
@@ -487,6 +523,30 @@ fn find(text: &str, words: &[&str]) -> Option<Order> {
     Some(if sought.is_empty() { Order::Open(Page::Search) } else { Order::Find(sought.join(" ")) })
 }
 
+/// « dis-lui que c'est réparé » : « c'est réparé », tel que tapé. `None` : la phrase ne commence pas ainsi, ou rien n'est dicté
+/// (« réponds-lui » place le curseur dans la réponse).
+fn tell(text: &str, words: &[&str]) -> Option<Order> {
+    let start = TELL.iter().map(|p| p.split(' ').collect::<Vec<_>>()).find(|p| words.starts_with(p))?;
+    let mut left = start.len();
+    let mut rest = text.trim_start();
+    // Un mot tapé peut en faire deux une fois replié (« dis-lui »).
+    for _ in 0..start.len() {
+        if left == 0 {
+            break;
+        }
+        let (token, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        left = left.checked_sub(fold(token).split_whitespace().count())?;
+        rest = after.trim_start();
+    }
+    let (first, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let said = match fold(first).as_str() {
+        "que" | "that" => after,
+        _ => ["qu'", "qu’"].iter().find_map(|that| rest.strip_prefix(that)).unwrap_or(rest),
+    };
+    let said = said.trim();
+    (!fold(said).trim().is_empty()).then(|| Order::Tell(said.to_owned()))
+}
+
 /// Interprète la phrase de l'agent. Ordre de lecture : un numéro de demande ; une réponse type nommée en tête de phrase ; puis un mot qui
 /// déclenche, n'importe où (refus) ; une page, un réglage, un collègue ; puis les vues et les gestes, où la plus longue phrase reconnue l'emporte sur
 /// celles qu'elle recouvre (« assigner à moi » n'est pas la vue « à moi ») ; deux ordres différents restent un doute.
@@ -496,6 +556,10 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
     }
     let folded = fold(text);
     let words: Vec<&str> = folded.split_whitespace().collect();
+    // Avant tout le reste : « dis-lui que je l'envoie demain » n'envoie rien, c'est ce qu'il faut écrire.
+    if let Some(order) = tell(text, &words) {
+        return Ok(order);
+    }
     let triggers = || TRIGGERS.iter().any(|t| !spans(&words, t).is_empty());
     // Trop longue pour les tables, mais « envoie » y reste refusé : le modèle ne la lira pas (`parole_menu`).
     if words.is_empty() || words.len() > PAROLE_MAX_WORDS {
