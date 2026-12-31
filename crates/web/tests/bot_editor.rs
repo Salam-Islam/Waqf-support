@@ -853,6 +853,10 @@ async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
     for never in ["data-deplace", "waqf-gestes", "waqf-collegues", r#"name="apercu""#, r#"id="a-corriger""#] {
         assert!(!before.contains(never), "{never} : {before}");
     }
+    // Ouverte depuis l'historique, la version montre elle aussi le texte d'alors.
+    let (_, held) = get(&app, "/bot?version=1", &cookie, "fr").await?;
+    let panel = sheet(&held, 3)?;
+    assert!(panel.contains("Ouvrez") && !panel.contains("Texte du jour"), "{panel}");
     // La réponse ne se lit plus aujourd'hui : la version garde son texte, seul le titre du jour manque.
     sqlx::query("UPDATE response_revisions SET body = E'\\x01'").execute(&pool).await?;
     let (_, unread) = get(&app, "/bot?layer=changes&side=before&flow=1", &cookie, "fr").await?;
