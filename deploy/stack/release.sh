@@ -110,7 +110,7 @@ fi
 # Exigé par la pile (P2-T54j). Un serveur préparé avant ce secret ne l'a pas : créé ici, comme setup-server.sh ; jamais remplacé.
 ro=$SECRETS/db_ro_password
 if [[ ! -s $ro ]]; then
-	{ (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
+	{ rm -f "$ro.nouveau" && (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
 		chmod 0440 "$ro.nouveau" && mv -f "$ro.nouveau" "$ro"; } || {
 		cp -a "$copy/." "$TARGET/"
 		die "secret $ro impossible à créer : fichiers d'avant remis, rien n'est redémarré"

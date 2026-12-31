@@ -206,7 +206,7 @@ prepare() {
 	# Exigé par la nouvelle pile (P2-T54j) ; un serveur aux noms d'avant peut ne pas l'avoir. Même geste que release.sh.
 	local ro=$ROOT/secrets/db_ro_password
 	if [[ ! -s $ro ]]; then
-		(umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
+		rm -f "$ro.nouveau" && (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
 			chmod 0440 "$ro.nouveau" && mv -f "$ro.nouveau" "$ro" || return 1
 	fi
 	as_deploy "$NEW/waqf-compose" config --quiet
