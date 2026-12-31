@@ -11,8 +11,8 @@ use ai::llm::{ChatReply, ChatRequest, LlmClient, LlmError};
 use ai::profile::{Hosting, Profile};
 use ai::scripted::ScriptedLlm;
 use ai::summary::Summary;
-use domain::ai_run::{Proposal, Reason, Usage};
-use domain::authz::{CanReply, can_edit_shared_responses, can_reply};
+use domain::ai_run::{Proposal, Reason, SandboxQuestion, Usage};
+use domain::authz::{CanReply, can_change_settings, can_edit_shared_responses, can_reply};
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::rights::{Extra, Extras};
 use domain::role::Role;
@@ -21,6 +21,7 @@ use domain::{AgentId, ConversationId, Locale, ResponseId, Timestamp, limits};
 use jobs::ai_drafts::{Drafter, left_out, run};
 use sqlx::PgPool;
 use store::ai_runs::{self, Asked, Cited, State};
+use store::ai_sandbox::{self, Card, State as Trial, Tried};
 use store::responses::{self, Editor, NewResponse};
 use tokio::sync::Notify;
 
@@ -218,6 +219,14 @@ fn asks(question: &str) -> Result<ChatReply, LlmError> {
     let json = serde_json::json!({
         "decision": "ask_clarification", "language": "fr", "answer_markdown": null, "citations": [],
         "clarifying_question": question, "handoff_reason": null, "confidence": 0.8
+    });
+    reply(json.to_string())
+}
+
+fn hands_over(why: &str) -> Result<ChatReply, LlmError> {
+    let json = serde_json::json!({
+        "decision": "handoff", "language": "fr", "answer_markdown": null, "citations": [],
+        "clarifying_question": null, "handoff_reason": why, "confidence": 0.8
     });
     reply(json.to_string())
 }
@@ -567,5 +576,159 @@ async fn ac_p6_t11_external_profile_never_gets_a_message() -> R {
     assert!(requests.is_empty());
     assert!(matches!(b.state().await?, Some(State::Nothing(Reason::Unavailable))));
     assert_eq!(b.spent().await?, Usage::default());
+    Ok(())
+}
+
+impl Bench {
+    /// Un essai demandé dans le bac à sable.
+    async fn trial(&self, question: &str) -> R {
+        let cap = can_change_settings(&testkit::active_principal(self.agent, Role::Admin)?)?;
+        let (question, lang) = (SandboxQuestion::parse(question)?, Locale::parse("fr")?);
+        let now = Timestamp::from_unix_micros(NOW)?;
+        assert!(ai_sandbox::ask(&mut *self.pool.acquire().await?, &cap, &question, &lang, now).await?);
+        Ok(())
+    }
+
+    async fn tried(&self) -> R<Tried> {
+        let cap = can_change_settings(&testkit::active_principal(self.agent, Role::Admin)?)?;
+        let latest = ai_sandbox::latest(&mut *self.pool.acquire().await?, &cap).await?;
+        let Some(Trial::Done(tried)) = latest.map(|latest| latest.state) else { return Err("essai pas fini".into()) };
+        Ok(tried)
+    }
+}
+
+/// P6-T7, AC-AI-1 : un essai suit le chemin d'un brouillon, IA éteinte comprise, et dit ce qui a été lu ; ni demande, ni message.
+#[tokio::test]
+async fn ac_p6_t7_trial_shows_the_way_of_a_draft() -> R {
+    let b = bench().await?;
+    let card = b.card(0).await?;
+    b.trial(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    let source = Cited { source: SourceId::Response(card), title: "Écran noir".to_owned() };
+    let expected = Tried {
+        outcome: Ok((
+            Proposal::Answer,
+            "Bonjour Yacine, débranchez votre écran, attendez une minute, puis rebranchez-le.".to_owned(),
+        )),
+        failed_check: None,
+        masked: Some(QUESTION.replace("Yacine", "[PERSONNE_1]")),
+        question_cut: false,
+        raw: None,
+        cards: vec![Card { card: source.clone(), cited: true }],
+    };
+    assert_eq!(b.tried().await?, expected);
+    assert_eq!(b.spent().await?, Usage { calls: 2, input_tokens: 1_000, output_tokens: 200 });
+    let written: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM messages) + (SELECT count(*) FROM outbox)")
+        .fetch_one(&b.pool)
+        .await?;
+    assert_eq!(written, 0);
+
+    // Une question à poser ne cite rien : la fiche est lue, pas citée.
+    b.trial(QUESTION).await?;
+    b.pass(vec![chosen(), asks("Quel est le modèle de votre écran ?")]).await;
+    let tried = b.tried().await?;
+    assert_eq!(tried.cards, [Card { card: source, cited: false }]);
+    assert!(matches!(tried.outcome, Ok((Proposal::Question, _))));
+    Ok(())
+}
+
+/// Une réponse refusée montre la vérification et le texte du modèle ; un sujet réservé n'appelle personne.
+#[tokio::test]
+async fn ac_p6_t7_trial_says_which_check_refused() -> R {
+    let b = bench().await?;
+    let card = b.card(0).await?;
+    let mut fake = answer(card)?;
+    fake.text = fake.text.replace("attendez une minute, puis\"", "appelez le 12 au soir\"");
+    let mut haram = answer(card)?;
+    haram.text = haram.text.replace("débranchez votre écran", "c'est halal, débranchez votre écran");
+    let long = "x".repeat(limits::AI_SANDBOX_RAW_MAX_CHARS + 1);
+    let nothing = || (None, None, None);
+    let cases = [
+        (QUESTION, vec![chosen(), Ok(fake.clone())], Reason::Refused, (Some(3), Some(fake.text.clone()), Some(1))),
+        (QUESTION, vec![reply("a\0b")], Reason::Refused, (None, Some("ab".to_owned()), Some(0))),
+        (QUESTION, vec![reply(long.clone())], Reason::Refused, (None, Some(long[1..].to_owned()), Some(0))),
+        (QUESTION, vec![chosen(), Err(LlmError::Timeout)], Reason::Unavailable, (None, None, Some(1))),
+        // Un appel qui échoue ne montre pas la réponse d'avant.
+        (QUESTION, vec![chosen(), Err(LlmError::Truncated)], Reason::Refused, (None, None, Some(1))),
+        (QUESTION, vec![chosen(), reply("[1]"), Err(LlmError::Truncated)], Reason::Refused, (None, None, Some(1))),
+        // Une garde sur la réponse donne la raison du sujet, avec le texte : elle a pu se tromper.
+        (QUESTION, vec![chosen(), Ok(haram.clone())], Reason::Religious, (Some(6), Some(haram.text.clone()), Some(1))),
+        (QUESTION, vec![chosen(), hands_over("religious")], Reason::Religious, (None, None, Some(1))),
+        ("La musique est-elle haram ?", vec![], Reason::Religious, nothing()),
+    ];
+    for (question, replies, reason, (check, raw, cards)) in cases {
+        b.trial(question).await?;
+        b.pass(replies).await;
+        let tried = b.tried().await?;
+        assert_eq!((tried.outcome, tried.failed_check, tried.raw), (Err(reason), check, raw), "{question}");
+        assert_eq!((tried.masked.is_some(), tried.cards.len()), (cards.is_some(), cards.unwrap_or(0)), "{question}");
+        b.sql("UPDATE ai_sandbox SET requested_at = requested_at - interval '1 hour'").await?;
+    }
+    Ok(())
+}
+
+/// Le budget du jour est le même que celui des brouillons ; un profil externe ne reçoit rien ; un agent passe avant un essai.
+#[tokio::test]
+async fn ac_p6_t7_trial_shares_the_budget_and_waits_its_turn() -> R {
+    let b = bench().await?;
+    b.sql("UPDATE service_settings SET ai_on = true, ai_calls_a_day = 4").await?;
+    let card = b.card(0).await?;
+    b.trial(QUESTION).await?;
+    b.asked(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert!(matches!(b.state().await?, Some(State::Written(_))), "l'agent d'abord");
+    assert!(b.tried().await.is_err());
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert!(b.tried().await?.outcome.is_ok());
+    b.sql("UPDATE ai_sandbox SET requested_at = requested_at - interval '1 hour'").await?;
+    b.trial(QUESTION).await?;
+    assert_eq!(b.pass(vec![chosen(), answer(card)]).await, []);
+    assert_eq!(b.tried().await?.outcome, Err(Reason::Budget));
+
+    let b = bench().await?;
+    b.trial(QUESTION).await?;
+    let external = Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5))?;
+    assert_eq!(b.pass_with(external, vec![chosen()]).await, []);
+    assert_eq!(b.tried().await?.outcome, Err(Reason::Unavailable));
+    Ok(())
+}
+
+/// Seules les fiches données au modèle paraissent, pas toutes celles qu'il a choisies ; une question coupée le dit aussi quand
+/// il n'y a pas de réponse (en arabe, une lettre pèse deux octets).
+#[tokio::test]
+async fn ac_p6_t7_trial_shows_only_what_the_model_read() -> R {
+    let b = bench().await?;
+    for _ in 0..4 {
+        b.card(0).await?;
+    }
+    b.trial(&"شاشة سوداء ".repeat(120)).await?;
+    b.pass(vec![reply(r#"{"fiches": [1, 2, 3, 4]}"#), hands_over("not_covered")]).await;
+    let tried = b.tried().await?;
+    assert_eq!((tried.outcome, tried.question_cut), (Err(Reason::NotCovered), true));
+    assert_eq!(tried.cards.len(), limits::AI_DRAFT_SOURCES_MAX);
+    Ok(())
+}
+
+/// Un agent qui demande un brouillon pendant un essai n'attend pas sa fin ; sans agent, l'essai continue.
+#[tokio::test]
+async fn ac_p6_t7_agent_interrupts_a_trial() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    b.trial(QUESTION).await?;
+    let model = Silent::default();
+    let called = Arc::clone(&model.0);
+    let drafter = b.drafter(model);
+    let mut pause = OnePass(true);
+    let agent = async {
+        called.notified().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(b.tried().await.is_err(), "personne n'attend : l'essai continue");
+        b.asked(QUESTION).await
+    };
+    let ((), asked) = tokio::join!(run(&drafter, &b.clock, &mut pause), agent);
+    asked?;
+    assert_eq!(b.tried().await?, Tried::without(Reason::Interrupted));
+    assert_eq!(b.state().await?, Some(State::Waiting), "son tour vient au passage suivant");
     Ok(())
 }

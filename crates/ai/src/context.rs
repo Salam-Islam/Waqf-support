@@ -114,8 +114,13 @@ impl Question {
     }
 
     /// Texte masqué, tel qu'il part au modèle.
-    pub(crate) fn masked(&self) -> &Redacted {
+    pub fn masked(&self) -> &Redacted {
         &self.masked
+    }
+
+    /// La fin du message ne tient pas : le modèle ne la lira pas.
+    pub fn cut_short(&self) -> bool {
+        self.cut
     }
 
     /// Mots à chercher, tirés du texte masqué sans ses repères : aucune adresse ni aucun numéro n'y entre.

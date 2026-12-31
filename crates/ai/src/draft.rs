@@ -12,7 +12,7 @@ use domain::timestamp::Timestamp;
 use domain::{Locale, limits};
 
 use crate::budget::{Ledger, Usage, complete};
-use crate::context::{ContextError, Nonce, Question, assemble, bytes_weight, weight};
+use crate::context::{Context, ContextError, Nonce, Question, assemble, bytes_weight, weight};
 use crate::guard::{Reserved, words};
 use crate::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
 use crate::personal::Known;
@@ -157,20 +157,39 @@ pub async fn choose<C: LlmClient>(
     Ok(Choice { question, request, reply, ids })
 }
 
-/// Étape 2 : la rédaction, sous budget, et sa réponse vérifiée. `sources` : les fiches choisies, relues en base, dans l'ordre
-/// du choix. Au plus deux appels ([`again`]).
+/// Ce que le modèle lira pour écrire. Pas de `Debug` : il porte la question.
+pub struct Ready {
+    context: Context,
+    request: ChatRequest,
+    reply: String,
+}
+
+impl Ready {
+    /// Fiches données au modèle : celles du choix qui tiennent, trois au plus.
+    #[must_use]
+    pub fn given(&self) -> Vec<SourceId> {
+        self.context.sources.iter().map(|source| source.id).collect()
+    }
+}
+
+/// Assemble la rédaction. `sources` : les fiches choisies, relues en base, dans l'ordre du choix.
+pub fn ready(material: &Material<'_>, choice: Choice, sources: &[Source], nonce: Nonce) -> Result<Ready, NoDraft> {
+    let Material { profile, summary, lang, .. } = *material;
+    let Choice { question, request, reply, ids: _ } = choice;
+    let context = assemble(profile, already(summary, &reply), WRITE, lang, sources, question, nonce)?;
+    Ok(Ready { context, request, reply })
+}
+
+/// Étape 2 : la rédaction, sous budget, et sa réponse vérifiée. Au plus deux appels ([`again`]).
 pub async fn write<C: LlmClient>(
     client: &C,
     ledger: &Ledger,
     now: Timestamp,
     material: &Material<'_>,
-    choice: Choice,
-    sources: &[Source],
-    nonce: Nonce,
+    ready: Ready,
 ) -> Result<Written, NoDraft> {
-    let Material { profile, summary, lang, allowed, .. } = *material;
-    let Choice { question, request, reply, ids: _ } = choice;
-    let context = assemble(profile, already(summary, &reply), WRITE, lang, sources, question, nonce)?;
+    let Material { profile, lang, allowed, .. } = *material;
+    let Ready { context, request, reply } = ready;
     let asked = Asked { profile, lang, question: &context.question, sources: &context.sources, allowed };
     let attempt = async |instructions: String| -> Result<Result<Outcome, Blocked>, LlmError> {
         let request = request.clone().followed_by(profile, &reply, instructions)?;
@@ -286,7 +305,10 @@ mod tests {
             Err(refused) => return Ok(Err(refused)),
         };
         assert_eq!(choice.ids(), [sources[0].id()]);
-        Ok(write(llm, &ledger, now, &material, choice, &sources, Nonce::fixed()).await)
+        Ok(match ready(&material, choice, &sources, Nonce::fixed()) {
+            Ok(ready) => write(llm, &ledger, now, &material, ready).await,
+            Err(refused) => Err(refused),
+        })
     }
 
     #[tokio::test]
@@ -443,7 +465,7 @@ mod tests {
         let material =
             Material { profile: &profile, summary: &summary, lang, allowed: &allowed, reasoning: Reasoning::Off };
         let choice = choose(&llm, &ledger, now, &material, screen(&profile, QUESTION, &[])?).await?;
-        let refused = write(&llm, &ledger, now, &material, choice, &[], Nonce::fixed()).await;
+        let refused = ready(&material, choice, &[], Nonce::fixed()).map(|_| ());
         assert_eq!((refused, llm.requests().len()), (Err(NoDraft::Context(ContextError::NoSource)), 1));
         Ok(())
     }
@@ -538,7 +560,10 @@ mod tests {
         };
         let question = screen(profile, &"سؤال ".repeat(400), &[])?;
         let choice = choose(&llm, &ledger, now, &material, question).await?;
-        let written = write(&llm, &ledger, now, &material, choice, &cards[..5], Nonce::fixed()).await?;
+        let ready = ready(&material, choice, &cards[..5], Nonce::fixed())?;
+        let given: Vec<SourceId> = cards[..sent].iter().map(Source::id).collect();
+        assert_eq!(ready.given(), given, "cinq choisies");
+        let written = write(&llm, &ledger, now, &material, ready).await?;
         assert!(written.question_cut && matches!(written.outcome, Outcome::Handoff(_)));
         let last = llm.requests().pop().and_then(|request| request.follow_up).ok_or("deuxième tour")?;
         // Les suivantes, si longues, n'ont plus de place : laissées de côté, jamais coupées.
