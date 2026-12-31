@@ -145,6 +145,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
 | AC-BULLETIN-1 | P4-T4, P3-T5 | `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close`, `ac_p4_t4_visible_in_widget_within_60s` (centre d'aide), `ac_p3_t5_home_shows_active_bulletins` (cadre) |
 | F-BULLETIN-1 (correction) | P4-T4 | `ac_p4_t4_bulletin_is_corrected`, `ac_p4_t4_screen_corrects_a_bulletin`, `ac_p4_t4_refused_correction_is_said`, `ac_p4_t4_state_machine`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
+| F-BULLETIN-1 (produits) | P4-T4 | `ac_p4_t4_products_are_stored_and_checked`, `ac_p4_t4_screen_chooses_products`, `ac_p4_t4_current_incidents_above_the_requests`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
 | AC-BULLETIN-2 | P4-T4 | `ac_p4_t4_current_incidents_above_the_requests`, `ac_p4_t4_public_step_makes_open_screens_reread`, `ac_p4_t4_gravest_is_served_beyond_the_list_limit`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
 | AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
 | AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` (partie bot ; les raisons de l'IA restent à écrire avec elle) |

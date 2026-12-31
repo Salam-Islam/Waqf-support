@@ -1055,7 +1055,6 @@ CREATE TABLE redirects (from_path text PRIMARY KEY, article_id uuid NOT NULL REF
 
 -- État : Existe (P4-T4a, migration 0127 : types, droits et CHECK dans le fichier). Correction (P4-T4e, migration 0179) :
 -- app_rw écrit severity, symptoms, lasts_hours et les textes, et retire le texte d'une langue ; jamais un bulletin.
--- Produits et versions : P4-T4f.
 CREATE TYPE bulletin_status AS ENUM ('investigating','identified','monitoring','resolved');
 CREATE TABLE bulletins (
   id uuid PRIMARY KEY DEFAULT uuidv7(), severity smallint NOT NULL, status bulletin_status NOT NULL,
@@ -1066,6 +1065,12 @@ CREATE TABLE bulletins (
 CREATE TABLE bulletin_texts (
   bulletin_id uuid NOT NULL REFERENCES bulletins(id), locale text NOT NULL,
   title text NOT NULL, message text NOT NULL, workaround text, PRIMARY KEY (bulletin_id, locale)
+);
+-- État : Existe (P4-T4f, migration 0195). Produits concernés, montrés à l'équipe. app_rw : SELECT, INSERT, DELETE ; app_ro :
+-- rien. Le produit doit être en service, ou déjà sur ce bulletin (`store::bulletins`, sous verrou).
+CREATE TABLE bulletin_products (
+  bulletin_id uuid NOT NULL REFERENCES bulletins(id), item_id uuid NOT NULL REFERENCES catalogue_items(id),
+  PRIMARY KEY (bulletin_id, item_id)
 );
 -- État : Existe (P4-T4c, 0137).
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);

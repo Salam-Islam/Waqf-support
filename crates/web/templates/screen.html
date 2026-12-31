@@ -122,6 +122,8 @@
 <section>
 <h3 lang="{{ i.text.lang }}" dir="{{ i.text.dir }}">{{ i.text.title }}</h3>
 <p class="hint">{{ tr.msg(i.phase) }}{% if let Some(end) = i.ends %} · {{ tr.msg("inbox-incident-ends") }} <time dir="ltr" data-local{% if let Some(iso) = end.iso %} datetime="{{ iso }}"{% endif %}>{{ end.at }} UTC</time>{% endif %}</p>
+{%- let shown = i.products %}
+{%- include "bulletin_products.html" %}
 <p class="incident-texte" lang="{{ i.text.lang }}" dir="{{ i.text.dir }}">{{ i.text.message }}</p>
 {%- if !i.text.workaround.is_empty() %}
 <p class="incident-aide">{{ tr.msg("inbox-incident-meanwhile") }}</p>

@@ -26,6 +26,8 @@
 {%- if let Some(key) = r.lasts %}
 <p class="hint">{{ tr.msg("kb-bulletin-duration") }} : {{ tr.msg(key) }}</p>
 {%- endif %}
+{%- let shown = r.products %}
+{%- include "bulletin_products.html" %}
 {%- if !r.others.is_empty() %}
 <details class="repli"><summary aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-others") }}</summary>
 {%- for t in r.others %}

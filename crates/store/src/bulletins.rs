@@ -2,11 +2,15 @@
 //! corriger ce qui est en ligne, D14 (compte et droit relus sous verrou, comme un article). Chaque geste part de la révision lue, est décidé par `domain::bulletin`, puis
 //! écrit et audité dans la même transaction.
 
+use std::collections::BTreeSet;
+
 use domain::audit::{AuditTarget, AuditValue};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter};
 use domain::bulletin::{BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity, symptoms};
+use domain::catalogue::labels;
 use domain::rights::Right;
-use domain::{BulletinId, Locale, Timestamp, Version, limits};
+use domain::tag::TagLabels;
+use domain::{BulletinId, CatalogueItemId, Locale, Timestamp, Version, limits};
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, PgConnection, Row};
 
@@ -35,6 +39,15 @@ pub struct NewBulletin {
     pub lasts: Option<ExpectedHours>,
     /// Une langue au moins.
     pub texts: Vec<(Locale, BulletinText)>,
+    /// Produits du catalogue (P4-T4f) ; vide : non précisé.
+    pub products: BTreeSet<CatalogueItemId>,
+}
+
+/// Un produit concerné, nommé même s'il a été retiré du catalogue depuis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulletinProduct {
+    pub id: CatalogueItemId,
+    pub labels: TagLabels,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +59,9 @@ pub struct Bulletin {
     pub lasts: Option<ExpectedHours>,
     pub revision: Version,
     pub texts: Vec<(Locale, BulletinText)>,
+    /// Dans l'ordre du catalogue. Lus par `get`, et par [`name_products`] après `list` ou `served` : la page publique et
+    /// l'IA ne s'en servent pas, et n'en dépendent donc pas.
+    pub products: Vec<BulletinProduct>,
 }
 
 fn corrupt<E>(_: E) -> ArticlesError {
@@ -94,6 +110,37 @@ async fn write_texts(tx: &mut PgConnection, id: &str, new: &NewBulletin) -> Resu
         .execute(&mut *tx)
         .await?;
     }
+    Ok(())
+}
+
+/// Remplace les produits. Chacun doit être un produit en service, ou déjà là : le retrait d'une entrée attend le COMMIT.
+async fn write_products(tx: &mut PgConnection, id: &str, new: &NewBulletin) -> Result<(), BulletinsError> {
+    let chosen: Vec<String> = new.products.iter().map(|item| item.as_uuid().to_string()).collect();
+    let allowed = sqlx::query(
+        "SELECT 1 FROM catalogue_items i
+         WHERE i.id = ANY($2::uuid[]) AND i.kind = 'product' AND (NOT i.retired
+           OR EXISTS (SELECT 1 FROM bulletin_products p WHERE p.bulletin_id = $1::uuid AND p.item_id = i.id))
+         FOR SHARE OF i",
+    )
+    .bind(id)
+    .bind(&chosen)
+    .fetch_all(&mut *tx)
+    .await?;
+    if allowed.len() != chosen.len() {
+        return Err(BulletinError::Products.into());
+    }
+    sqlx::query("DELETE FROM bulletin_products WHERE bulletin_id = $1::uuid AND item_id <> ALL($2::uuid[])")
+        .bind(id)
+        .bind(&chosen)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO bulletin_products (bulletin_id, item_id) SELECT $1::uuid, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(&chosen)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 
@@ -148,6 +195,7 @@ pub async fn create(
     .fetch_one(&mut *tx)
     .await?;
     write_texts(&mut tx, &id, new).await?;
+    write_products(&mut tx, &id, new).await?;
     let id = BulletinId::parse(&id).map_err(corrupt)?;
     let target = Some(AuditTarget::new("bulletin", id.as_uuid()));
     record(&mut tx, editor.agent(), "bulletin.created", target, Some(("count", texts))).await?;
@@ -155,7 +203,7 @@ pub async fn create(
     Ok(id)
 }
 
-/// Remplace les textes, la gravité et les symptômes (`bulletin.corrected`), si `expected` est toujours la révision ; une
+/// Remplace les textes, la gravité, les symptômes et les produits (`bulletin.corrected`), si `expected` est toujours la révision ; une
 /// langue absente de `new` est retirée. En ligne, le public lit la correction : il faut D14 en plus, et la durée annoncée
 /// ne change pas. Échu ou clos : refusé.
 pub async fn correct(
@@ -197,6 +245,7 @@ pub async fn correct(
         .execute(&mut *tx)
         .await?;
     write_texts(&mut tx, &key, new).await?;
+    write_products(&mut tx, &key, new).await?;
     let target = Some(AuditTarget::new("bulletin", id.as_uuid()));
     record(&mut tx, editor.agent(), "bulletin.corrected", target, Some(("count", texts))).await?;
     tx.commit().await?;
@@ -264,7 +313,9 @@ pub async fn list(conn: &mut PgConnection, now: Timestamp) -> Result<Vec<Bulleti
 }
 
 pub async fn get(conn: &mut PgConnection, id: BulletinId) -> Result<Option<Bulletin>, BulletinsError> {
-    Ok(read(conn, Which::One(id), Timestamp::EPOCH).await?.pop())
+    let mut found = read(conn, Which::One(id), Timestamp::EPOCH).await?;
+    name_products(conn, &mut found).await?;
+    Ok(found.pop())
 }
 
 /// Ce qu'une lecture rend.
@@ -322,9 +373,36 @@ async fn read(conn: &mut PgConnection, which: Which, now: Timestamp) -> Result<V
             revision: Version::new(u64::try_from(row.try_get::<i64, _>("revision")?).map_err(corrupt)?)
                 .map_err(corrupt)?,
             texts: vec![(locale, text)],
+            products: Vec::new(),
         });
     }
     Ok(bulletins)
+}
+
+/// Ajoute à chaque bulletin ses produits, pour l'équipe ; sans bulletin, aucune requête de plus.
+pub async fn name_products(conn: &mut PgConnection, bulletins: &mut [Bulletin]) -> Result<(), BulletinsError> {
+    if bulletins.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> = bulletins.iter().map(|b| b.id.as_uuid().to_string()).collect();
+    let rows = sqlx::query(
+        "SELECT p.bulletin_id::text AS bulletin_id, i.id::text AS id, i.label_fr, i.label_ar, i.label_en
+         FROM bulletin_products p JOIN catalogue_items i ON i.id = p.item_id
+         WHERE p.bulletin_id = ANY($1::uuid[]) ORDER BY i.position, i.slug",
+    )
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    for row in &rows {
+        let of = BulletinId::parse(row.try_get("bulletin_id")?).map_err(corrupt)?;
+        let product = BulletinProduct {
+            id: CatalogueItemId::parse(row.try_get("id")?).map_err(corrupt)?,
+            labels: labels(row.try_get("label_fr")?, row.try_get("label_ar")?, row.try_get("label_en")?)
+                .map_err(corrupt)?,
+        };
+        bulletins.iter_mut().filter(|b| b.id == of).for_each(|b| b.products.push(product.clone()));
+    }
+    Ok(())
 }
 
 /// Ceux que le public et l'équipe voient à `now`, les plus graves d'abord (AC-BULLETIN-1, AC-BULLETIN-2).

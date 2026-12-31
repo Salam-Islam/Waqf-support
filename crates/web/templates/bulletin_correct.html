@@ -18,6 +18,11 @@
 {%- if let Some(r) = current %}
 <section aria-labelledby="current"><h2 id="current">{{ tr.msg("kb-bulletin-current") }}</h2>
 <p class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}{% if let Some(key) = r.lasts %} · {{ tr.msg("kb-bulletin-duration") }} : {{ tr.msg(key) }}{% endif %}</p>
+{%- let shown = r.products %}
+{%- include "bulletin_products.html" %}
+{%- if shown.names.is_empty() && !form.products.is_empty() %}
+<p class="hint">{{ tr.msg("kb-bulletin-products-list") }} {{ tr.msg("kb-bulletin-products-none") }}</p>
+{%- endif %}
 {%- let t = r.name %}
 {% include "bulletin_text.html" %}
 {%- for t in r.others %}
@@ -27,6 +32,8 @@
 {%- endif %}
 {%- if blocked.is_some() %}
 <p class="hint">{% for (level, chosen) in form.severities %}{% if chosen %}{{ tr.with("kb-bulletin-level", *level) }}{% endif %}{% endfor %}{% if !form.symptoms.is_empty() %} · <bdi>{{ form.symptoms }}</bdi>{% endif %}</p>
+{%- let shown = form.chosen(tr) %}
+{%- include "bulletin_products.html" %}
 {%- for t in form.fields %}
 {%- if !t.title.is_empty() || !t.message.is_empty() || !t.workaround.is_empty() %}
 {% include "bulletin_text.html" %}

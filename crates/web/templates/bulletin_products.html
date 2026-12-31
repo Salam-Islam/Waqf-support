@@ -1,0 +1,4 @@
+{#- Produits concernés (`shown`, un `Products`), pour l'équipe. #}
+{%- if !shown.names.is_empty() %}
+<p class="hint">{{ tr.msg("kb-bulletin-products-list") }} {% for name in shown.names %}{% if !loop.first %}{{ shown.comma }}{% endif %}<bdi>{{ name }}</bdi>{% endfor %}</p>
+{%- endif %}
