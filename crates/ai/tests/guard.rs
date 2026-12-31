@@ -192,6 +192,8 @@ fn ac_p6_t5_times_compared_as_written() {
     assert_eq!(times("Jumua 1 13:30"), ["1", "13 : 30"]);
     assert_ne!(times("صلاتنا 1 13:45"), times("صلاتنا 1 13:30"));
     assert_eq!(times("Fajr 5 45"), ["5 45"]);
+    // Sans « : » entre eux, les nombres suivants ne retirent pas ses minutes à la première heure.
+    assert_eq!(times("Fajr 5 45 puis 30").first(), times("Fajr 5 45").first());
     assert_eq!(times("17h et ensuite"), times("17h"));
     assert_eq!(times("17:30. 15 écrans"), times("17:30"));
     assert_eq!(times("17:30:5"), times("17:30"));
@@ -474,6 +476,8 @@ fn ac_p6_t5_religious_guard_without_a_learned_word() {
         "لا يمكنني سماع الصلاة",
         "كيف أضيف رسالة عن رمضان في التطبيق؟",
         "أصلي عندكم والشاشة سوداء",
+        // Le refus dit juste avant suffit : « je ne peux pas » ne demande rien.
+        "L'écran est en panne. Je ne peux pas aller au hajj.",
     ] {
         assert!(!religious(text), "{text}");
         assert_eq!(question(text), None, "{text}");
@@ -534,6 +538,18 @@ fn ac_p6_t5_question_guard_on_prayer_times() {
         "متى الصلوات في مسجدكم؟",
     ] {
         assert_eq!(question(text), Some(Reserved::PrayerTime), "{text}");
+    }
+    // Une permission reste une règle, même dite avec « quand » ; un geste derrière « et » aussi.
+    // Seul « can not » refuse après le verbe : « je peux ne pas y aller ? » reste une question.
+    // « Peut » sans verbe de geste, et « refaire » devant un écran, restent des règles.
+    for text in [
+        "Quand puis-je prier le fajr ?",
+        "ونصلي جالسين؟",
+        "L'écran est en panne. Je peux ne pas aller au hajj ?",
+        "L'écran est en panne. Can I go to hajj?",
+        "Devant l'écran, comment refaire la prière ?",
+    ] {
+        assert_eq!(question(text), Some(Reserved::Religious), "{text}");
     }
     for text in [
         "Les horaires de prière sont faux sur mon écran",
