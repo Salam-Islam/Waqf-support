@@ -9,8 +9,18 @@
 {% include "bot_version_line.html" %}
 </div>
 </header>
+{%- if back || export || redact %}
+<p class="gestes-article">
 {%- if back %}
-<p><a class="button button-neutral" href="/bot/history/{{ line.v.number }}/back">{{ tr.msg("back-open") }}</a></p>
+<a class="button button-neutral" href="/bot/history/{{ line.v.number }}/back">{{ tr.msg("back-open") }}</a>
+{%- endif %}
+{%- if export %}
+<a class="button button-neutral" href="/bot/history/{{ line.v.number }}/export">{{ tr.msg("bot-export-open") }}</a>
+{%- endif %}
+{%- if redact %}
+<a class="button button-neutral" href="/bot/history/{{ line.v.number }}/redact">{{ tr.msg("bot-redact-open") }}</a>
+{%- endif %}
+</p>
 {%- endif %}
 {%- match shown %}
 {%- when Shown::Redacted %}

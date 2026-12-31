@@ -46,6 +46,7 @@ mod bot_editor;
 mod bot_entries;
 mod bot_entry;
 mod bot_events;
+mod bot_export;
 mod bot_faults;
 mod bot_fields;
 mod bot_figures;
@@ -63,6 +64,7 @@ mod bot_panel;
 mod bot_plan;
 mod bot_preview;
 mod bot_publish;
+mod bot_redact;
 mod bot_reports;
 mod bot_site;
 mod bot_subs;
@@ -238,6 +240,8 @@ struct AppState {
     list_exports: Arc<tokio::sync::Semaphore>,
     /// Export du journal d'audit en cours (P2-T24), au plus `AUDIT_EXPORTS_AT_ONCE` ; et ces exports, comptés par compte.
     audit_slot: Arc<tokio::sync::Semaphore>,
+    /// Exports du bot en cours (P5-T3g), au plus `BOT_EXPORTS_AT_ONCE`.
+    bot_exports: Arc<tokio::sync::Semaphore>,
     audit_exports: Arc<rate_limit::RateLimiter<domain::AgentId>>,
     /// Aperçus d'articles en cours (P4-T1f), au plus `ARTICLE_PREVIEWS_MAX`.
     kb_previews: Arc<tokio::sync::Semaphore>,
@@ -506,6 +510,7 @@ fn build(
         person_exports: Arc::new(tokio::sync::Semaphore::new(limits::CONTACT_EXPORT_SCREENS_AT_ONCE)),
         list_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_LIST_EXPORTS_AT_ONCE)),
         audit_slot: Arc::new(tokio::sync::Semaphore::new(limits::AUDIT_EXPORTS_AT_ONCE)),
+        bot_exports: Arc::new(tokio::sync::Semaphore::new(limits::BOT_EXPORTS_AT_ONCE)),
         audit_exports: Arc::new(rate_limit::RateLimiter::audit_export()),
         reports: options.reports,
         help: Arc::new(help_media::Help::new(options.help)),
@@ -759,6 +764,15 @@ fn build(
         .route("/bot/history", get(bot_history::list))
         .route("/bot/history/{number}", get(bot_history::version))
         .route("/bot/history/{number}/back", get(bot_back::page))
+        .route("/bot/history/{number}/export", get(bot_export::version))
+        .route("/bot/history/{number}/redact", get(bot_redact::page))
+        .route(
+            "/bot/export",
+            get(bot_export::pending)
+                .post(bot_export::export)
+                .layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)),
+        )
+        .route("/bot/redact", post(bot_redact::redact).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route("/bot/stop", post(bot_switch::stop).layer(DefaultBodyLimit::max(limits::BOT_GESTURE_MAX_BYTES)))
         .route(
             "/bot/resume",

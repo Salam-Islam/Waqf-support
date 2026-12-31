@@ -1052,6 +1052,8 @@ pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 pub const BOT_HISTORY_PAGE: usize = 50;
 /// Corps d'un arrêt ou d'une relance du bot (P5-T5c) : un motif et une empreinte.
 pub const BOT_GESTURE_MAX_BYTES: usize = KIB;
+/// Exports du bot préparés ou en téléchargement en même temps (P5-T3g) : chacun tient en mémoire, `BOT_FILE_MAX_BYTES` au plus.
+pub const BOT_EXPORTS_AT_ONCE: usize = 2;
 /// Demande de mise en ligne du bot : une note de 300 caractères, des empreintes, des codes de langue.
 pub const BOT_PUBLISH_MAX_BYTES: usize = 4 * KIB;
 /// Une modification du bot (P5-T7) : le texte d'avant et celui d'après ; assez large pour dire « trop long » à un texte collé.

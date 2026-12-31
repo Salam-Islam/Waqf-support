@@ -200,11 +200,13 @@ opaque propre à la version, jamais son numéro.
    noté à l'audit (`bot.resume.refused`) et le bot reste arrêté.
 7. **Caviarder.** Un administrateur, avec sa clé d'accès, peut effacer les textes d'une version qui n'est plus en ligne (donnée personnelle ou
    contenu illicite publiés par erreur). La note part aussi. L'empreinte d'origine et une ligne d'audit restent ; la version ne peut plus être remise
-   en ligne ni exportée. C'est la seule exception à l'ajout seul : un déclencheur de la base n'admet que ce changement (P5-T3d,
+   en ligne ni exportée (écran `/bot/history/{numéro}/redact`, P5-T3g). C'est la seule exception à l'ajout seul : un déclencheur de la base n'admet que ce changement (P5-T3d,
    `store::bot_redact`). La version désignée ne se caviarde pas, même bot arrêté : en mettre d'abord une autre en ligne. **Le même texte peut
-   rester ailleurs**, à effacer à part : une autre version (un retour arrière est une copie), les changements en attente et leurs gestes, la
+   rester ailleurs**, à effacer à part : toute autre version mise en ligne tant qu'il y était (chacune est une copie complète), les changements en attente et leurs gestes, la
    bibliothèque, un fichier exporté, les sauvegardes et, un temps, les fichiers de la base (journal, lignes pas encore nettoyées). L'empreinte de
-   l'enregistrement, gardée, couvre la note : qui a accès à la base peut retrouver une note très courte par essais. L'écran devra le dire.
+   l'enregistrement, gardée, couvre la note : qui a accès à la base peut retrouver une note très courte par essais, et celle
+   du contenu un numéro, si une version presque identique existe encore. Les images restent jusqu'à la purge, si rien d'autre ne les cite. L'écran dit tout cela avant la clé d'accès, et que les demandes arrivées
+   par cette version perdent l'intitulé des questions. Une version réécrite en base ne s'exporte pas, mais ses textes s'effacent.
 
 - **Première mise en service** : le contenu entre par import dans les changements en attente ; la première version est créée par une commande
   d'administration lancée sur le serveur, après vérification. Le bot démarre arrêté ; l'administrateur le relance quand l'équipe a relu.
@@ -247,7 +249,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - L'import est permis sur le site d'essai comme en production, quelle que soit la source publique : un fichier importé ne devient que des changements
   en attente, que seule l'équipe connectée lit (éditeur, aperçu) ; ses réponses neuves sont aussitôt dans la bibliothèque, utilisables par les agents. La page publique du site d'essai reste sur l'exemple, ou éteinte.
 - « Partir du modèle » n'est offert que s'il n'existe ni version ni changement en attente ; le modèle passe la vérification.
-- **Export** (`store::bot_exchange::export`, écran prévu) : administrateur seul, avec clé d'accès, tracé, jamais mis en cache. Il porte soit les
+- **Export** (`store::bot_exchange::export`, écrans `/bot/export` et `/bot/history/{numéro}/export`, P5-T3g) : administrateur seul, avec clé d'accès, tracé, jamais mis en cache. Il porte soit les
   changements en attente, avec toutes les langues de la bibliothèque, soit une version, à l'octet près. Une réponse réservée aux agents ou
   archivée y figure sans titre ni texte : importé ailleurs, le fichier la rendrait publique.
 - **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label` et `next`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. La disposition sur le canevas n'est pas dans le fichier.
