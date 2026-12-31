@@ -1,6 +1,8 @@
 //! P6-T5 (AI §4) : gardes V5 à V7, heures, avis religieux, compte de mosquée.
 
+use ai::context::Question;
 use ai::guard::{Reserved, mosque_account, question, religious, times};
+use ai::profile::Profile;
 use proptest::prelude::*;
 
 /// Phrases qui donnent une heure.
@@ -290,4 +292,12 @@ fn ac_p6_t5_question_guard_on_prayer_times() {
     {
         assert_eq!(question(text), None, "{text}");
     }
+}
+
+/// Le bac à sable dit si la fin du message n'est pas lue.
+#[test]
+fn ac_p6_t7_question_says_when_it_is_cut() {
+    let cut = |text: &str| Question::prepare(&Profile::local(), text, &[]).unwrap().cut_short();
+    assert!(!cut("Mon écran est noir"));
+    assert!(cut(&"mot ".repeat(1_000)));
 }

@@ -597,6 +597,19 @@ impl Bench {
     }
 }
 
+/// Un arrêt pendant un essai : au retour, il est dit interrompu, et le journal en compte un.
+#[tokio::test]
+async fn ac_p6_t7_trial_cut_by_a_stop_is_told() -> R {
+    let b = bench().await?;
+    b.trial(QUESTION).await?;
+    b.sql("UPDATE ai_sandbox SET started_at = requested_at, model = 'm', rules_version = 1, calls = 1").await?;
+    let (capture, _guard) = support::Capture::install();
+    assert_eq!(b.pass(vec![]).await, []);
+    assert_eq!(b.tried().await?.outcome, Err(Reason::Interrupted));
+    assert_eq!(capture.messages("brouillons de l'IA interrompus par un arrêt ou une panne").len(), 1);
+    Ok(())
+}
+
 /// P6-T7, AC-AI-1 : un essai suit le chemin d'un brouillon, IA éteinte comprise, et dit ce qui a été lu ; ni demande, ni message.
 #[tokio::test]
 async fn ac_p6_t7_trial_shows_the_way_of_a_draft() -> R {
