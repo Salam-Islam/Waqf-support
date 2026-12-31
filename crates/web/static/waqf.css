@@ -1678,3 +1678,48 @@ main > .droits-revue { max-inline-size: var(--texte); }
 }
 /* Page très agrandie ou fenêtre très basse : rien ne reste collé, sinon il ne reste presque plus de place pour le tableau. */
 @media (max-height: 20rem) { .droits thead th, .droits-barre { position: static; } }
+/* Page « Réglages » (P1-T27) : ce qui demande qu'on le regarde, puis les sujets sur deux colonnes. Toute la ligne s'ouvre. */
+.a-regarder { box-sizing: border-box; margin-block-end: var(--u6); padding: var(--u3) var(--u4); border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); }
+.a-regarder h2 { margin: 0 0 var(--u1); color: var(--prudence); }
+.a-regarder ul { margin: 0; padding: 0; list-style: none; }
+.a-regarder li { padding-block: 2px; font-size: var(--t-13); }
+.a-regarder a { display: inline-block; padding-block: 3px; margin-inline-end: var(--u2); color: var(--encre); font-weight: var(--gras-nom); }
+.entrees-cherche + #reglages-liste > .sujets { margin-block-start: var(--u5); }
+.sujets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); gap: var(--u6) var(--u12); margin-block-end: var(--u6); }
+.sujets h2 { margin: 0; padding-block-end: var(--u2); border-block-end: 1px solid var(--trait); }
+.sujets .cles { margin: 0; }
+.sujets .cles li { position: relative; flex-wrap: nowrap; align-items: baseline; padding-block: 9px; border-block-end-color: var(--trait-doux); }
+.sujets .cles :is(a, span) { flex: 1 1 60%; color: var(--encre); text-decoration: none; }
+.sujets .cles a::after { content: ""; position: absolute; inset: 0; }
+.sujets .cles li:has(a):hover { background: var(--cote); }
+.sujets .cles li:hover a { color: var(--action); text-decoration: underline; }
+.sujets .cles bdi { flex: 0 1 auto; color: var(--encre-2); font-size: var(--t-13); text-align: end; overflow-wrap: anywhere; }
+.sujets .cles .badge-alerte { color: var(--prudence); font-size: var(--t-12); }
+.sujets .plus > summary { padding-block: 5px; }
+/* Un réglage par bloc (P1-T27) : son nom et ce qu'il fait d'un côté, ce qu'on règle de l'autre ; un nombre se lit en face de son nom. */
+.reglage-bloc { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); gap: var(--u2) var(--u12); padding-block-start: var(--u5); border-block-start: 1px solid var(--trait-doux); }
+.seule > main > .reglage-bloc + .reglage-bloc { margin-block-start: var(--u6); }
+.reglage-bloc > div > :first-child { margin-block-start: 0; }
+.reglage-bloc .hint { font-size: var(--t-13); }
+.reglage-bloc .reglages-form > label:has(> input[type="number"]) { display: flex; align-items: center; justify-content: space-between; gap: var(--u4); }
+.reglage-bloc .reglages-form > label > input[type="number"] { flex: none; inline-size: 6.5rem; margin: 0; }
+.reglage-bloc .reglages-form > label > select { display: block; margin-block-start: var(--u1); }
+@media (max-width: 59.9375rem) { .reglage-bloc { grid-template-columns: minmax(0, 1fr); } }
+.reglage-bloc .reglages-form > label:first-of-type { margin-block-start: 0; }
+.reglages-form .plus { max-inline-size: 34rem; }
+.reglages-form fieldset { margin: 0; padding: 0; border: 0; }
+.reglages-form legend { padding: 0; font-weight: var(--gras-nom); }
+/* Un repli d'un seul tableau : son titre est le nom du repli (P1-T27). */
+.plus > summary > h2 { margin: 0; color: inherit; font: inherit; }
+.seule > main > .plus { border-block-start: 1px solid var(--trait-doux); padding-block: var(--u1); }
+.seule > main > .plus > section + section { margin-block-start: var(--u5); }
+.seule > main > :not(.plus) + .plus { margin-block-start: var(--u6); }
+.a-regarder .hint { color: var(--encre-2); }
+/* Une ligne par nombre : son nom reste près de lui. Le texte d'une case reste à côté d'elle quand il passe à la ligne. */
+.reglage-bloc .reglages-form > :is(label, .hint) { max-inline-size: 34rem; }
+.reglages-form label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; align-items: flex-start; gap: var(--u2); }
+.reglages-form label > input:is([type="checkbox"], [type="radio"]) { flex: none; }
+.reglages-form > .plus { margin-block: var(--u4); }
+.sommaire ul { display: flex; flex-wrap: wrap; gap: 0 var(--u5); margin: 0 0 var(--u6); padding: 0; list-style: none; font-size: var(--t-13); }
+.sommaire a { display: inline-block; padding-block: 6px; }
+@media (max-width: 47.9375rem) { .plus > summary { min-block-size: 44px; } .sujets .cles li { padding-block: var(--u3); } }

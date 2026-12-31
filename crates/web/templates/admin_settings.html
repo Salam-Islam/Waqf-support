@@ -15,25 +15,47 @@
 <p role="status" class="fait">{{ n.text(tr) }}</p>
 {%- endif %}
 {%- endif %}
-<p><a href="/admin/catalogue">{{ tr.msg("catalogue-title") }}</a></p>
+<nav class="sommaire" aria-label='{{ tr.msg("settings-contents") }}'>
+<ul role="list">
+{%- for (place, title) in [("repartition", "settings-routing"), ("suites", "settings-follow"), ("quotidien", "settings-everyday"), ("objectifs", "settings-targets"), ("rappels", "settings-reminders"), ("pauses", "settings-pauses"), ("signature", "settings-signature"), ("bot", "bot-rules-title"), ("revue", "bot-review-title"), ("durable", "settings-lasting")] %}
+<li><a href="#{{ place }}">{{ tr.msg(title) }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+<section class="reglage-bloc">
+<div>
 <h2 id="repartition">{{ tr.msg("settings-routing") }}</h2>
 {%- let on = routing == domain::routing::Routing::On %}
-<p>{% if on %}{{ tr.msg("settings-routing-on") }}{% else %}{{ tr.msg("settings-routing-off") }}{% endif %}</p>
 <p class="hint">{{ tr.msg("settings-routing-help") }}</p>
+</div>
+<div>
+<p>{% if on %}{{ tr.msg("settings-routing-on") }}{% else %}{{ tr.msg("settings-routing-off") }}{% endif %}</p>
 <form class="reglages-form" hx-post="/admin/settings/routing" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="routing" value="{% if on %}off{% else %}on{% endif %}">
 <p><button class="button-neutral">{% if on %}{{ tr.msg("settings-routing-stop") }}{% else %}{{ tr.msg("settings-routing-start") }}{% endif %}</button></p>
 </form>
-<h3 id="suites">{{ tr.msg("settings-follow") }}</h3>
+</div>
+</section>
+<section class="reglage-bloc">
+<div>
+<h2 id="suites">{{ tr.msg("settings-follow") }}</h2>
 {%- let same = follow_ups == domain::routing::FollowUps::SamePerson %}
-<p>{% if same %}{{ tr.msg("settings-follow-same") }}{% else %}{{ tr.msg("settings-follow-new") }}{% endif %}</p>
 <p class="hint">{{ tr.msg("settings-follow-help") }}</p>
+</div>
+<div>
+<p>{% if same %}{{ tr.msg("settings-follow-same") }}{% else %}{{ tr.msg("settings-follow-new") }}{% endif %}</p>
 <form class="reglages-form" hx-post="/admin/settings/follow-ups" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="follow_ups" value="{% if same %}as_new{% else %}same_person{% endif %}">
 <p><button class="button-neutral">{% if same %}{{ tr.msg("settings-follow-stop") }}{% else %}{{ tr.msg("settings-follow-start") }}{% endif %}</button></p>
 </form>
 <p><a href="/admin/routing">{{ tr.msg("routing-teams-link") }}</a></p>
-<h2>{{ tr.msg("settings-everyday") }}</h2>
+</div>
+</section>
+<section class="reglage-bloc">
+<div>
+<h2 id="quotidien">{{ tr.msg("settings-everyday") }}</h2>
+</div>
+<div>
 <form class="reglages-form" hx-post="/admin/settings" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="version" value="{{ version }}">
 {%- for f in everyday %}
@@ -53,10 +75,16 @@
 {%- endfor %}
 </tbody>
 </table>
-<p><button>{{ tr.msg("settings-save") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
 </form>
+</div>
+</section>
+<section class="reglage-bloc">
+<div>
 <h2 id="rappels">{{ tr.msg("settings-reminders") }}</h2>
 <p class="hint" id="aide-rappels">{{ tr.msg("settings-reminders-help") }}</p>
+</div>
+<div>
 <form class="reglages-form" hx-post="/admin/settings/reminders" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="reminders_version" value="{{ reminders_version }}">
 {%- for f in reminders %}
@@ -66,8 +94,14 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
 </form>
+</div>
+</section>
+<section class="reglage-bloc">
+<div>
 <h2 id="pauses">{{ tr.msg("settings-pauses") }}</h2>
 <p class="hint" id="aide-pauses">{{ tr.msg("settings-pauses-help") }}</p>
+</div>
+<div>
 <form class="reglages-form" hx-post="/admin/settings/pauses" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="pauses_version" value="{{ pauses_version }}">
 {%- for f in pauses %}
@@ -77,19 +111,33 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
 </form>
+</div>
+</section>
+<section class="reglage-bloc">
+<div>
 <h2 id="signature">{{ tr.msg("settings-signature") }}</h2>
 <p class="hint" id="aide-signature">{{ tr.msg("settings-signature-help") }}</p>
+</div>
+<div>
 <form class="reglages-form" hx-post="/admin/settings/signature" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="signature_version" value="{{ signature_version }}">
 {%- for s in signatures %}
 <label>{{ tr.msg(s.label) }}
-<textarea name="{{ s.name }}" rows="4" maxlength="{{ signature_max }}" dir="{{ s.dir }}" lang="{{ s.lang }}"{% if s.wrong %} aria-invalid="true"{% endif %} aria-describedby="aide-signature{% if s.wrong %} reglage-erreur{% endif %}">{{ s.value }}</textarea></label>
+<textarea name="{{ s.name }}" rows="2" maxlength="{{ signature_max }}" dir="{{ s.dir }}" lang="{{ s.lang }}"{% if s.wrong %} aria-invalid="true"{% endif %} aria-describedby="aide-signature{% if s.wrong %} reglage-erreur{% endif %}">{{ s.value }}</textarea></label>
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-signature-save") }}</button></p>
 </form>
+</div>
+</section>
+<section class="reglage-bloc">
 {% include "admin_bot_rules.html" %}
+</section>
+<section class="reglage-bloc">
+<div>
 <h2 id="revue">{{ tr.msg("bot-review-title") }}</h2>
 <p class="hint">{{ tr.msg("bot-review-setting-help") }}</p>
+</div>
+<div>
 <form class="reglages-form" hx-post="/admin/settings/bot-review" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 {%- for f in review %}
 <label>{{ tr.msg(f.label) }}
@@ -98,12 +146,18 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
 </form>
+</div>
+</section>
+<section class="reglage-bloc">
+<div>
 <h2 id="durable">{{ tr.msg("settings-lasting") }}</h2>
 <p>{{ tr.msg("settings-lasting-help") }}{% if !owner %} {{ tr.msg("settings-owner-only") }}{% endif %}</p>
+</div>
+<div>
 <form class="reglages-form" action="/admin/settings/lasting" method="get">
 {%- for f in lasting %}
 <label>{{ tr.msg(f.label) }}
-{% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled placeholder="{{ tr.msg("settings-never") }}"{% endif %}></label>
+{% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
 {%- if let Some(f) = anonymise %}
@@ -117,4 +171,6 @@
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
 {%- endif %}
 </form>
+</div>
+</section>
 {% endblock %}

@@ -41,8 +41,9 @@
 </select></label>
 <p class="hint" id="aide-smtp_port">{{ tr.msg("mailbox-h-smtp_port") }}</p>
 {% call texte("secret", typed.secret, true) %}{% endcall %}
-<details{% if self.more() %} open{% endif %}>
-<summary>{{ tr.msg("mailbox-more") }}</summary>
+{% call texte("authserv_id", typed.authserv_id, false) %}{% endcall %}
+<details class="plus"{% if self.more() %} open{% endif %}>
+<summary>{{ tr.msg("mailbox-more") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 {% call texte("send_user", typed.send_user, false) %}{% endcall %}
 {% call texte("send_secret", typed.send_secret, false) %}{% endcall %}
 {%- if !id.is_empty() %}
@@ -54,7 +55,6 @@
 {% call texte("sent_folder", typed.sent_folder, false) %}{% endcall %}
 {% call coche("server_copies", typed.server_copies) %}{% endcall %}
 {% call coche("plus_addressing", typed.plus_addressing) %}{% endcall %}
-{% call texte("authserv_id", typed.authserv_id, false) %}{% endcall %}
 </details>
 {% call coche("enabled", typed.enabled) %}{% endcall %}
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>

@@ -307,14 +307,14 @@ async fn ac_p2_t38_refused_mailbox_keeps_what_was_typed() -> R {
         assert!(field.contains(r#"aria-invalid="true""#), "{name} : {field}");
         assert!(name == "smtp_port" || field.contains(&format!(r#"value="{wrong}""#)), "{name} : {field}");
         assert_eq!(html.matches("aria-invalid").count(), 1, "{name}");
-        assert_eq!(html.contains("<details open>"), matches!(name, "send_user" | "authserv_id"), "{name}");
+        assert_eq!(html.contains("<details class=\"plus\" open>"), name == "send_user", "{name}");
         key(&pool).await?;
         assert_eq!(save(&app, &owner, &typed, true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
     }
     // Un seul réglage facultatif rempli : la saisie rendue ne le cache pas.
     for (name, value) in [("server_copies", "1"), ("plus_addressing", "1"), ("junk_folder", "Junk")] {
         let (_, html) = get(&app, &query(&form(&[("address", "x"), (name, value)])), &owner).await?;
-        assert!(html.contains("<details open>"), "{name} : {html}");
+        assert!(html.contains("<details class=\"plus\" open>"), "{name} : {html}");
     }
     key(&pool).await?;
     let first = form(&[("enabled", "1")]);
