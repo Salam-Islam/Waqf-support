@@ -24,6 +24,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{BotStoreError, Live, live, live_of};
+use crate::bot_approval::SecondPersonPolicy;
 use crate::bot_key::{self, BotKey};
 use crate::bot_review::{ContentDigest, Rules, content_of, number_u64, record_digest};
 use crate::sessions::ReauthPurpose;
@@ -157,6 +158,33 @@ async fn sign_second_stop(
     Ok(())
 }
 
+/// Trop peu d'administrateurs actifs pour cette relance, et la personne n'a pas le droit de publier seule.
+async fn too_few(
+    tx: &mut Transaction<'_, Postgres>,
+    admins: usize,
+    resumer: &CanResumeBot,
+    second: SecondPersonPolicy,
+    now: Timestamp,
+) -> Result<bool, BotStoreError> {
+    Ok(admins < ADMINS_TO_RESUME && bot_rules::asks(tx, resumer.agent(), (second, true), now).await?)
+}
+
+/// La relance serait-elle refusée faute d'un deuxième administrateur ? Seulement pour l'écran, avant la page et la clé
+/// d'accès : [`resume`] le revérifie sous verrou.
+pub async fn resume_lacks_admins(
+    conn: &mut PgConnection,
+    resumer: &CanResumeBot,
+    second: SecondPersonPolicy,
+    now: Timestamp,
+) -> Result<bool, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    let admins: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+    too_few(&mut tx, usize::try_from(admins).unwrap_or(0), resumer, second, now).await
+}
+
 /// `seen` : le [`Status::changed`] que la personne a lu. Un autre arrêt, un motif aggravé ou une autre version depuis :
 /// `Conflict`, la page est à relire (la clé d'accès, elle, ne signe que le contenu).
 pub async fn resume(
@@ -200,9 +228,7 @@ pub async fn resume(
     .fetch_all(&mut *tx)
     .await?;
     // Qui publie seul même un changement à risque relance seul aussi : une équipe d'une personne n'a pas de deuxième.
-    if admins.iter().filter(|admin| **admin).count() < ADMINS_TO_RESUME
-        && bot_rules::asks(&mut tx, resumer.agent(), (rules.second, true), now).await?
-    {
+    if too_few(&mut tx, admins.iter().filter(|admin| **admin).count(), resumer, rules.second, now).await? {
         return Err(BotStoreError::TooFewAdmins);
     }
     // Même contrôle qu'au chargement : une version refusée (réécrite en base, lien sorti de la liste, illisible) ne se

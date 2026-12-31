@@ -22,7 +22,9 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 40 min (P2-T22n) : à 30, un passage sain était coupé quand un runner lent devait aussi réinstaller les outils (8 min), deux
+    # fois le 31 déc. 2026. Un test bloqué est arrêté bien avant, par nextest (5 min).
+    timeout-minutes: 40
     env:
       # Pas de compilation incrémentale en CI : ses fichiers grossissent le cache sans accélérer un build neuf.
       CARGO_INCREMENTAL: 0
@@ -33,15 +35,17 @@ jobs:
         with:
           persist-credentials: false # relecture de sécurité de P0 (B5) : le job exécute du code tiers
       - run: rustup toolchain install
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.tools
           # v2 : contient aussi cargo-mutants. Ce cache est écrit par `check` sur main et relu par `image` et `mutants` : le cache
           # d'une PR n'est visible que de cette PR, `mutants` (PR seulement) recompilait donc ses outils à chaque PR (environ 6 min).
           key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
-      # Cache Cargo : écrit par main seulement, à chaque poussée (clé = verrou + commit), relu par les PR et par `mutants`.
-      # Une PR ne recompile donc que ce qu'elle change, et n'écrit aucun cache de 2 Go qui chasserait ceux de main (limite de
-      # 10 Go par dépôt). v4 : la clé suit aussi Cargo.toml (profil de compilation, dont les infos de débogage réduites).
+      # Cache Cargo : les dépendances seulement, écrit par main quand elles changent, relu par les PR et par `mutants` (P2-T22n).
+      # Avant, main écrivait à chaque poussée tout `target` : 5,4 Go, donc deux poussées dépassaient la limite de 10 Go du dépôt et
+      # GitHub effaçait les autres caches, dont celui des outils. Nos crates n'y servaient à rien : l'extraction du code date chaque
+      # fichier du jour, et cargo les recompile toutes.
       - id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -49,14 +53,12 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
-          restore-keys: |
-            cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-
-            cargo-v4-${{ runner.os }}-
-      # Sur main, un cache fait avec un autre Cargo.lock (ou un autre Cargo.toml) garde les anciennes versions des dépendances : on repart d'un `target`
-      # vide (le registre reste), pour que le cache ne grossisse pas de version en version.
-      - name: Repartir d'un target vide si Cargo.lock ou Cargo.toml a changé (main)
-        if: github.ref == 'refs/heads/main' && !startsWith(steps.cargo-cache.outputs.cache-matched-key, format('cargo-v4-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml')))
+          key: cargo-v5-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          restore-keys: cargo-v5-${{ runner.os }}-
+      # Sur main, un cache d'autres dépendances garde leurs anciennes versions : on repart d'un `target` vide (le registre reste),
+      # pour que le cache ne grossisse pas de version en version.
+      - name: Repartir d'un target vide si les dépendances ont changé (main)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         run: rm -rf target
       - name: Installer les outils (versions de tools.toml)
         run: |
@@ -65,6 +67,12 @@ jobs:
           cargo install --locked "just@$(sed -n 's/^just = "\(.*\)"$/\1/p' tools.toml)"
           just install-tools
           cargo install --locked "cargo-mutants@$(sed -n 's/^cargo-mutants = "\(.*\)"$/\1/p' tools.toml)"
+      # Gardés tout de suite, pas en fin de tâche : une tâche rouge ou coupée ne fait pas réinstaller les outils à la suivante.
+      - if: steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
       # Chaque SHA d'action est le commit de sa version dans le dépôt officiel (pas un commit de fork).
       - run: just actions-origin
       - run: just fmt-check
@@ -75,7 +83,12 @@ jobs:
       - run: just test
       - run: just deny
       - run: just sqlx-check
-      - if: github.ref == 'refs/heads/main'
+      - name: Ne garder que les dépendances (main)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clean --workspace
+          rm -rf target/tests target/tmp # essais qui compilent eux-mêmes (trybuild, sondes clippy)
+      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -259,10 +272,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
-          restore-keys: |
-            cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-
-            cargo-v4-${{ runner.os }}-
+          key: cargo-v5-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          restore-keys: cargo-v5-${{ runner.os }}-
       - if: steps.part.outputs.count != '0'
         run: just db-fast
       - if: steps.part.outputs.count != '0'

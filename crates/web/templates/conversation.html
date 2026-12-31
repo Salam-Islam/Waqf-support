@@ -108,7 +108,7 @@
 {%- endif %}
 </div>
 {%- if triage.is_some() %}
-<div id="triage-status" role="status" data-saved="{% if done.is_none() %}{{ tr.msg("triage-saved") }}{% endif %}"></div>
+<div id="triage-status" role="status" data-saved="{% if done.is_none() %}{{ tr.msg("triage-saved") }}{% endif %}">{% if let Some(key) = card_done %}<span class="enregistre" tabindex="-1" autofocus>{{ tr.msg(key) }}</span>{% endif %}</div>
 {%- endif %}
 </header>
 <p id="delivery-news" class="visually-hidden" role="status"></p>

@@ -205,7 +205,9 @@ pub(crate) async fn save(
     };
     let conflict = |message| Refusal { status: StatusCode::CONFLICT, message, field: None };
     let refusal = match saved.await {
-        Ok(None) => return no_store([("HX-Redirect", format!("/c/{}", number.to_text(prefix)))].into_response()),
+        Ok(None) => {
+            return no_store([("HX-Redirect", format!("/c/{}?fiche=edited", number.to_text(prefix)))].into_response());
+        }
         Ok(Some(refusal)) => refusal,
         Err(CardError::Stale) => conflict("card-stale"),
         Err(CardError::Busy) => conflict("card-busy"),

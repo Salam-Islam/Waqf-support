@@ -1376,3 +1376,35 @@ async fn ac_p3_t3_agent_reads_why_a_request_was_disowned() -> R<()> {
     }
     Ok(())
 }
+
+/// P1-T22r : un échec dit pourquoi et quoi faire ; une réponse partie, en file ou au résultat inconnu n'en dit rien.
+#[tokio::test]
+async fn ac_p1_t22_failed_reply_says_why_and_what_next() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    unknown_reply(&pool, &app, &agent, n).await?;
+    for (delivery, error, said) in [
+        ("failed", Some("smtp_permanent:550"), "Un serveur de messagerie a refusé cet email"),
+        ("failed", Some("smtp_permanent"), "Vérifiez l&#39;adresse avant"),
+        ("failed", Some("no_recipient"), "aucune adresse email utilisable"),
+        ("failed", Some("attachment_missing"), "un fichier joint n&#39;a pas pu être relu"),
+        ("failed", Some("smtp_transient:451"), "ne répond pas, ou refuse"),
+        ("failed", Some("network"), "ne répond pas, ou refuse"),
+        ("failed", Some("tls"), "ne répond pas, ou refuse"),
+        ("failed", Some("compose_failed"), "pas pu être préparé"),
+        ("failed", None, "pas pu être préparé"),
+        ("failed", Some("unknown_result"), ""),
+        ("queued", Some("network"), ""),
+        ("sent", None, ""),
+    ] {
+        sqlx::query("UPDATE messages SET delivery = $1::message_delivery").bind(delivery).execute(&pool).await?;
+        sqlx::query("UPDATE outbox SET send_error = $1").bind(error).execute(&pool).await?;
+        let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+        let why = html.split(r#"<p class="echec""#).nth(1).and_then(|rest| rest.split("</p>").next());
+        assert_eq!(why.is_some(), !said.is_empty(), "{delivery} {error:?}");
+        assert!(why.unwrap_or_default().contains(said), "{delivery} {error:?} : {why:?}");
+    }
+    Ok(())
+}

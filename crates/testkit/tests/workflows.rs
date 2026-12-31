@@ -735,6 +735,52 @@ fn ac_p2_t22m_mutation_without_baseline_keeps_a_witness() -> TestResult {
     Ok(())
 }
 
+/// P2-T22n : `check` n'est plus coupé quand le cache des outils manque. Outils gardés dès leur installation, cache Cargo réduit
+/// aux dépendances et écrit seulement quand elles changent (à 5,4 Go par poussée, il faisait effacer les autres), et 40 min.
+/// Aucun contrôle en moins : la liste des commandes est figée ici.
+#[test]
+fn ac_p2_t22n_check_survives_a_lost_tools_cache() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let check = job(&ci, "check").ok_or("job check absent")?;
+    assert!(check.contains("\n    timeout-minutes: 40\n"), "check : 40 min");
+    let at = |text: &str| check.find(text).ok_or(format!("absent de check : {text}"));
+
+    let kept = at("if: steps.tools-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@")?;
+    assert!(
+        at("just install-tools")? < kept && kept < at("- run: just actions-origin")?,
+        "outils gardés dès l'installation"
+    );
+    assert!(check.contains("key: ${{ steps.tools-cache.outputs.cache-primary-key }}"), "même clé à l'écriture");
+
+    let changed = "if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'\n";
+    let clean = at(&format!("{changed}        run: |\n          cargo clean --workspace\n"))?;
+    let saved = at(&format!("- {changed}        uses: actions/cache/save@"))?;
+    assert!(clean < saved, "nos crates retirées avant l'écriture");
+    at(&format!("{changed}        run: rm -rf target\n"))?;
+
+    // La clé suit les dépendances, jamais le commit, et `mutants` relit la même.
+    let key = |job: &str| job.lines().find_map(|l| l.trim().strip_prefix("key: cargo-").map(str::to_owned));
+    let written = key(&check).ok_or("clé du cache Cargo absente de check")?;
+    assert!(written.contains("'Cargo.lock'") && !written.contains("github.sha"), "clé par dépendances : {written}");
+    assert_eq!(
+        key(&job(&ci, "mutants").ok_or("job mutants absent")?),
+        Some(written),
+        "mutants relit le cache de check"
+    );
+
+    let runs: Vec<&str> = check.lines().filter_map(|l| l.trim().strip_prefix("- run: ")).collect();
+    let expected = ["rustup toolchain install", "just actions-origin", "just fmt-check", "just clippy", "just db-fast"];
+    let last = ["just test", "just deny", "just sqlx-check"];
+    assert_eq!(runs, [expected.as_slice(), last.as_slice()].concat(), "aucun contrôle retiré");
+    // Une clé sous l'étape (`if:`…) la rendrait facultative : la ligne d'après commence une autre étape ou un commentaire.
+    for (line, next) in check.lines().zip(check.lines().skip(1)) {
+        let alone = next.starts_with("      - ") || next.starts_with("      #");
+        assert!(!line.starts_with("      - run: ") || alone, "contrôle sous condition : {line} / {next}");
+    }
+    Ok(())
+}
+
 /// P2-T22i : chaque preuve Kani a sa durée dans le tableau de répartition (une preuve absente pèse 400 s par défaut et
 /// déséquilibre les parts), et une part a 30 min avant d'être coupée.
 #[test]

@@ -295,7 +295,7 @@ pub(crate) fn opened(
         archived: article.state == ArticleState::Archived,
         expected: expected.get(),
         leaves_state: !matches!(article.state, ArticleState::Draft { .. }),
-        steps: offered(article.state, editor.publish.is_some()),
+        steps: offered(article.state, editor.publish.is_some(), matches!(article.link, Link::Pending { .. })),
     }
 }
 

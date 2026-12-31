@@ -91,6 +91,8 @@ struct Message {
     delivery: Option<&'static str>,
     /// Échec ou résultat inconnu : style de danger.
     delivery_failed: bool,
+    /// Pourquoi la réponse n'est pas partie, et quoi faire (P1-T22r).
+    why: Option<&'static str>,
     /// Réponse récente encore en file : la pastille se relit seule (P1-T20h), bornée par `DELIVERY_REFRESH_WINDOW_SECS`.
     refresh: bool,
     warnings: Vec<&'static str>,
@@ -188,6 +190,18 @@ fn person(head: &ConversationHead) -> String {
     let names = [head.contact_name.as_deref(), head.contact_email.as_deref(), bouncing];
     let name = names.into_iter().flatten().map(neutralize_bidi).find(|name| !name.trim().is_empty());
     name.unwrap_or_default()
+}
+
+/// La raison d'un échec et la suite, d'après `outbox.send_error` (`SendFailure::error_code`, codes du travailleur). Seul un
+/// refus définitif accuse l'adresse ; le reste vient de chez nous ou du réseau.
+fn why_failed(code: Option<&str>) -> &'static str {
+    match code.map(|code| code.split_once(':').map_or(code, |(kind, _)| kind)) {
+        Some("smtp_permanent") => "reply-why-refused",
+        Some("no_recipient") => "reply-why-no-address",
+        Some("attachment_missing") => "reply-why-file",
+        Some("smtp_transient" | "network" | "tls") => "reply-why-unreachable",
+        _ => "reply-why-other",
+    }
 }
 
 /// Le texte de blocs mis en forme, sans leurs adresses web.
@@ -329,6 +343,7 @@ impl Message {
             day: None,
             at: row.at,
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
+            why: (row.delivery == "failed").then(|| why_failed(row.send_error.as_deref())),
             refresh: false,
             changes: Run::default(),
             inbound,
@@ -451,6 +466,8 @@ struct ConversationPage<'a> {
     parallel: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
     triage: Option<Triage>,
+    /// La fiche contact vient d'être modifiée ou fusionnée : dit une fois (`waqf-htmx.js` l'ôte de l'adresse, P1-T22r).
+    card_done: Option<&'static str>,
     /// Étiquettes de la demande, et celles qu'on peut encore ajouter (actives, pas déjà posées ; vide pour un lecteur).
     tags: Vec<TagChip>,
     addable: Vec<TagChip>,
@@ -976,6 +993,12 @@ pub(crate) async fn page(
         let query = uri.query().unwrap_or_default();
         crate::done::read(query, prefix, &number, &head.status, assignee, &t.me, &t.head)
     });
+    let card = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).find(|(key, _)| key == "fiche");
+    let card_done = match card.as_ref().map(|(_, done)| done.as_ref()) {
+        Some("edited") => Some("card-saved"),
+        Some("merged") => Some("merge-done"),
+        _ => None,
+    };
     let earlier_requests = matches!(recent, Some(AddressRequests::Listed { earlier: true, .. }));
     let (recent, others_open_total, others_hidden) = match recent {
         Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {
@@ -1002,6 +1025,7 @@ pub(crate) async fn page(
             .map(|t| tag_chip(t, &lang))
             .collect();
         let view = ConversationPage {
+            card_done,
             tr,
             conversation_id: head.id.clone(),
             tags,

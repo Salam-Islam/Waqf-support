@@ -301,6 +301,11 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   (`mailbox_servers`) tient chaque secret aux serveurs de sa première utilisation : ni un compte volé, ni une faille du web limitée au rôle SQL de
   l'application ne l'envoient ailleurs. Limite acceptée : ce rôle peut mettre une boîte hors service ou changer son `authserv_id` (à qui l'outil fait
   confiance pour l'authentification) ; le journal le montre si le geste passe par l'écran, et l'email aux administrateurs aussi tant qu'une boîte reste en service pour l'envoyer.
+  **Une boîte en service mais mal réglée retarde les alertes, ou les perd** (audit du 31 déc. 2026). Les alertes de l'équipe, du compte et du bot partent toutes par la première boîte en service, jamais par une autre :
+  - serveur injoignable ou mot de passe refusé : elles attendent en file jusqu'à la réparation (24 heures au plus sur une installation qui n'a encore envoyé aucune annonce) ;
+  - serveur qui accepte le mot de passe mais refuse l'expéditeur ou le message (erreur 5xx) : chaque alerte est abandonnée au premier essai.
+
+  Après tout changement de boîte, « Tester » (`/admin/mailboxes`) montre le premier cas, pas le second, car il n'envoie rien : vérifier aussi qu'un vrai email arrive.
   Un mot de passe posé sur le serveur mais pas encore lié à une boîte n'est pas tenu : enregistrer la boîte d'abord (OPERATIONS §2).
 - Clé HMAC de réponse, deux cas :
   - **rotation normale** : l'ancienne clé reste valable **en vérification seule pendant 6 mois** (les clients qui répondent à d'anciens emails restent rattachés) ;
@@ -349,6 +354,9 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 | LLM08 Faiblesses des vecteurs | Pas de base vectorielle en v1 ; sources validées uniquement |
 | LLM09 Désinformation | Citations exactes vérifiées ; abstention ; gardes horaires et religieuse |
 | LLM10 Consommation non bornée | Budgets, plafonds, délais, limites de débit |
+
+**Essais de l'IA par un administrateur** (P6-T7a, table `ai_sandbox`) : la question doit être inventée, mais rien n'empêche d'y coller un vrai message. La question et la réponse sont donc effacées après 2 jours
+(`AI_SANDBOX_KEEP`, passage toutes les heures), et absentes de l'export complet. Une sauvegarde faite entre-temps les garde jusqu'à sa propre purge.
 
 ## 13. Risques propres au code écrit par une IA (et contre-mesures)
 | Risque | Contre-mesure |

@@ -17,4 +17,7 @@
 {%- if a.steps.waits %}
 <p class="hint">{{ tr.msg("kb-waits") }}</p>
 {%- endif %}
+{%- if a.steps.compare %}
+<p class="hint">{{ tr.msg("kb-compare-first") }}</p>
+{%- endif %}
 </div>
