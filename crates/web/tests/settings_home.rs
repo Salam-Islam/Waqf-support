@@ -493,3 +493,27 @@ async fn ac_p1_t27_abnormal_state_said_first() -> R {
     assert!(!get(&app, HOME, &agent, "fr").await?.1.contains("a-regarder"));
     Ok(())
 }
+
+/// P1-T27 : sur la page des délais, chaque bouton dit ce qu'il enregistre, dans les trois langues ; aucun n'est en double.
+#[tokio::test]
+async fn ac_p1_t27_each_save_button_says_what_it_saves() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    for (lang, bare) in [("fr", "Enregistrer"), ("en", "Save"), ("ar", "حفظ")] {
+        let (_, html) = get(&app, "/admin/settings", &owner, lang).await?;
+        let main = html.split_once("<main").ok_or("page")?.1;
+        let mut names: Vec<_> = main
+            .split("<button class=\"button-neutral\">")
+            .skip(1)
+            .filter_map(|b| b.split_once("</button>"))
+            .map(|(name, _)| name.trim())
+            .collect();
+        let count = names.len();
+        assert!(count >= 8 && !names.contains(&bare), "{lang} : {names:?}");
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count, "{lang} : {names:?}");
+    }
+    Ok(())
+}
