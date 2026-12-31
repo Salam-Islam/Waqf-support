@@ -16,5 +16,7 @@ blob_dir = "/var/lib/waqf/blobs"
 render_dir = "/var/lib/waqf/render"
 # Antivirus des pièces jointes (P1-T7c2), facultatif, environ 1 Gio de mémoire : OPERATIONS §2 avant de retirer le « # ».
 # clamd_socket = "/run/waqf-clamd/clamd.sock"
+# Relais vers les services d'IA extérieurs (P6-T11c2), facultatif : OPERATIONS §2 avant de retirer le « # ».
+# ai_relay = "http://relay:3128"
 # Délai d'annulation d'une réponse, en secondes (P1-T9c5, de 0 à 30 ; 10 sans réglage).
 reply_cancel_secs = 5

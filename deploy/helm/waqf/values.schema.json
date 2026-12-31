@@ -25,6 +25,18 @@
     "conversationPrefix": { "type": "string", "pattern": "^[A-Z]{1,5}$" },
     "extraConfig": { "type": "string" },
     "imagePreviews": { "type": "boolean" },
+    "aiRelay": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "hosts": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "maxLength": 253, "pattern": "^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+[a-zA-Z]([a-zA-Z0-9-]*[a-zA-Z0-9])?$" }
+        }
+      }
+    },
     "ingress": {
       "type": "object",
       "additionalProperties": false,

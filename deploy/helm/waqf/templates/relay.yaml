@@ -1,0 +1,83 @@
+{{- if (.Values.aiRelay).enabled }}
+{{- $name := printf "%s-relay" (include "waqf.name" .) }}
+# Relais vers les services d'IA extérieurs (P6-T11c3, ADR 0031) : un pod à part, pour que l'application garde sa limite de sortie. Ni
+# secret, ni disque, ni accès au cluster ; seule l'application peut le joindre.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "waqf.relayLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "waqf.relaySelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "waqf.relayLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: relay
+          image: {{ include "waqf.image" . }}
+          command: [/usr/local/bin/relay]
+          args: {{ prepend .Values.aiRelay.hosts "0.0.0.0:3128" | toJson }}
+          ports:
+            - { name: relay, containerPort: 3128 }
+          {{- include "waqf.locked" 65532 | nindent 10 }}
+          resources: {{- toYaml .Values.resources.relay | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "waqf.relayLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "waqf.relaySelector" . | nindent 4 }}
+  ports:
+    - { name: relay, port: 3128, targetPort: relay }
+{{- if .Values.networkPolicy.enabled }}
+---
+# Entrée : l'application seule. Sortie : le DNS, et HTTPS vers Internet, sauf les plages internes connues (le relais les refuse aussi).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "waqf.relayLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "waqf.relaySelector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ port: relay, protocol: TCP }]
+      from:
+        - podSelector:
+            matchLabels: {{- include "waqf.selector" . | nindent 14 }}
+  egress:
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - ports: [{ port: 443, protocol: TCP }]
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 168.63.129.16/32, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15]
+        - ipBlock: { cidr: "2000::/3" }
+{{- end }}
+{{- end }}

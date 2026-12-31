@@ -35,7 +35,7 @@ impl Sandbox {
             // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
             (
                 "docker",
-                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-} av=${WAQF_ANTIVIRUS_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *psql*) cat \"$(dirname \"$0\")/../schema\";; *' run --rm migrate') [ -z \"${FAKE_MIGRATE:-}\" ] || echo 200 > \"$(dirname \"$0\")/../schema\";; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-} av=${WAQF_ANTIVIRUS_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'volume inspect '*) [ \"$3\" = \"${FAKE_VOLUME:-$3}\" ] || exit 1;; 'inspect '*) echo x >> \"$(dirname \"$0\")/../seen\"; if [ \"${FAKE_RELAY:-}\" = boucle ]; then echo \"running $(wc -l < \"$(dirname \"$0\")/../seen\")\"; else echo \"${FAKE_RELAY:-running 0}\"; fi;; 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *psql*) cat \"$(dirname \"$0\")/../schema\";; *' run --rm migrate') [ -z \"${FAKE_MIGRATE:-}\" ] || echo 200 > \"$(dirname \"$0\")/../schema\";; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
@@ -409,6 +409,84 @@ fn ac_p1_t7_deploy_adds_the_antivirus_only_when_asked() -> TestResult {
         let (bare, config, egress) = prepared("av-bare", on, bridges)?;
         let out = bare.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)])?;
         assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("waqf-av"), "{bridges:?}");
+        assert!(!bare.calls().iter().any(|c| c.starts_with("docker digest")), "{:?}", bare.calls());
+    }
+    Ok(())
+}
+
+/// P6-T11c2 : `ai_relay` vers notre relais l'ajoute à toutes les commandes. Il démarre après un succès, avec la nouvelle image ; sa panne
+/// n'annule rien. Sans filtre de sortie pour son pont, rien n'est livré.
+#[test]
+fn ac_p6_t11_deploy_adds_the_relay_only_when_asked() -> TestResult {
+    let (previous, new) = (digest('e'), digest('d'));
+    let on = "ai_relay = \"http://relay:3128\"\n";
+    let prepared = |name: &str, text: &str, bridges: &str| -> Result<(Sandbox, String, String), Box<dyn Error>> {
+        let sandbox = Sandbox::new(name)?;
+        let (config, egress) = (sandbox.0.join("config.toml"), sandbox.0.join("ponts"));
+        fs::write(&config, text)?;
+        fs::write(&egress, bridges)?;
+        Ok((sandbox, config.display().to_string(), egress.display().to_string()))
+    };
+    let started = |s: &Sandbox| s.calls().iter().filter(|c| c.ends_with(" up --detach relay")).count();
+    let not_added = "relais de la pile non ajouté";
+
+    for (name, text, said) in [
+        ("relay-off", format!("# {on}"), false),
+        ("relay-theirs", on.replace("relay:", "proxy.example.org:"), true),
+        ("relay-slash", on.replace("3128", "3128/"), true),
+    ] {
+        let (off, config, egress) = prepared(name, &text, "waqf-mail\n")?;
+        let env = [("FAKE_HEALTHY", new.as_str()), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)];
+        let out = off.run(&new, &env)?;
+        assert!(out.status.success(), "{name}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).contains(not_added), said, "{name}");
+        assert!(!off.calls().iter().any(|c| c.contains("compose.relay") || c.ends_with(" relay")), "{:?}", off.calls());
+    }
+
+    let (with, config, egress) = prepared("relay-on", on, "waqf-mail\nwaqf-av\nwaqf-ai\n")?;
+    let env = [("FAKE_HEALTHY", new.as_str()), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)];
+    let done = with.run(&new, &env)?;
+    assert!(done.status.success());
+    let calls = with.calls();
+    let composed: Vec<_> = calls.iter().filter(|c| c.starts_with("docker ") && c.contains(" compose ")).collect();
+    assert!(!composed.is_empty() && composed.iter().all(|c| c.contains("/compose.relay.yaml ")), "{composed:?}");
+    assert_eq!(started(&with), 1);
+    let said = |out: &Output| String::from_utf8_lossy(&out.stderr).contains("relais d'IA non démarré");
+    assert!(!said(&done));
+    let last = composed.iter().rfind(|c| c.contains(" up ")).ok_or("aucune commande")?;
+    assert!(last.contains(&new) && last.ends_with(" up --detach relay"), "en dernier, nouvelle image : {last}");
+
+    // `up` réussit, mais le relais s'arrête aussitôt et redémarre sans fin.
+    for state in ["boucle", "restarting 3"] {
+        let out = with.run(&new, &[env[0], env[1], env[2], ("FAKE_RELAY", state)])?;
+        assert!(out.status.success() && said(&out), "{state}");
+    }
+    let before = with.calls().len();
+    for hosts in ["api.example.org' b", "api.example.org:443", "$(id)"] {
+        let out = with.run(&new, &[env[0], env[1], env[2], ("WAQF_AI_HOSTS", hosts)])?;
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("WAQF_AI_HOSTS"), "{hosts}");
+    }
+    assert_eq!(with.calls().len(), before, "refusé avant tout outil");
+    let named = with.run(&new, &[env[0], env[1], env[2], ("WAQF_AI_HOSTS", "api.example.org b-2.example.net")])?;
+    assert!(named.status.success() && !said(&named));
+
+    let docker = with.0.join("bin/docker");
+    let failing = fs::read_to_string(&docker)?.replace("case \"$*\" in", "case \"$*\" in *' --detach relay') exit 1;;");
+    fs::write(&docker, failing)?;
+    let out = with.run(&new, &env)?;
+    assert!(out.status.success() && said(&out));
+    assert_eq!(with.current(), Some(new.clone()));
+
+    let (back, config, egress) = prepared("relay-back", on, "waqf-ai\n")?;
+    fs::write(back.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let env = [("FAKE_HEALTHY", previous.as_str()), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)];
+    assert!(!back.run(&new, &env)?.status.success());
+    assert_eq!(started(&back), 0, "une livraison refusée ne démarre pas le relais");
+
+    for bridges in ["waqf-mail\nwaqf-av\n", "waqf-ai2\n", ""] {
+        let (bare, config, egress) = prepared("relay-bare", on, bridges)?;
+        let out = bare.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &config), ("WAQF_EGRESS", &egress)])?;
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("waqf-ai"), "{bridges:?}");
         assert!(!bare.calls().iter().any(|c| c.starts_with("docker digest")), "{:?}", bare.calls());
     }
     Ok(())
