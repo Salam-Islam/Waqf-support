@@ -155,7 +155,11 @@ async fn ac_p2_t8b_lost_erasure_list_is_rebuilt() -> TestResult {
         let lost = pass(&pool, &blobs, &list, now()?).await;
         verdict.set(&lost);
         assert_eq!(lost?, Pass { relisted: 3, ..Pass::default() });
-        assert!(verdict.broken(), "visible dans /tasksz");
+        for minute in 0..limits::ERASURE_RELIST_ALERT_PASSES {
+            assert!(verdict.broken(), "visible une heure dans /tasksz, même par une sonde espacée : {minute}");
+            verdict.set(&Ok(Pass::default()));
+        }
+        assert!(!verdict.broken(), "puis plus");
         assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { listed: 3, ..Pass::default() });
         assert_eq!(std::fs::read_to_string(&path)?, left.unwrap_or_default() + &nadia_lines()?);
         assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass::default());

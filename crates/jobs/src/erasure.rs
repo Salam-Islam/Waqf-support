@@ -46,13 +46,14 @@ pub const LIST_FILE: &str = "erasures.list";
 pub const BROKEN: &str = "effacement_en_panne";
 pub const REVIVED: &str = "efface_revenu";
 
-/// Ce que le reste du service lit de la tâche : le premier passage est fait, le dernier est en échec, des effacés sont
-/// revenus.
+/// Ce que le reste du service lit de la tâche : le premier passage est fait, le dernier est en échec, la liste a été
+/// refaite il y a moins d'une heure (passages restants), des effacés sont revenus.
 #[derive(Debug, Default)]
 pub struct Verdict {
     settled: AtomicBool,
     failures: AtomicU32,
     broken: AtomicBool,
+    relisted: AtomicU32,
     revived: AtomicU32,
 }
 
@@ -72,6 +73,9 @@ impl Verdict {
                 self.failures.fetch_add(1, Ordering::Relaxed);
             }
         }
+        let relisted = outcome.as_ref().is_ok_and(|done| done.relisted > 0);
+        let left = self.relisted.load(Ordering::Relaxed).saturating_sub(1);
+        self.relisted.store(if relisted { limits::ERASURE_RELIST_ALERT_PASSES } else { left }, Ordering::Relaxed);
         self.broken.store(!outcome.as_ref().is_ok_and(Pass::sound), Ordering::Relaxed);
         if matches!(outcome, Ok(_) | Err(PassError::List { .. }))
             || self.failures.load(Ordering::Relaxed) >= limits::ERASURE_GATE_MAX_FAILURES
@@ -81,7 +85,7 @@ impl Verdict {
     }
 
     pub fn broken(&self) -> bool {
-        self.broken.load(Ordering::Relaxed)
+        self.broken.load(Ordering::Relaxed) || self.relisted.load(Ordering::Relaxed) > 0
     }
 
     pub fn revived(&self) -> u32 {

@@ -501,8 +501,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   supprime les fichiers effacés qui ne servent plus, et **rejoue la liste à chaque passage** : après une restauration de la base, tout contact
   de la liste revenu non effacé est effacé de nouveau (audit `contact.erasure.replayed`). Ce fichier n'est pas dans l'export de la base :
   **ne jamais le supprimer**, et le garder avec le dossier des bruts dans toute copie ou migration de serveur.
-  S'il disparaît ou perd des lignes, la tâche le voit au passage suivant : erreur « liste des effacements incomplète ou perdue », `effacement_en_panne`,
-  puis elle le refait d'après la base (P2-T8b8). Dès qu'une personne a été rendue anonyme, seuls les contacts sont refaits, pas les empreintes
+  S'il disparaît ou perd des lignes, la tâche le voit au passage suivant : erreur « liste des effacements incomplète ou perdue », `effacement_en_panne`
+  pendant une heure (ou jusqu'au redémarrage), et elle le refait d'après la base (P2-T8b8). Après une restauration, remettre plutôt la vraie liste. Dès qu'une personne a été rendue anonyme, seuls les contacts sont refaits, pas les empreintes
   des bruts. La copie hors du serveur, elle, échoue tant qu'une personne effacée depuis plus d'une heure manque à la liste. Une ligne illisible est ignorée
   avec une erreur au journal (« lignes illisibles ignorées ») et le passage en échec, jusqu'à ce qu'elle soit retirée ou réécrite.
   La liste tient dans 4 Mio (environ 31 000 empreintes ou 38 000 contacts) : au-delà, l'ajout est refusé (« liste des effacements
@@ -524,7 +524,10 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   **Changer `ip_hash_key` rend toute la liste illisible** (`effacement_en_panne`) : à la rotation, application arrêtée, mettre l'ancienne
   liste de côté (la retirer de `blob_dir`), puis redémarrer : la tâche refait la liste, avec une alerte au premier passage, 100 contacts et 100 empreintes par minute. Si des personnes ont été rendues anonymes
   (P2-T8b5 : `listed_at = erased_at` dans `contact_erasures`), les empreintes ne sont pas refaites : remettre `listed_at` à NULL dans
-  `erased_raws` (sous `migrator`), en veillant à la borne de 4 Mio. Copier `erasures.list` **hors du serveur,
+  `erased_raws` (sous `migrator`), en veillant à la borne de 4 Mio. Avant P2-T8b8, un
+  effacement rejoué après une restauration recevait cette même date : sur une installation déjà restaurée, les remettre à écrire, une fois, sous `postgres` (`migrator` ne lit pas l'audit) :
+  `UPDATE contact_erasures e SET listed_at = NULL WHERE listed_at = erased_at AND EXISTS (SELECT 1 FROM audit.audit_log a WHERE a.action = 'contact.erasure.replayed' AND a.target = 'contact:' || e.contact_id);`
+  Copier `erasures.list` **hors du serveur,
   à part de `blob_dir`** (après chaque effacement, ou au moins avec chaque sauvegarde) : un serveur perdu avec son disque la perdrait.
   **Après une restauration** : la base reprend l'état d'envoi et la file du jour de la sauvegarde, dont des réponses déjà parties depuis ; mettre `send_replies = false` avant de démarrer, trier la file, puis retirer la ligne. Avant de démarrer aussi, remettre `erasures.list` dans `blob_dir` (absente, elle est refaite d'après
   la base restaurée, avec une alerte : les personnes effacées depuis cette sauvegarde n'y seraient pas) et vérifier que `ip_hash_key` est le même. La relève et le traitement attendent d'eux-mêmes le premier passage de la
