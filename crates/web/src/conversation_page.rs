@@ -355,6 +355,8 @@ struct ConversationPage<'a> {
     status: &'static str,
     /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
     assignee_name: String,
+    /// En absence (P1-T24).
+    assignee_absent: bool,
     priority: &'static str,
     /// Langue de la demande en lecture seule : (code, nom dans sa langue) ; `None` : inconnue.
     language: Option<(String, String)>,
@@ -599,7 +601,8 @@ struct Triage {
     me: String,
     /// « Passer à » (P1-T22b) : qui peut recevoir la demande, sans la personne qui l'a déjà ; pour une demande libre, sans
     /// soi (« Me l'assigner » est à côté).
-    colleagues: Vec<(String, String)>,
+    /// (identifiant, nom, en absence).
+    colleagues: Vec<(String, String, bool)>,
     /// Durées de « Mettre en pause » (P1-T20b) : (valeur du formulaire, libellé), puis le libellé de l'habituelle.
     pauses: Vec<(String, String)>,
     usual_pause: String,
@@ -825,7 +828,7 @@ pub(crate) async fn page(
             colleagues: agents
                 .into_iter()
                 .filter(|a| a.id != *head.assignee_id.as_ref().unwrap_or(&own_id))
-                .map(|a| (a.id, neutralize_bidi(&a.display_name)))
+                .map(|a| (a.id, neutralize_bidi(&a.display_name), !a.available))
                 .collect(),
             pauses: pauses.choices().into_iter().map(|p| (pause_value(p), spoken_pause(&tr, p))).collect(),
             usual_pause: spoken_pause(&tr, pauses.usual()),
@@ -988,6 +991,7 @@ pub(crate) async fn page(
             csrf_token,
             screen,
             assignee_name: neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default()),
+            assignee_absent: head.assignee_absent,
             priority: priority_key(&head.priority).unwrap_or("priority-normal"),
             // Une langue hors de la liste (écrite avant elle) s'affiche par son code.
             language: head.language.as_deref().map(|code| {

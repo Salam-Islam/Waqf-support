@@ -22,7 +22,7 @@ const TOKEN: [u8; 32] = [8; 32];
 /// Une installation réglée : chaque réglage repris y est changé, et tout le reste porte un repère qu'aucun fichier ne doit montrer.
 const SET: &str = "UPDATE service_settings SET tool_name = 'Aide Exemple', accent = '#7a1f5c', languages = '{fr,ar}', default_language = 'ar',
   time_zone = 'Europe/Paris', org_name = 'Association', org_address = 'Rue', org_contact = 'donnees@example.org', org_host = 'H',
-  org_mail_host = 'M', org_backup_days = 30, org_outside_eu = false, privacy_updated_at = '2026-01-01', signature_fr = 'Équipe', routing_on = false,
+  org_mail_host = 'M', org_backup_days = 30, org_outside_eu = false, privacy_updated_at = '2026-01-01', signature_fr = 'Équipe', routing_on = false, follow_up_same_person = false,
   everyday_version = 1, auto_resolve_hours = 200, reply_cancel_secs = 5, sla_low_first_hours = 1, sla_low_resolution_hours = 2,
   sla_normal_first_hours = 3, sla_normal_resolution_hours = 4, sla_high_first_hours = 5, sla_high_resolution_hours = 6,
   sla_urgent_first_hours = 7, sla_urgent_resolution_hours = 8, sla_soon_hours = 2, pause_usual_hours = 12, bot_review_days = 60,
@@ -90,7 +90,7 @@ async fn ac_p2_t42_settings_file_has_no_secret() -> R {
     let json: serde_json::Value = serde_json::from_str(&text)?;
     let keys: BTreeSet<&str> = json.as_object().ok_or("objet")?.keys().map(String::as_str).collect();
     let expected = "kind format tool_name accent languages time_zone organisation signatures routing everyday reminders pauses \
-                    bot_review_days lasting sessions";
+                    bot_review_days lasting sessions follow_ups";
     assert_eq!(keys, expected.split_whitespace().collect());
     for hidden in ["repere", "mail_sending", "help_center", "ai_", "second_person", "lockout", "form_mailbox", "secret"]
     {
@@ -121,7 +121,7 @@ async fn ac_p2_t42_settings_file_every_column_placed() -> R {
     let left_out: BTreeSet<&str> = left_out.split_whitespace().collect();
     // Réglages rangés autrement dans le fichier.
     let renamed = "languages default_language org_name org_address org_contact org_host org_mail_host org_backup_days
-        org_outside_eu signature_fr signature_ar signature_en routing_on";
+        org_outside_eu signature_fr signature_ar signature_en routing_on follow_up_same_person";
     let renamed: BTreeSet<&str> = renamed.split_whitespace().collect();
     let text = file(&pool).await?;
     let unplaced: Vec<_> = columns
@@ -154,6 +154,7 @@ async fn ac_p2_t42_settings_file_taken_by_another_installation() -> R {
         "organisation",
         "signature_fr",
         "routing",
+        "follow_ups",
         "reply_cancel_secs",
         "sla_soon_hours",
         "pause_usual_hours",
@@ -184,6 +185,7 @@ async fn ac_p2_t42_settings_file_writes_only_changes() -> R {
         (r#""time_zone":"Africa/Tunis""#, vec!["time_zone"], "zone_version"),
         (r#""signatures":{"en":"Team"}"#, vec!["signature_en"], "signature_version"),
         (r#""routing":"off""#, vec!["routing"], "0"),
+        (r#""follow_ups":"as_new""#, vec!["follow_ups"], "0"),
         (r#""reminders":{"sla_soon_hours":9}"#, vec!["sla_soon_hours"], "reminders_version"),
         (r#""pauses":{"pause_usual_hours":9}"#, vec!["pause_usual_hours"], "pauses_version"),
         (r#""bot_review_days":9"#, vec!["bot_review_days"], "0"),

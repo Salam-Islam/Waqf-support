@@ -13,7 +13,7 @@ use domain::organisation::{Organisation, Typed};
 use domain::outgoing::{Chosen, Ground, Outgoing, Sending};
 use domain::pause::Pauses;
 use domain::public_site::{FormSettings, FormState, HelpCenter};
-use domain::routing::Routing;
+use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{
     AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
 };
@@ -1379,6 +1379,38 @@ pub(crate) async fn write_routing(
     }
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("routing")?))?;
+    details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
+    append_change(tx, agent, details).await?;
+    Ok(Saved::Changed)
+}
+
+/// À qui va la suite d'une demande fermée (P1-T24, quotidien, D17), avec sa ligne au journal. Le même choix n'écrit rien.
+pub async fn save_follow_ups(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    to: FollowUps,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    let saved = write_follow_ups(&mut tx, cap.agent(), to).await?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+pub(crate) async fn write_follow_ups(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    to: FollowUps,
+) -> Result<Saved, SaveError> {
+    let changed =
+        sqlx::query("UPDATE service_settings SET follow_up_same_person = $1 WHERE follow_up_same_person <> $1")
+            .bind(to == FollowUps::SamePerson)
+            .execute(&mut **tx)
+            .await?;
+    if changed.rows_affected() == 0 {
+        return Ok(Saved::Unchanged);
+    }
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("follow_ups")?))?;
     details.insert(AuditCode::from_static("to")?, AuditValue::Code(AuditCode::from_static(to.as_str())?))?;
     append_change(tx, agent, details).await?;
     Ok(Saved::Changed)

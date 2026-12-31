@@ -96,13 +96,15 @@ pub enum AssigneeFilter {
     /// Les demandes assignées à l'agent qui regarde.
     Me,
     Unassigned,
+    /// Les demandes d'un collègue absent (P1-T24, `Availability::Away`), jamais celles de l'agent qui regarde.
+    Away,
     /// Les demandes assignées à cet agent.
     Agent(AgentId),
 }
 
 impl AssigneeFilter {
-    /// Les deux choix à nom fixe ; un agent précis s'écrit par son identifiant.
-    pub const FIXED: [Self; 2] = [Self::Me, Self::Unassigned];
+    /// Les choix à nom fixe ; un agent précis s'écrit par son identifiant.
+    pub const FIXED: [Self; 3] = [Self::Me, Self::Unassigned, Self::Away];
 
     /// Valeur dans l'URL (`?assignee=`) : un nom fixe, ou l'identifiant de l'agent sous sa forme canonique.
     #[must_use]
@@ -110,6 +112,7 @@ impl AssigneeFilter {
         match self {
             Self::Me => "me".to_owned(),
             Self::Unassigned => "unassigned".to_owned(),
+            Self::Away => "away".to_owned(),
             Self::Agent(agent) => agent.to_string(),
         }
     }

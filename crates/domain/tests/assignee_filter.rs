@@ -9,11 +9,11 @@ use domain::{AgentId, Locale, Timestamp};
 #[test]
 fn ac_p1_t14_assignee_filter_names_are_fixed_and_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let names: Vec<String> = AssigneeFilter::FIXED.iter().map(|filter| filter.param()).collect();
-    assert_eq!(names, ["me", "unassigned"]);
+    assert_eq!(names, ["me", "unassigned", "away"]);
     for filter in AssigneeFilter::FIXED {
         assert_eq!(AssigneeFilter::parse(&filter.param()), Some(filter));
     }
-    for other in ["", "Me", "me ", "mine", "nobody", "00000000-0000-0000-0000-000000000000"] {
+    for other in ["", "Me", "me ", "mine", "nobody", "Away", "00000000-0000-0000-0000-000000000000"] {
         assert_eq!(AssigneeFilter::parse(other), None, "{other:?}");
     }
     // Un agent précis : son identifiant, toujours réécrit sous sa forme canonique (minuscules, tirets).

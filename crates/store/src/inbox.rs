@@ -20,6 +20,8 @@ pub struct InboxRow {
     pub contact_email: Option<String>,
     pub status: String,
     pub assignee: Option<String>,
+    /// Le collègue qui a cette demande en cours est absent (P1-T24) ; jamais l'agent qui lit la liste.
+    pub absent: bool,
     /// UTC, `AAAA-MM-JJ HH:MI`.
     pub updated: String,
     /// Même instant, en microsecondes UTC depuis l'epoch (heure relative de la liste).
@@ -167,6 +169,7 @@ pub async fn list(
              AND ($7::text IS NULL OR c.priority = $7::conv_priority)
              AND (NOT $8 OR c.assignee_id IS NULL)
              AND ($9::uuid IS NULL OR c.assignee_id = $9::uuid)
+             AND (NOT $23 OR c.assignee_id IN (SELECT g.id FROM agents g WHERE g.id <> $2::uuid AND NOT g.available))
              AND ($10::bigint IS NULL OR c.created_at < 'epoch'::timestamptz + $10::bigint * interval '1 microsecond')
              AND (NOT $11 OR (c.status = 'open' AND 'inbound' = (
                     SELECT m.kind::text FROM messages m
@@ -192,6 +195,7 @@ pub async fn list(
                           ORDER BY ce.email = c.confirmed_email DESC NULLS LAST, ce.email = c.reply_email DESC NULLS LAST, ce.created_at, ce.email LIMIT 1),
                          CASE WHEN c.channel = 'widget' THEN ct.unverified_email::text END) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
+                coalesce(NOT a.available AND a.id <> $2::uuid AND c.status IN ('open', 'pending', 'snoozed'), false) AS absent,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated,
                 (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us,
                 coalesce(e.from_junk, false) AS from_junk, coalesce(e.sender_mismatch, false) AS sender_mismatch,
@@ -228,7 +232,7 @@ pub async fn list(
     .bind(match filter.assignee {
         Some(AssigneeFilter::Me) => Some(me.to_string()),
         Some(AssigneeFilter::Agent(agent)) => Some(agent.to_string()),
-        Some(AssigneeFilter::Unassigned) | None => None,
+        Some(AssigneeFilter::Unassigned | AssigneeFilter::Away) | None => None,
     })
     .bind(filter.created_before.map(|t| t.as_unix_micros()))
     .bind(filter.reply == Some(ReplyFilter::Awaited))
@@ -246,6 +250,7 @@ pub async fn list(
     .bind(filter.channel.map(ChannelFilter::as_str))
     .bind(filter.product.as_ref().map(CodeFilter::as_str))
     .bind(filter.theme.as_ref().map(CodeFilter::as_str))
+    .bind(filter.assignee == Some(AssigneeFilter::Away))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
@@ -282,6 +287,8 @@ pub struct ViewCounts {
     /// Demandes en retard et bientôt en retard (P2-T4c, `conversation_sla`, comme la liste).
     pub late: i64,
     pub soon: i64,
+    /// Demandes à traiter d'un collègue absent (P1-T24, comme le filtre `AssigneeFilter::Away`).
+    pub absent: i64,
 }
 
 /// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement, sauf
@@ -297,6 +304,7 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Resu
                 count(*) FILTER (WHERE c.status = 'snoozed') AS snoozed,
                 count(*) FILTER (WHERE c.status = 'pending' AND c.assignee_id = $1::uuid) AS mine_pending,
                 count(*) FILTER (WHERE c.status = 'snoozed' AND c.assignee_id = $1::uuid) AS mine_snoozed,
+                count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IN (SELECT g.id FROM agents g WHERE g.id <> $1::uuid AND NOT g.available)) AS absent,
                 (SELECT count(DISTINCT nm.conversation_id) FROM note_mentions nm
                  WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions,
                 (SELECT count(*) FILTER (WHERE s.sla = 'late') FROM sla s) AS late,
@@ -349,6 +357,8 @@ pub struct ConversationHead {
     pub assignee_id: Option<String>,
     /// Nom affiché de l'agent assigné (lecture seule d'un `viewer`).
     pub assignee_name: Option<String>,
+    /// L'agent assigné d'une demande en cours est absent (P1-T24).
+    pub assignee_absent: bool,
     pub priority: String,
     /// Langue de la demande (P1-T13c), code en minuscules ; `None` : inconnue.
     pub language: Option<String>,
@@ -430,7 +440,9 @@ pub async fn conversation(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_confirmed, c.channel = 'widget' AS from_form,
                 c.disowned_at IS NOT NULL AS disowned, c.version,
-                c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
+                c.assignee_id::text AS assignee_id, a.display_name AS assignee_name,
+                coalesce(NOT a.available AND c.status IN ('open', 'pending', 'snoozed'), false) AS assignee_absent,
+                c.priority::text AS priority,
                 c.language, CASE WHEN c.product IS NOT NULL THEN ROW(c.product, coalesce(p.label_fr, c.product),
                     coalesce(p.label_ar, c.product), coalesce(p.label_en, c.product)) END AS product,
                 CASE WHEN c.topic IS NOT NULL THEN ROW(c.topic, coalesce(h.label_fr, c.topic),

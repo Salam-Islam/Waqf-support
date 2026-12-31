@@ -861,6 +861,69 @@ async fn ac_p1_t13d_away_agent_never_picked() -> TestResult {
     Ok(())
 }
 
+/// P1-T24 : la suite d'une demande fermée revient à qui la suivait ; une personne en absence, un tiers, ou le réglage éteint : elle
+/// se donne comme une demande nouvelle. Répartition coupée : à personne.
+#[tokio::test]
+async fn ac_p1_t24_follow_up_given_back_to_the_same_person() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let before = colleague(&pool, "avant", "agent", true).await?;
+    let inbound = stored(&pool, "inbox", 9).await?;
+    let [a, b, c, d, e, f, more @ ..] = inbound.as_slice() else { return Err("neuf emails".into()) };
+    let mut more = more.iter();
+    let first = opened(ingest(&app, a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(assigned(&pool, first).await?.0.as_deref(), Some(before.as_str()));
+    // Une règle qui donne tout à une autre personne : ce n'est donc jamais le hasard qui rend la suite.
+    let other = colleague(&pool, "autre", "agent", true).await?;
+    sqlx::query(
+        "WITH r AS (INSERT INTO routing_rules (name, position) VALUES ('Tout', 1) RETURNING id)
+         INSERT INTO routing_shares (rule_id, agent_id, percent) SELECT id, $1::uuid, 100 FROM r",
+    )
+    .bind(&other)
+    .execute(&pool)
+    .await?;
+    let suite = async |pending, id: &str, from: &str, sender| -> TestResult<(Option<String>, serde_json::Value)> {
+        let linked = ThreadDecision::NewLinked { previous: first, sender };
+        let id = opened(ingest(&app, pending, &email(id, from), Category::Human, linked).await?)?;
+        let payload = "SELECT coalesce((SELECT payload - 'agent_id' - 'rule_id' FROM conversation_events
+                       WHERE conversation_id = $1::uuid AND type = 'Assigned'), 'null')";
+        let payload = sqlx::query_scalar(payload).bind(id.to_string()).fetch_one(&pool).await?;
+        Ok((assigned(&pool, id).await?.0, payload))
+    };
+    let new = serde_json::json!({});
+    let back = suite(b, "2@example.net", FROM, SenderCheck::Contact).await?;
+    assert_eq!(back, (Some(before.clone()), serde_json::json!({"follow_up": true})));
+    let third = suite(c, "3@example.net", "tiers@example.net", SenderCheck::Mismatch).await?;
+    assert_eq!(third, (Some(other.clone()), new.clone()), "un tiers ne choisit pas qui reçoit");
+    // Une demande du formulaire, d'adresse non confirmée : la réponse par email crée une autre fiche, mais c'est la même personne.
+    let form = "WITH k AS (INSERT INTO contacts (unverified_email) VALUES ('visiteur@example.net') RETURNING id)
+                UPDATE conversations SET contact_id = k.id, channel = $2::text::conv_channel FROM k WHERE conversations.id = $1::uuid";
+    let origin = "SELECT contact_id::text FROM conversations WHERE id = $1::uuid";
+    let origin: String = sqlx::query_scalar(origin).bind(first.to_string()).fetch_one(&pool).await?;
+    for (channel, sender, to) in [
+        ("widget", "visiteur@example.net", &before),
+        ("widget", "voisin@example.net", &other),
+        ("email", "visiteur@example.net", &other),
+    ] {
+        sqlx::query(form).bind(first.to_string()).bind(channel).execute(&pool).await?;
+        let pending = more.next().ok_or("email")?;
+        let got = suite(pending, &format!("{channel}-{sender}"), sender, SenderCheck::Contact).await?;
+        assert_eq!(got.0.as_ref(), Some(to), "{channel} {sender}");
+    }
+    let back = "UPDATE conversations SET contact_id = $2::uuid WHERE id = $1::uuid";
+    sqlx::query(back).bind(first.to_string()).bind(&origin).execute(&pool).await?;
+    sqlx::query("UPDATE agents SET available = false WHERE id = $1::uuid").bind(&before).execute(&pool).await?;
+    let away = suite(d, "4@example.net", FROM, SenderCheck::Contact).await?;
+    assert_eq!(away, (Some(other.clone()), new.clone()), "en absence");
+    sqlx::query("UPDATE agents SET available = true").execute(&pool).await?;
+    sqlx::query("UPDATE service_settings SET follow_up_same_person = false").execute(&pool).await?;
+    assert_eq!(suite(e, "5@example.net", FROM, SenderCheck::Contact).await?, (Some(other), new), "réglage éteint");
+    sqlx::query("UPDATE service_settings SET follow_up_same_person = true, routing_on = false").execute(&pool).await?;
+    let off = suite(f, "6@example.net", FROM, SenderCheck::Contact).await?;
+    assert_eq!(off, (None, serde_json::Value::Null), "répartition coupée");
+    Ok(())
+}
+
 /// Personne de présent, ou répartition coupée : la demande reste dans « Libres ». La suite d'une demande ne la donne pas
 /// non plus : la répartition ne joue qu'à l'arrivée.
 #[tokio::test]

@@ -7,7 +7,7 @@ use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Prior
 use crate::ids::{AgentId, BulletinId, CatalogueItemId, ConversationId, MessageId, RuleId, TagId};
 use crate::limits;
 use crate::locale::Locale;
-use crate::routing::Given;
+use crate::routing::{Given, Why};
 use crate::sla::{AutoDelays, auto_due};
 use crate::timestamp::Timestamp;
 use crate::version::Version;
@@ -274,6 +274,10 @@ pub enum Event {
         agent: AgentId,
         rule: Option<RuleId>,
     },
+    /// La suite d'une demande fermée, donnée à qui la suivait (P1-T24). À part d'`Assigned`, pour ne pas grossir `Event`.
+    GivenBack {
+        agent: AgentId,
+    },
     /// `agent` n'est plus l'assigné, et personne ne l'est.
     Unassigned {
         agent: AgentId,
@@ -434,7 +438,13 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
             return Err(DomainError::InvalidTransition);
         }
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent, rule: None }]),
-        Command::Route { to, .. } => return Ok(vec![Event::Assigned { agent: to.agent, rule: to.rule }]),
+        Command::Route { to: Given { agent, why }, .. } => {
+            return Ok(vec![match why {
+                Why::FollowUp => Event::GivenBack { agent },
+                Why::Rule(rule) => Event::Assigned { agent, rule: Some(rule) },
+                Why::Chance => Event::Assigned { agent, rule: None },
+            }]);
+        }
         Command::ReleaseAssignee
             if !matches!(
                 conversation.status,
@@ -590,7 +600,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             | Event::PublicReplyQueued { .. }
             | Event::PublicReplySent { .. }
             | Event::PublicReplyFailed { .. } => {}
-            Event::Assigned { agent, .. } => conversation.assignee = Some(*agent),
+            Event::Assigned { agent, .. } | Event::GivenBack { agent } => conversation.assignee = Some(*agent),
             Event::Unassigned { .. } => conversation.assignee = None,
             Event::PriorityChanged { to, .. } => conversation.priority = *to,
             Event::LanguageChanged { to } => conversation.language = Some(*to),

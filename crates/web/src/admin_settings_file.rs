@@ -15,7 +15,7 @@ use domain::languages::Languages;
 use domain::limits;
 use domain::organisation::Organisation;
 use domain::pause::Pauses;
-use domain::routing::Routing;
+use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, SessionRule};
 use domain::settings_copy::SettingsCopy;
 use kb::settings_file::{self, FileError};
@@ -94,6 +94,7 @@ fn label(name: &str) -> String {
         "languages" => "org-languages",
         "time_zone" => "org-zone",
         "routing" => "settings-routing",
+        "follow_ups" => "settings-follow",
         "signatures" => "settings-signature",
         "everyday" => "settings-everyday",
         "reminders" => "settings-reminders",
@@ -161,6 +162,8 @@ fn values(tr: &i18n::Tr<'_>, copy: &SettingsCopy) -> Vec<(&'static str, String)>
     let signatures = copy.signatures.texts().map(|text| text.unwrap_or_default().to_owned());
     all.extend(["signature_fr", "signature_ar", "signature_en"].into_iter().zip(signatures));
     all.push(("routing", tr.msg(if copy.routing == Routing::On { "hub-routing-on" } else { "hub-routing-off" })));
+    let follow = if copy.follow_ups == FollowUps::SamePerson { "settings-follow-same" } else { "settings-follow-new" };
+    all.push(("follow_ups", tr.msg(follow)));
     all.extend(numbers(tr, &Everyday::FIELDS, copy.everyday.values()));
     all.extend(numbers(tr, &Reminders::FIELDS, copy.reminders.values()));
     all.extend(numbers(tr, &Pauses::FIELDS, copy.pauses.values()));

@@ -1022,6 +1022,7 @@ fn build(
         .route("/admin/sending", get(admin_sending::page).post(admin_sending::save))
         .route("/admin/settings/signature", post(admin_settings::save_signature))
         .route("/admin/settings/routing", post(admin_settings::save_routing))
+        .route("/admin/settings/follow-ups", post(admin_settings::save_follow_ups))
         .route("/admin/settings/reminders", post(admin_settings::save_reminders))
         .route("/admin/settings/pauses", post(admin_settings::save_pauses))
         .route("/admin/settings/bot-review", post(admin_settings::save_bot_review))

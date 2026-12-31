@@ -297,6 +297,9 @@ bdi { overflow-wrap: anywhere; }
 .liste-onglets a[aria-current] { background: var(--papier); box-shadow: inset 0 0 0 1px var(--trait-doux); color: var(--encre); font-weight: var(--gras-titre); }
 .liste-onglets .count { margin: 0; font-size: inherit; font-weight: inherit; }
 .liste-retard a { display: flex; align-items: center; gap: 6px; min-block-size: 32px; margin: 0 var(--u2) var(--u2); padding: 0 var(--u3); border-radius: var(--angle); background: var(--alerte-fond); color: var(--alerte); font-weight: var(--gras-nom); }
+/* Demandes d'un collègue absent (P1-T24) : à reprendre, sans l'alerte d'un retard. */
+.liste-absent a { display: flex; align-items: center; gap: 6px; min-block-size: 32px; margin: 0 var(--u2) var(--u2); padding: 0 var(--u3); border-radius: var(--angle); background: var(--trait-doux); color: var(--encre); font-weight: var(--gras-nom); }
+.absent { color: var(--encre-3); font-weight: var(--gras-texte); }
 /* Incidents en cours (P4-T4d) : une ligne, le détail au clic, au-dessus des demandes. */
 .incidents { flex: none; margin: 0 var(--u2) var(--u2); border-radius: var(--angle); background: var(--prudence-fond); color: var(--prudence); }
 .incidents > summary { display: flex; align-items: center; gap: 6px; min-block-size: 32px; padding: 0 var(--u3); font-weight: var(--gras-nom); list-style: none; }

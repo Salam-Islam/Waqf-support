@@ -570,6 +570,8 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 **[x] P1-T23d** : l'original d'un email mis en page tient dans la largeur du téléphone (en arabe, il paraissait vide) ; dans la bulle, chaque colonne d'un reçu garde son titre et sa valeur ensemble. Tests : AC-INBOX-16.
 **[x] P1-T23e** : « ••• » ouvre l'original à la place de la bulle, entier dans la zone de lecture (il s'ouvrait dessous, hors de l'écran) ; une longue adresse dans une cellule ou une ligne de code n'élargit plus l'email, coupé à droite. Tests : AC-INBOX-13, AC-INBOX-16.
 
+**[x] P1-T24 — Demandes d'un collègue absent, et suite d'une demande fermée** (ajoutée le 31 déc. 2026, issues 56 point 4 et 60 point 3) : l'absence d'un collègue se voit dans la liste, sur la demande et dans « Passer à » ; filtre « Un collègue absent » et ligne en tête de liste ; la suite d'une demande fermée revient à qui la suivait, au choix de l'organisation. Aucune demande ne change de main toute seule. Tests : AC-COLLAB-7, AC-INBOX-19.
+
 ---
 
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)

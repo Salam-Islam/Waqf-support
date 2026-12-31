@@ -192,6 +192,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::Assigned { agent, rule: Some(rule) } => {
             ("Assigned", json!({ "agent_id": agent.to_string(), "rule_id": rule.as_uuid().to_string() }))
         }
+        Event::GivenBack { agent } => ("Assigned", json!({ "agent_id": agent.to_string(), "follow_up": true })),
         Event::Unassigned { agent } => ("Unassigned", json!({ "agent_id": agent.to_string() })),
         Event::PriorityChanged { to, rule: None } => ("PriorityChanged", json!({ "priority": to.as_str() })),
         Event::PriorityChanged { to, rule: Some(rule) } => {
@@ -593,6 +594,7 @@ fn is_activity(event: &Event) -> bool {
         | Event::PublicReplyFailed { .. } => true,
         Event::InternalNoteAdded { .. }
         | Event::Assigned { .. }
+        | Event::GivenBack { .. }
         | Event::Unassigned { .. }
         | Event::Tagged { .. }
         | Event::Untagged { .. }
@@ -653,7 +655,7 @@ pub(crate) async fn write_change(
             .execute(&mut *tx)
             .await?;
         }
-        if let Event::Assigned { agent, .. } = event {
+        if let Event::Assigned { agent, .. } | Event::GivenBack { agent } = event {
             if !crate::agents::lock_assignable(tx, &agent.to_string()).await? {
                 return Err(RepoError::AssigneeUnavailable);
             }

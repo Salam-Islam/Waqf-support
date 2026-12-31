@@ -55,6 +55,30 @@ impl Routing {
     }
 }
 
+/// La suite d'une demande fermée revient à qui suivait celle-ci, s'il est présent, ou se donne comme une demande nouvelle
+/// (P1-T24, choix de l'organisation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowUps {
+    SamePerson,
+    AsNew,
+}
+
+impl FollowUps {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SamePerson => "same_person",
+            Self::AsNew => "as_new",
+        }
+    }
+
+    /// Valeur d'un formulaire ou du fichier des réglages : une des deux écritures exactes, rien d'autre.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::SamePerson, Self::AsNew].into_iter().find(|f| f.as_str() == text)
+    }
+}
+
 /// Le hasard d'une répartition : les 62 bits que PostgreSQL a tirés en créant l'identifiant de la demande (`uuidv7()`,
 /// RFC 9562, champ `rand_b`). Rien à tirer en plus ni à garder : même demande et mêmes présents, même choix, que l'on
 /// peut refaire après coup. L'expéditeur n'y peut rien : il ne choisit pas l'identifiant.
@@ -246,6 +270,9 @@ pub struct Arrival {
     pub tags: Vec<TagId>,
     /// Choisi par la personne sur le formulaire, ou par le bot.
     pub product: Option<CatalogueItemId>,
+    /// Qui suivait la demande fermée dont celle-ci est la suite, du même contact ; `None` aussi si l'organisation ne la lui
+    /// rend pas (`FollowUps::AsNew`).
+    pub before: Option<AgentId>,
 }
 
 /// Les agents assignables, présents ou en absence, et les membres des équipes.
@@ -255,11 +282,20 @@ pub struct Roster {
     pub members: Vec<(TeamId, AgentId)>,
 }
 
-/// L'agent choisi, et la règle qui l'a choisi (`None` : le hasard).
+/// Pourquoi la répartition a choisi cet agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    Chance,
+    Rule(RuleId),
+    /// Il suivait la demande fermée dont celle-ci est la suite.
+    FollowUp,
+}
+
+/// L'agent choisi, et pourquoi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Given {
     pub agent: AgentId,
-    pub rule: Option<RuleId>,
+    pub why: Why,
 }
 
 /// La priorité d'une nouvelle demande, et la règle qui la fixe.
@@ -357,16 +393,19 @@ pub fn rank(rules: &[Rule], arrival: &Arrival) -> Option<Ranked> {
     fitting.find_map(|r| Some(Ranked { priority: r.effect.priority()?, rule: r.id }))
 }
 
-/// À qui donner une nouvelle demande : la première règle qui convient (celles à revoir sont sautées), sinon le hasard
-/// entre les présents ; `None` si personne n'est présent.
+/// À qui donner une nouvelle demande : la personne qui suivait la demande fermée qu'elle suit, si elle est présente ; sinon la
+/// première règle qui convient (celles à revoir sont sautées), sinon le hasard entre les présents ; `None` si personne n'est présent.
 #[must_use]
 pub fn give(rules: &[Rule], arrival: &Arrival, roster: &Roster, draw: Draw) -> Option<Given> {
+    if let Some(agent) = arrival.before.filter(|agent| roster.agents.contains(&(*agent, Availability::Here))) {
+        return Some(Given { agent, why: Why::FollowUp });
+    }
     if let Some((rule, agent)) = matching(rules, arrival, roster).and_then(|r| Some((r.id, r.pick(roster, draw)?))) {
-        return Some(Given { agent, rule: Some(rule) });
+        return Some(Given { agent, why: Why::Rule(rule) });
     }
     // Le tirage des parts a pris le premier rang : la personne se tire dans ce qui reste, pas dans le même nombre.
     let (_, rest) = draw.split(100)?;
-    pick_assignee(&roster.present(), rest).map(|agent| Given { agent, rule: None })
+    pick_assignee(&roster.present(), rest).map(|agent| Given { agent, why: Why::Chance })
 }
 
 #[cfg(test)]
@@ -415,6 +454,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ac_p1_t24_follow_ups_have_two_exact_spellings() {
+        for choice in [FollowUps::SamePerson, FollowUps::AsNew] {
+            assert_eq!(FollowUps::parse(choice.as_str()), Some(choice));
+        }
+        assert_eq!((FollowUps::SamePerson.as_str(), FollowUps::AsNew.as_str()), ("same_person", "as_new"));
+        for text in ["", "Same_person", "on"] {
+            assert_eq!(FollowUps::parse(text), None, "{text}");
+        }
+    }
+
+    /// La suite d'une demande fermée revient à qui la suivait, avant toute règle ; en absence ou parti, elle est donnée comme une
+    /// demande nouvelle.
+    #[test]
+    fn ac_p1_t24_follow_up_returns_to_the_same_person_if_present() {
+        let ids = agents(3);
+        let [a, b, c] = ids[..] else { panic!("trois agents") };
+        let rules = [rule(1, Filters::default(), &[(Destination::Agent(b), 100)])];
+        let follow = Arrival { before: Some(c), ..arrival("fr", &[]) };
+        let mut roster = here(&ids);
+        assert!(draws(50).all(|d| give(&rules, &follow, &roster, d) == Some(Given { agent: c, why: Why::FollowUp })));
+        roster.agents[2].1 = Availability::Away;
+        let by_rule = Some(Given { agent: b, why: Why::Rule(rules[0].id) });
+        assert!(draws(50).all(|d| give(&rules, &follow, &roster, d) == by_rule), "en absence");
+        assert!(draws(50).all(|d| give(&rules, &follow, &here(&[a, b]), d) == by_rule), "compte parti");
+    }
+
     fn agents(n: usize) -> Vec<AgentId> {
         (1..=n).map(|i| AgentId::from_uuid(uuid::Uuid::from_u128(i as u128)).unwrap()).collect()
     }
@@ -427,7 +493,12 @@ mod tests {
 
     fn arrival(language: &str, tags: &[u128]) -> Arrival {
         let tags = tags.iter().map(|n| TagId::from_uuid(uuid::Uuid::from_u128(*n)).unwrap()).collect();
-        Arrival { language: Locale::parse(language).ok(), channel: Channel::Email, tags, product: None }
+        Arrival { language: Locale::parse(language).ok(), channel: Channel::Email, tags, product: None, before: None }
+    }
+
+    /// La règle qui a choisi l'agent.
+    fn by(given: &Given) -> Option<RuleId> {
+        if let Why::Rule(rule) = given.why { Some(rule) } else { None }
     }
 
     fn rule(n: u128, filters: Filters, shares: &[(Destination, u8)]) -> Rule {
@@ -461,7 +532,7 @@ mod tests {
             rule(3, tagged, &[(Destination::Agent(c), 100)]),
         ];
         for draw in draws(50) {
-            let given = |arrival| give(&rules, &arrival, &here(&ids), draw).map(|g| (g.agent, g.rule));
+            let given = |arrival| give(&rules, &arrival, &here(&ids), draw).map(|g| (g.agent, by(&g)));
             assert_eq!(given(arrival("ar", &[7])), Some((a, Some(rules[0].id))), "l'ordre décide");
             assert_eq!(given(arrival("fr", &[7])), Some((b, Some(rules[1].id))));
             assert_eq!(given(Arrival { channel: Channel::Widget, ..arrival("fr", &[7]) }).unwrap().1, None, "canal");
@@ -489,11 +560,11 @@ mod tests {
         let half = [rule(1, Filters::default(), &[(Destination::Agent(ids[0]), 50)])];
         let given: Vec<_> = draws(20_000).filter_map(|d| give(&half, &arrival("fr", &[]), &here(&ids), d)).collect();
         assert_eq!(given.len(), 20_000);
-        let by_rule = given.iter().filter(|g| g.rule.is_some()).count();
+        let by_rule = given.iter().filter(|g| by(g).is_some()).count();
         assert!((9_700..=10_300).contains(&by_rule), "{by_rule}");
-        assert!(given.iter().all(|g| g.rule.is_none() || g.agent == ids[0]));
+        assert!(given.iter().all(|g| by(g).is_none() || g.agent == ids[0]));
         for id in &ids {
-            let by_chance = given.iter().filter(|g| g.rule.is_none() && g.agent == *id).count();
+            let by_chance = given.iter().filter(|g| by(g).is_none() && g.agent == *id).count();
             assert!((2_300..=2_700).contains(&by_chance), "{by_chance}");
         }
     }
@@ -507,13 +578,13 @@ mod tests {
         let mut roster = here(&ids);
         roster.agents[0].1 = Availability::Away;
         let given: Vec<_> = draws(10_000).filter_map(|d| give(&rules, &arrival("fr", &[]), &roster, d)).collect();
-        assert!(given.iter().all(|g| g.rule.is_some()), "la règle a encore du monde");
+        assert!(given.iter().all(|g| by(g).is_some()), "la règle a encore du monde");
         let second = given.iter().filter(|g| g.agent == ids[1]).count();
         let third = given.iter().filter(|g| g.agent == ids[2]).count();
         assert!((4_700..=5_300).contains(&second) && second + third == 10_000, "{second} {third}");
         roster.agents[1].1 = Availability::Away;
         roster.agents[2].1 = Availability::Away;
-        let last = Some(Given { agent: ids[3], rule: None });
+        let last = Some(Given { agent: ids[3], why: Why::Chance });
         assert!(draws(50).all(|d| give(&rules, &arrival("fr", &[]), &roster, d) == last), "sinon, le hasard");
     }
 
@@ -526,7 +597,7 @@ mod tests {
         roster.agents[2].1 = Availability::Away;
         let rules = [rule(1, Filters::default(), &[(Destination::Team(team(1)), 100)])];
         let mut seen: Vec<_> = draws(100).map(|d| give(&rules, &arrival("fr", &[]), &roster, d).unwrap()).collect();
-        assert!(seen.iter().all(|g| g.rule == Some(rules[0].id)));
+        assert!(seen.iter().all(|g| g.why == Why::Rule(rules[0].id)));
         seen.sort_by_key(|g| g.agent);
         seen.dedup();
         assert_eq!(seen.iter().map(|g| g.agent).collect::<Vec<_>>(), ids[..2]);
@@ -546,7 +617,7 @@ mod tests {
         for broken in [archived, left, nobody] {
             assert!(broken.needs_review(&roster));
             let given = give(&[broken, next.clone()], &arrival("fr", &[]), &roster, Draw(3));
-            assert_eq!(given, Some(Given { agent: b, rule: Some(next.id) }));
+            assert_eq!(given, Some(Given { agent: b, why: Why::Rule(next.id) }));
         }
         let mut away = roster.clone();
         away.agents[1].1 = Availability::Away;
@@ -594,15 +665,15 @@ mod tests {
         let given = rule(2, Filters::default(), &[(Destination::Agent(b), 100)]);
         let rules = [urgent.clone(), given.clone()];
         let asked = arrival("fr", &[]);
-        assert_eq!(give(&rules, &asked, &roster, Draw(3)), Some(Given { agent: b, rule: Some(given.id) }));
-        assert_eq!(give(&rules[..1], &asked, &roster, Draw(3)).unwrap().rule, None, "au hasard");
+        assert_eq!(give(&rules, &asked, &roster, Draw(3)), Some(Given { agent: b, why: Why::Rule(given.id) }));
+        assert_eq!(give(&rules[..1], &asked, &roster, Draw(3)).unwrap().why, Why::Chance);
         assert!(!urgent.needs_review(&roster) && !urgent.leaves_a_rest() && !urgent.has_present(&roster));
         // Plus personne pour la recevoir : à revoir, mais sa priorité joue encore.
         let lost = Shares::new(vec![Share { to: Destination::Agent(gone), percent: 50 }]).unwrap();
         let both = Rule { effect: Effect::Both(lost, Priority::High), ..given.clone() };
         assert!(both.needs_review(&roster) && both.leaves_a_rest());
         assert_eq!(rank(std::slice::from_ref(&both), &asked), Some(Ranked { priority: Priority::High, rule: both.id }));
-        assert_eq!(give(&[both], &asked, &roster, Draw(3)).unwrap().rule, None);
+        assert_eq!(give(&[both], &asked, &roster, Draw(3)).unwrap().why, Why::Chance);
     }
 
     #[test]

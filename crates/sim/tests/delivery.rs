@@ -2,7 +2,7 @@
 
 use domain::authz::{can_assign, can_reply};
 use domain::conversation::ConversationStatus;
-use domain::decide::{Command, State, decide};
+use domain::decide::{Command, Event, State, decide};
 use domain::ports::SendFailure;
 use domain::reply::CancelWindow;
 use domain::role::Role;
@@ -606,5 +606,29 @@ async fn ac_p2_t1_memory_contact_message_reopens() -> TestResult {
     let next = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c7")?;
     assert_eq!(closed.ingest(EmailKey(7), Some(first), next, None, late)?, Ingested::Opened(next));
     assert_eq!(closed.load(next).await?.ok_or("absente")?.language().copied(), french);
+    Ok(())
+}
+
+/// P1-T24 : comme `store::routing`, la suite d'une demande fermée revient à qui la suivait s'il est présent, sinon au hasard.
+#[tokio::test]
+async fn ac_p1_t24_sim_follow_up_given_back() -> TestResult {
+    for (present, given) in [
+        (vec![agent(1)?, agent(2)?], Event::GivenBack { agent: agent(2)? }),
+        (vec![agent(1)?], Event::Assigned { agent: agent(1)?, rule: None }),
+    ] {
+        let repo = repo()?;
+        assign(&repo, 1).await?;
+        let cap = can_assign(&active_principal(agent(1)?, Role::Agent)?)?;
+        let delays = AutoDelays::default();
+        for (command, secs) in [(Command::Resolve { cap }, 2), (Command::AutoClose { delays }, 60 * DAY)] {
+            let decided = decide(&state(&repo).await?, command, at(secs)?)?;
+            repo.commit(Change { decided: &decided, now: at(secs)?, outbox: &[], audit: None }).await?;
+        }
+        repo.set_present(present);
+        let next = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000c2")?;
+        repo.ingest(EmailKey(2), Some(demand()?), next, None, at(61 * DAY)?)?;
+        let events = repo.events_of(next);
+        assert!(events.iter().any(|(event, _)| *event == given), "{events:?}");
+    }
     Ok(())
 }

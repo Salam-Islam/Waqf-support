@@ -883,6 +883,7 @@ CREATE TABLE service_settings (
   links_version      bigint NOT NULL DEFAULT 0,
   allowed_links      text[],                         -- « hôte/début-de-chemin », 50 au plus ; NULL avec la version 0
   routing_on         boolean NOT NULL DEFAULT true,  -- répartition des nouvelles demandes (migration 0121, P1-T13d)
+  follow_up_same_person boolean NOT NULL DEFAULT true, -- la suite d'une demande fermée revient à qui la suivait (0198, P1-T24)
   -- Association (migration 0122, P2-T34), imprimée dans la politique publique ; entière ou NULL, avec sa propre version.
   -- Domaine `organisation_line` : 1 à 120 caractères, une ligne, mêmes refus que `signature_text`. Journal : jamais le texte.
   org_version        bigint NOT NULL DEFAULT 0,

@@ -11,7 +11,7 @@ use domain::languages::Languages;
 use domain::limits;
 use domain::organisation::{Organisation, Typed};
 use domain::pause::Pauses;
-use domain::routing::Routing;
+use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{Everyday, Field, Lasting, Reminders, SessionRule, SettingError};
 use domain::settings_copy::SettingsCopy;
 use domain::signature::Signatures;
@@ -112,6 +112,7 @@ struct File {
     organisation: Option<OrganisationFile>,
     signatures: Option<Pairs<String>>,
     routing: Option<String>,
+    follow_ups: Option<String>,
     everyday: Option<Pairs<i64>>,
     reminders: Option<Pairs<i64>>,
     pauses: Option<Pairs<i64>>,
@@ -204,6 +205,7 @@ pub fn write(copy: &SettingsCopy) -> Result<String, FileError> {
             signatures.map(|((lang, _), text)| (lang.to_owned(), text.unwrap_or_default().to_owned())).collect(),
         )),
         routing: Some(copy.routing.as_str().to_owned()),
+        follow_ups: Some(copy.follow_ups.as_str().to_owned()),
         everyday: numbers(&Everyday::FIELDS, &copy.everyday.values()),
         reminders: numbers(&Reminders::FIELDS, &copy.reminders.values()),
         pauses: numbers(&Pauses::FIELDS, &copy.pauses.values()),
@@ -267,6 +269,10 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
         Some(state) => Routing::parse(&state).ok_or_else(refused("routing"))?,
         None => now.routing,
     };
+    let follow_ups = match file.follow_ups {
+        Some(choice) => FollowUps::parse(&choice).ok_or_else(refused("follow_ups"))?,
+        None => now.follow_ups,
+    };
     let everyday = counts("everyday", &Everyday::FIELDS, now.everyday.values(), file.everyday)?;
     let reminders = counts("reminders", &Reminders::FIELDS, now.reminders.values(), file.reminders)?;
     let pauses = counts("pauses", &Pauses::FIELDS, now.pauses.values(), file.pauses)?;
@@ -280,6 +286,7 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
         organisation: file.organisation.map(organisation).transpose()?.or_else(|| now.organisation.clone()),
         signatures: signatures(&now.signatures, file.signatures)?,
         routing,
+        follow_ups,
         everyday: Everyday::from_values(everyday)?,
         reminders: Reminders::from_values(reminders)?,
         pauses: Pauses::from_values(pauses)?,

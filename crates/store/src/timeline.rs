@@ -17,6 +17,8 @@ pub enum Actor {
 pub enum Change {
     /// Agent, et nom de la règle de répartition qui l'a choisi.
     Assigned(String, Option<String>),
+    /// La suite d'une demande fermée, rendue à qui la suivait (P1-T24).
+    GivenBack(String),
     Unassigned(String),
     Tagged(TagId),
     Untagged(TagId),
@@ -60,6 +62,7 @@ struct Row {
     priority: Option<String>,
     language: Option<String>,
     linked: bool,
+    follow_up: bool,
     chosen: bool,
     item: Option<(String, String, String)>,
     status: Option<String>,
@@ -82,7 +85,7 @@ pub(crate) async fn read(
                 (extract(epoch FROM e.at) * 1000000)::bigint AS at_us, e.type AS kind, e.actor_kind,
                 a.display_name AS actor_name, t.display_name AS agent_name, r.name AS rule_name, e.payload->>'tag_id' AS tag_id,
                 e.payload->>'priority' AS priority, e.payload->>'language' AS language,
-                e.payload->>'bulletin_id' IS NOT NULL AS linked,
+                e.payload->>'bulletin_id' IS NOT NULL AS linked, e.payload->>'follow_up' IS NOT NULL AS follow_up,
                 e.payload->>'item_id' IS NOT NULL AS chosen,
                 CASE WHEN i.id IS NOT NULL THEN ROW(i.label_fr, i.label_ar, i.label_en) END AS item,
                 CASE WHEN e.payload->>'status' = 'open'
@@ -128,6 +131,7 @@ fn event(row: Row) -> Option<TimelineEvent> {
     };
     let tag = || TagId::parse(row.tag_id.as_deref()?).ok();
     let change = match row.kind.as_str() {
+        "Assigned" if row.follow_up => Change::GivenBack(row.agent_name?),
         "Assigned" => Change::Assigned(row.agent_name?, row.rule_name),
         "Unassigned" => Change::Unassigned(row.agent_name?),
         "Tagged" => Change::Tagged(tag()?),

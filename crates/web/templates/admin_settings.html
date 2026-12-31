@@ -24,6 +24,14 @@
 <input type="hidden" name="routing" value="{% if on %}off{% else %}on{% endif %}">
 <p><button class="button-neutral">{% if on %}{{ tr.msg("settings-routing-stop") }}{% else %}{{ tr.msg("settings-routing-start") }}{% endif %}</button></p>
 </form>
+<h3 id="suites">{{ tr.msg("settings-follow") }}</h3>
+{%- let same = follow_ups == domain::routing::FollowUps::SamePerson %}
+<p>{% if same %}{{ tr.msg("settings-follow-same") }}{% else %}{{ tr.msg("settings-follow-new") }}{% endif %}</p>
+<p class="hint">{{ tr.msg("settings-follow-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/follow-ups" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="follow_ups" value="{% if same %}as_new{% else %}same_person{% endif %}">
+<p><button class="button-neutral">{% if same %}{{ tr.msg("settings-follow-stop") }}{% else %}{{ tr.msg("settings-follow-start") }}{% endif %}</button></p>
+</form>
 <p><a href="/admin/routing">{{ tr.msg("routing-teams-link") }}</a></p>
 <h2>{{ tr.msg("settings-everyday") }}</h2>
 <form class="reglages-form" hx-post="/admin/settings" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
