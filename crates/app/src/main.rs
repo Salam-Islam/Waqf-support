@@ -967,9 +967,8 @@ async fn send_replies(
                 timed.failed(handled);
             }
         }
-        if off() {
-            verdict.clear();
-        } else if let Err(error) = verdict.refresh(&pool).await {
+        // « Rien » aux personnes : les annonces partent encore, leur boîte reste surveillée (P2-T40a6).
+        if let Err(error) = verdict.refresh(&pool, live.outgoing().sending).await {
             tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
         }
     })

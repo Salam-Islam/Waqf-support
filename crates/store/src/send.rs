@@ -8,6 +8,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget
 use domain::authz::CanRecordSend;
 use domain::decide::{Command, State, decide};
 use domain::limits;
+use domain::outgoing::Sending;
 use domain::ports::RawSha256;
 use domain::signature::Signatures;
 use domain::timestamp::Timestamp;
@@ -474,16 +475,26 @@ pub async fn finish_failed(
 
 /// Une réponse attend-elle parce que sa boîte est inutilisable (identifiants ou chiffrement refusés, deux fois au moins :
 /// un refus isolé n'alerte pas) ou son serveur en panne (quatre essais au moins, soit une vingtaine de minutes : une
-/// coupure brève se répare seule) ? Une annonce ou un accusé au mot de passe refusé compte aussi : il essaie pour toute la boîte. Lu
-/// par la surveillance.
-pub async fn blocked_by_mailbox(pool: &PgPool) -> Result<bool, RepoError> {
+/// coupure brève se répare seule) ? Une annonce ou un accusé au mot de passe refusé compte aussi : il essaie pour toute la boîte. Une
+/// annonce refusée définitivement (P2-T40a6) compte si elle l'est encore une heure après sa mise en file et que rien d'autre
+/// n'est parti de sa boîte depuis l'heure d'avant ce refus : l'expéditeur est sans doute refusé. Avec `Sending::Off`, les annonces
+/// partent encore : elles seules comptent, une réponse qui attend n'est pas en panne. Lu par la surveillance.
+pub async fn blocked_by_mailbox(pool: &PgPool, sending: Sending) -> Result<bool, RepoError> {
     let blocked = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM outbox WHERE sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL
+        "SELECT EXISTS (SELECT 1 FROM outbox o WHERE sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL AND ($3 OR kind = 'notify_agent')
                         AND (kind IN ('send_email', 'ack_email', 'notify_agent') AND attempts >= 2 AND send_error ~ $1
                              OR kind = 'send_email' AND attempts >= 2 AND send_error = 'tls'
-                             OR kind = 'send_email' AND attempts >= 4 AND send_error IN ('network', 'smtp_transient:421')))",
+                             OR kind = 'send_email' AND attempts >= 4 AND send_error IN ('network', 'smtp_transient:421')
+                             OR kind = 'notify_agent' AND starts_with(send_error, 'smtp_permanent')
+                                AND created_at <= next_attempt_at - 2 * $2::bigint * interval '1 second'
+                                AND NOT EXISTS (SELECT 1 FROM outbox s LEFT JOIN messages m ON m.id = s.message_id LEFT JOIN conversations c ON c.id = m.conversation_id
+                                    WHERE s.sent_at > o.next_attempt_at - 2 * $2::bigint * interval '1 second'
+                                      AND (s.kind = 'notify_agent' OR (s.kind IN ('send_email', 'ack_email')
+                                           AND c.mailbox_id = (SELECT id FROM mailboxes WHERE enabled ORDER BY id LIMIT 1))))))",
     )
-    .bind(AUTH_REFUSED);
+    .bind(AUTH_REFUSED)
+    .bind(i64::try_from(limits::NOTICE_REFUSED_RETRY.as_secs()).map_err(|_| RepoError::Corrupt)?)
+    .bind(sending != Sending::Off);
     Ok(blocked.fetch_one(pool).await?)
 }
 

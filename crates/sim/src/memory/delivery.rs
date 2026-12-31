@@ -23,6 +23,9 @@ pub struct Outboxed {
     pub delivery: Delivery,
     /// Son dernier essai a trouvé le mot de passe de la boîte refusé.
     pub refused: Option<Refused>,
+    /// Son dernier essai a été refusé définitivement (5xx), à cette heure (annonce gardée, P2-T40a6).
+    pub rejected_at: Option<Timestamp>,
+    pub sent_at: Option<Timestamp>,
 }
 
 /// Mot de passe refusé : essais comptés sur la ligne, et l'heure du prochain (que toute la boîte attend).
@@ -153,6 +156,19 @@ fn after_failure(item: &Outboxed, attempts: u32, failure: SendFailure, now: Time
     // La ligne attend encore : un essai lui est rendu pour rester réservable.
     let attempts = limits::OUTBOX_MAX_ATTEMPTS.saturating_sub(1);
     Ok(if held { Delivery::Queued { attempts, not_before: after(now, last)? } } else { dead })
+}
+
+/// Annonce refusée définitivement : elle attend `NOTICE_REFUSED_RETRY`, car le refus peut viser l'expéditeur. `works` : la
+/// boîte a envoyé autre chose depuis le refus précédent (`None` : pas de refus juste avant). Seul ce cas compte, et le dernier
+/// compté la clôt (P2-T40a6).
+fn after_rejection(attempts: u32, works: Option<bool>, now: Timestamp) -> Result<Delivery, RepoError> {
+    let attempts = match works {
+        Some(true) if attempts >= limits::OUTBOX_MAX_ATTEMPTS => return Ok(Delivery::Dead(DeadReason::Permanent)),
+        Some(true) => attempts,
+        Some(false) => attempts.saturating_sub(1),
+        None => 0,
+    };
+    Ok(Delivery::Queued { attempts, not_before: after(now, limits::NOTICE_REFUSED_RETRY.as_secs())? })
 }
 
 /// Mot de passe refusé après `attempts` essais de cette ligne et `others` d'une autre de la boîte : le barème compte pour
@@ -339,8 +355,14 @@ impl MemoryRepo {
                     && matches!(o.delivery, Delivery::Claimed { attempts, .. } if attempts == claim.attempts)
             });
             let others = tables.refusal(Some(&claim.key), now).map_or(0, |(tries, _)| tries);
+            let since = held.and_then(|index| tables.outbox.get(index)?.rejected_at);
+            let works = since.map(|since| tables.outbox.iter().any(|o| o.sent_at.is_some_and(|at| at > since)));
             let Some(item) = held.and_then(|index| tables.outbox.get_mut(index)) else { return Ok(false) };
+            let rejected = item.kind == OutboxKind::NotifyAgent && matches!(result, Err(SendFailure::Permanent { .. }));
+            item.rejected_at = rejected.then_some(now);
+            item.sent_at = result.is_ok().then_some(now);
             (item.delivery, item.refused) = match result {
+                Err(_) if rejected => (after_rejection(claim.attempts, works, now)?, None),
                 Ok(()) => (Delivery::Sent, None),
                 Err(SendFailure::Auth { .. }) => after_refusal(item, claim.attempts, others, now)?,
                 Err(failure) => (after_failure(item, claim.attempts, failure, now)?, None),

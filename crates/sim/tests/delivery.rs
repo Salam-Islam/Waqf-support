@@ -325,6 +325,52 @@ async fn ac_p2_t1_memory_notice_outlives_temporary_refusals() -> TestResult {
     Ok(())
 }
 
+/// Un refus définitif ne clôt pas une annonce tant que rien d'autre ne part de la boîte ; sinon, au cinquième compté (P2-T40a6).
+#[tokio::test]
+async fn ac_p2_t40_memory_refused_notice_waits_until_others_leave() -> TestResult {
+    let repo = repo()?;
+    assign(&repo, 0).await?;
+    let refusal = Err(SendFailure::Permanent { code: Some(550) });
+    let mut hour = 0;
+    // Une réponse part entre deux refus, ou non ; le compte après le refus suivant.
+    for (n, attempts) in [(None, 0), (Some(1), 1), (None, 1), (Some(2), 2), (Some(3), 3), (Some(4), 4)] {
+        let secs = hour * 3_600;
+        if let Some(n) = n {
+            reply(&repo, n, secs - 1_000).await?;
+            repo.finish(&claim(&repo, OutboxKind::SendEmail, secs - 900)?, Ok(()), at(secs - 900)?)?;
+        }
+        let notice = claim(&repo, OutboxKind::NotifyAgent, secs)?;
+        repo.finish(&notice, refusal, at(secs)?)?;
+        let row = rows(&repo).into_iter().find(|o| o.key == notice.key).map(|o| o.delivery);
+        assert_eq!(row, Some(Delivery::Queued { attempts, not_before: at(secs + 3_600)? }), "heure {hour}");
+        hour += 1;
+    }
+    let secs = hour * 3_600;
+    reply(&repo, 5, secs - 1_000).await?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, secs - 900)?, Ok(()), at(secs - 900)?)?;
+    let notice = claim(&repo, OutboxKind::NotifyAgent, secs)?;
+    repo.finish(&notice, refusal, at(secs)?)?;
+    let row = rows(&repo).into_iter().find(|o| o.key == notice.key).map(|o| o.delivery);
+    assert_eq!(row, Some(Delivery::Dead(DeadReason::Permanent)));
+    Ok(())
+}
+
+/// Un email parti à l'instant même du refus précédent ne prouve rien : il est peut-être parti juste avant lui (P2-T40a6).
+#[tokio::test]
+async fn ac_p2_t40_memory_email_sent_with_the_refusal_is_no_proof() -> TestResult {
+    let repo = repo()?;
+    assign(&repo, 0).await?;
+    reply(&repo, 1, 0).await?;
+    let refusal = Err(SendFailure::Permanent { code: Some(550) });
+    let notice = claim(&repo, OutboxKind::NotifyAgent, 60)?;
+    repo.finish(&claim(&repo, OutboxKind::SendEmail, 60)?, Ok(()), at(60)?)?;
+    repo.finish(&notice, refusal, at(60)?)?;
+    repo.finish(&claim(&repo, OutboxKind::NotifyAgent, 3_660)?, refusal, at(3_660)?)?;
+    let row = rows(&repo).into_iter().find(|o| o.key == notice.key).map(|o| o.delivery);
+    assert_eq!(row, Some(Delivery::Queued { attempts: 0, not_before: at(7_260)? }));
+    Ok(())
+}
+
 /// Mot de passe refusé : une réponse essaie pour toute la boîte, les autres attendent son heure puis son issue, et elle
 /// passe devant. Les annonces attendent aussi.
 #[tokio::test]
