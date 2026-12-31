@@ -256,6 +256,10 @@ compose run --rm migrate </dev/null || undo "migrations en échec"
 echo "== 4/4 Redémarrage"
 start || undo "l'application ne répond pas sur la base restaurée"
 trap - EXIT
+# Lignes d'audit relevées par restore-check.sh avant la restauration : la base restaurée ne les a pas toutes, et l'exercice du dimanche
+# crierait au journal tronqué chaque semaine. Relevé mis de côté, pas effacé ; il repart de cette base.
+[[ ! -e $BACKUPS/audit-heads.log ]] || as_deploy mv "$BACKUPS/audit-heads.log" "$BACKUPS/audit-heads.avant-$(date -u +%Y%m%dT%H%M%SZ).log" ||
+	echo "waqf restore : mettre de côté $BACKUPS/audit-heads.log, sinon l'exercice du dimanche échouera" >&2
 drop "$BEFORE" || echo "waqf restore : ancienne base $BEFORE pas supprimée, elle prend de la place" >&2
 for name in "${kept[@]}"; do rm -f -- "${WAQF_SECRETS:?}/${name:?}.avant"; done
 cat <<TXT
