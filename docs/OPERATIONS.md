@@ -31,6 +31,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
    docker compose pull app
    backup.sh --before-migration          # dès qu'une base existe : démarrée puis sauvegardée juste avant la migration (échec = livraison refusée, rien n'est migré)
    docker compose run --rm migrate       # en `migrator` ; migrations « expand » uniquement, compatibles avec l'ancienne version
+   docker compose run --rm read-only-role   # mot de passe du rôle de lecture seule (P2-T54j) ; échec = version en service inchangée
    docker compose up --detach --wait app caddy render
    tests de fumée (30 essais) : /readyz lu dans le conteneur Caddy sur le réseau interne (jamais public : Caddy répond 404),
    puis /healthz par le Caddy local en TLS ; digest noté ensuite dans $WAQF_STATE/current-digest
@@ -269,7 +270,7 @@ La pile (`deploy/stack/compose.yaml`, P0-T9b2) :
   3. Si le fournisseur ne remet pas dans la boîte de réception un email qu'une boîte s'envoie à elle-même, le canari reste perdu : décocher la case et le noter (le canari ne convient pas à ce fournisseur tel quel).
   4. Éteindre : décocher la case. Les sondes déjà parties et revenues après l'extinction sont reconnues pendant 24 h, puis deviendraient des demandes ordinaires.
 
-- **Chiffres de l'équipe** (`/reports` et `/reports/csv`, P2-T6b) : lus avec le rôle de lecture seule `app_ro`, sur toute installation (P2-T54j). `setup-server.sh` crée son secret `db_ro_password` ; à chaque livraison, `deploy.sh` lance la commande ponctuelle `read-only-role`, qui donne ce mot de passe au rôle (ni affiché, ni passé en argument), puis démarre `app`. Un serveur préparé avant ce secret (15 décembre 2026) : `release.sh` s'arrête avant toute écriture et demande de relancer `setup-server.sh`. Après un changement du secret, en root : `sudo -u deploy -H /srv/waqf/stack/waqf-compose run --rm read-only-role`, puis `… restart app`.
+- **Chiffres de l'équipe** (`/reports` et `/reports/csv`, P2-T6b) : lus avec le rôle de lecture seule `app_ro`, sur toute installation (P2-T54j). `setup-server.sh` crée son secret `db_ro_password` ; à chaque livraison, `deploy.sh` lance la commande ponctuelle `read-only-role`, qui donne ce mot de passe au rôle (ni affiché, ni passé en argument), puis démarre `app`. Un serveur préparé avant ce secret (15 décembre 2026) : `release.sh` et `rename-stack.sh` le créent s'il manque ; avec `deploy.sh` seul, relancer d'abord `setup-server.sh`. Après un changement du secret, en root : `sudo -u deploy -H /srv/waqf/stack/waqf-compose run --rm read-only-role`, puis `… restart app`.
 - **Activer l'empreinte quotidienne de l'audit** (`audit_anchor_to`, P2-T18) : une fois l'envoi d'une boîte vérifié. Chaque jour, la boîte du support envoie à l'adresse réglée un email « Empreinte d'audit, ligne N » qui porte le numéro et l'empreinte de la dernière ligne du journal d'audit, rien d'autre.
   1. Livrer d'abord une image qui connaît ce réglage (P2-T18b ou plus récente) : une image plus ancienne refuse de démarrer avec une ligne qu'elle ne connaît pas, et le retour arrière y reviendrait.
   2. Rien à préparer pour la lecture du journal : le rôle `app_ro` a déjà son mot de passe (point précédent).

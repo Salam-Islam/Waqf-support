@@ -108,6 +108,13 @@ impl Sandbox {
         for (tool, body) in tools {
             script(&this.0.join("bin").join(tool), &format!("echo \"{tool} home=$HOME $*\" >> '{log}'\n{body}"))?;
         }
+        // Le groupe des secrets n'existe pas ici : ce geste est noté seulement, les autres sont les vrais.
+        script(
+            &this.0.join("bin/chown"),
+            &format!(
+                "case \"$1\" in root:*) echo \"chown $1\" >> '{log}'; [ -z \"${{FAKE_CHOWN_FAIL:-}}\" ];; *) exec /usr/bin/chown \"$@\";; esac"
+            ),
+        )?;
         Ok(this)
     }
 
@@ -386,14 +393,33 @@ fn ac_p2_t50_release_asks_for_the_rename_first() -> TestResult {
     Ok(())
 }
 
-/// P2-T54j : la pile exige le secret du rôle de lecture. Un serveur préparé avant lui l'apprend avant toute écriture.
+/// P2-T54j : la pile exige le secret du rôle de lecture. Un serveur préparé avant lui le reçoit avant la livraison, sans que
+/// sa valeur s'affiche ; un secret présent n'est jamais remplacé ; s'il ne peut pas être créé, rien n'est livré.
 #[test]
-fn ac_p2_t54_release_refuses_without_the_read_only_secret() -> TestResult {
+fn ac_p2_t54_release_creates_the_missing_read_only_secret() -> TestResult {
+    let sandbox = Sandbox::new("read-secret")?;
+    let secret = sandbox.0.join("server/srv/waqf/secrets/db_ro_password");
+    assert!(sandbox.run(&[])?.status.success());
+    assert_eq!(fs::read_to_string(&secret)?, "ab".repeat(32), "secret présent gardé");
+
     let sandbox = Sandbox::new("no-read-secret")?;
-    fs::remove_file(sandbox.0.join("server/srv/waqf/secrets/db_ro_password"))?;
-    let out = sandbox.run(&[])?;
-    assert!(!out.status.success() && text(&out).contains("setup-server.sh"), "{}", text(&out));
+    let secret = sandbox.0.join("server/srv/waqf/secrets/db_ro_password");
+    fs::remove_file(&secret)?;
+    let out = sandbox.run(&[("FAKE_CHOWN_FAIL", "1")])?;
+    assert!(!out.status.success() && text(&out).contains("impossible à créer"), "{}", text(&out));
+    assert!(!secret.exists() && !sandbox.calls().contains("deploy.sh"), "{}", sandbox.calls());
     assert_eq!(sandbox.compose()?, "ancien\n");
-    assert!(sandbox.copies()?.is_empty() && !sandbox.calls().contains("deploy.sh"), "{}", sandbox.calls());
+
+    let sandbox = Sandbox::new("new-read-secret")?;
+    let secret = sandbox.0.join("server/srv/waqf/secrets/db_ro_password");
+    fs::remove_file(&secret)?;
+    let out = sandbox.run(&[])?;
+    assert!(out.status.success(), "{}", text(&out));
+    let value = fs::read_to_string(&secret)?;
+    assert!(value.len() == 64 && value.chars().all(|c| c.is_ascii_hexdigit()), "forme attendue par app-ro.sh");
+    assert_eq!(fs::metadata(&secret)?.permissions().mode() & 0o777, 0o440);
+    assert!(!text(&out).contains(&value) && !sandbox.calls().contains(&value), "jamais affiché");
+    let calls = sandbox.calls();
+    assert!(calls.contains("chown root:waqf-secrets\n") && calls.contains("deploy.sh "), "{calls}");
     Ok(())
 }

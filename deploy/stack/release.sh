@@ -6,7 +6,7 @@
 # Le nom du dossier de l'archive donne le commit ; la signature de l'image doit porter ce même commit, vérifié avant toute
 # écriture : les fichiers et l'image viennent donc de la même version.
 # Une seule sauvegarde : celle que deploy.sh fait juste avant la migration, sans laquelle rien n'est migré.
-# Jamais touchés : waqf.env, config.local.toml, secrets, pare-feu, unités systemd (une différence est signalée).
+# Jamais touchés : waqf.env, config.local.toml, secrets présents, pare-feu, unités systemd (une différence est signalée).
 # Arrêt au premier écart. Codes : 0 livré et contrôlé ; 1 pas livré ; 2 livré, mais un contrôle a échoué.
 # WAQF_PREFIX (tests seulement) : dossier mis devant les chemins du serveur.
 set -euo pipefail
@@ -74,9 +74,6 @@ flock --nonblock 8 || die "une autre livraison est en cours"
 [[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest illisible"
 previous=$(<"$STATE/current-digest")
 systemctl is-active --quiet waqf-egress.service || die "filtre de sortie inactif (waqf-egress.service)"
-# Exigé par la pile depuis P2-T54j ; un serveur préparé avant ce secret ne l'a pas.
-[[ -s ${WAQF_SECRETS:?dossier WAQF_SECRETS exigé (waqf.env)}/db_ro_password ]] ||
-	die "secret db_ro_password absent : lancer d'abord « sudo bash $HERE/setup-server.sh » (OPERATIONS §2), puis cette commande"
 free=$(df --output=avail -k "$TARGET" | tail -1)
 ((free >= MIN_FREE_KIB)) || die "moins de 2 Gio libres sur le disque"
 cd "$TARGET"
@@ -108,6 +105,16 @@ if [[ -f $HERE/../../docs/VERSIONS.md ]]; then install -m 644 "$HERE/../../docs/
 if [[ -f $HOOK ]] && ! bash "$HOOK" "$TARGET" >/dev/null; then
 	cp -a "$copy/." "$TARGET/"
 	die "raccord des sites voisins en échec : fichiers d'avant remis, rien n'est redémarré"
+fi
+# Exigé par la pile (P2-T54j). Un serveur préparé avant ce secret ne l'a pas : créé ici, comme setup-server.sh ; jamais remplacé.
+ro=${WAQF_SECRETS:?dossier WAQF_SECRETS exigé (waqf.env)}/db_ro_password
+if [[ ! -s $ro ]]; then
+	{ (umask 077 && openssl rand -hex 32 | tr -d '\n' >"$ro.nouveau") && chown root:waqf-secrets "$ro.nouveau" &&
+		chmod 0440 "$ro.nouveau" && mv -f "$ro.nouveau" "$ro"; } || {
+		cp -a "$copy/." "$TARGET/"
+		die "secret $ro impossible à créer : fichiers d'avant remis, rien n'est redémarré"
+	}
+	echo "   secret db_ro_password créé (rôle de lecture seule)"
 fi
 changed=$(diff -rq "$copy" "$TARGET" || true)
 echo "${changed:-   aucun fichier changé}"

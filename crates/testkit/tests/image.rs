@@ -427,7 +427,7 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     let no_password = ["exec", "-T", "postgres", "psql", "-h", "/run/waqf-pg", "-U", "app_rw", "-d", "waqf"];
     let refused = stack.compose(&[&no_password[..], &["-w", "-c", "SELECT 1"]].concat())?;
     assert!(!refused.status.success(), "connexion sans mot de passe acceptée");
-    // P2-T54j : le rôle de lecture entre avec son mot de passe et n'écrit rien ; l'application sert donc les chiffres.
+    // P2-T54j : le rôle de lecture entre avec son mot de passe et n'écrit rien ; l'application a le même secret.
     let as_reader = |sql: &str| {
         let command = format!(
             "PGPASSWORD={} exec psql -h /run/waqf-pg -U app_ro -d waqf -XqAt -v ON_ERROR_STOP=1 -c \"$1\"",
