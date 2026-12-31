@@ -1287,6 +1287,7 @@ track-disown-help = Si ce n'est pas vous, la demande est mise de côté et ce li
 track-confirmed = C'est confirmé. Nous répondrons à votre adresse email, et ici.
 track-waiting = C'est à nous de répondre. Notre réponse arrivera par email, et ici.
 track-answered = Nous vous avons répondu.
+track-resolved = Pour nous, c'est réglé. Si ce n'est pas le cas, écrivez-nous ici.
 track-reply = Ajouter un message
 track-answer = Répondre à l'équipe
 track-send = Envoyer

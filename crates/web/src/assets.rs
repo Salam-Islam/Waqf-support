@@ -178,7 +178,7 @@ pub(crate) const REQUEST_STYLESHEET: Asset = Asset {
 /// Écrans du bot, page publique et aperçu de l'équipe : en plus de la feuille des pages publiques, qui a les jetons.
 pub(crate) const JOURNEY_STYLESHEET: Asset = Asset {
     name: "waqf-bot.css",
-    integrity: "sha384-aNllRNnWo0ttcFJQdxYbmPLz0JsBOQmttFx+IxxJ9tBQtZUF1KpZ94wp7feYJ+Du",
+    integrity: "sha384-Xm2594cg8fsqh/k2TfFQ4dfOLezBE1GjGnyR88j+sTFik5Tw1sUHGQoqHp5E5BPP",
     body: include_bytes!("../static/waqf-bot.css"),
 };
 

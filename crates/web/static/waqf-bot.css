@@ -3,6 +3,8 @@
 .ecran:not(:last-child, :target), .ecran:target ~ .ecran { display: none; }
 body:has(#langue):not(:has(:target)) nav { display: none; }
 h1:has(~ .ecran) { margin: 0; color: var(--encre-2); font-size: 1rem; }
+/* Au formulaire, une personne répond : la mention des réponses automatiques s'efface. */
+.mention:has(~ #ecrire:target) { display: none; }
 /* L'aperçu qui suit l'éditeur montre la page depuis le haut. */
 [data-suit] .ecran { scroll-margin-block-start: 99rem; }
 .ecran h2 { font-size: 1.25rem; }

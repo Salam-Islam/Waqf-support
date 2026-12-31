@@ -50,23 +50,27 @@
 <button class="second" name="do" value="disown">{{ tr.msg("track-disown") }}</button>
 </form>
 <p class="infos">{{ tr.msg("track-disown-help") }}</p>
-{%- when View::Talk with { messages, closed, draft } %}
+{%- when View::Talk with { messages, stage, draft } %}
 <h1>{{ tr.msg("track-title") }}</h1>
-{%- let answered = self.answered(messages) %}
-{%- if *closed %}
+{%- let closed = *stage == Stage::Closed %}
+{%- if closed %}
 <p class="etape">{{ tr.with("track-closed", contact.to_string()) }}</p>
+{%- else if *stage == Stage::Resolved %}
+<p class="etape">{{ tr.msg("track-resolved") }}</p>
+{%- else if *stage == Stage::Answered %}
+<p class="etape">{{ tr.msg("track-answered") }}</p>
 {%- else if notice.is_none() %}
-<p class="etape">{% if answered %}{{ tr.msg("track-answered") }}{% else %}{{ tr.msg("track-waiting") }}{% endif %}</p>
+<p class="etape">{{ tr.msg("track-waiting") }}</p>
 {%- endif %}
 {% call echanges(messages, "track-you") %}{% endcall %}
-{%- if *closed %}
+{%- if closed %}
 {%- if !draft.is_empty() %}
 <label for="message">{{ tr.msg("track-unsent") }}</label>
 <textarea id="message" dir="auto" rows="6" readonly>{{ draft }}</textarea>
 {%- endif %}
 {%- else %}
 <form method="post">
-<label for="message">{% if answered %}{{ tr.msg("track-answer") }}{% else %}{{ tr.msg("track-reply") }}{% endif %}</label>
+<label for="message">{% if *stage == Stage::Answered %}{{ tr.msg("track-answer") }}{% else %}{{ tr.msg("track-reply") }}{% endif %}</label>
 <textarea id="message" name="message" dir="auto" rows="4" required maxlength="5000"{% if self.refused() %} aria-invalid="true" aria-describedby="issue"{% endif %}>{{ draft }}</textarea>
 <div class="gestes"><button name="do" value="reply">{{ tr.msg("track-send") }}</button></div>
 </form>

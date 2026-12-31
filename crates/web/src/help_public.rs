@@ -394,6 +394,12 @@ pub(crate) fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
     error_page(tr, status, None, Vec::new(), None)
 }
 
+/// L'article visé n'est plus là : la même page, avec le lien vers l'équipe.
+pub(crate) fn gone(state: &AppState, tr: i18n::Tr<'_>) -> Response {
+    let write = write_to_team(state, &tr);
+    error_page(tr, StatusCode::NOT_FOUND, None, Vec::new(), write)
+}
+
 fn error_page(
     tr: i18n::Tr<'_>,
     status: StatusCode,
@@ -415,6 +421,18 @@ mod tests {
     use super::*;
 
     type R = Result<(), Box<dyn std::error::Error>>;
+
+    /// P4-T6 : français, arabe, anglais, puis les autres par code, quel que soit l'ordre reçu.
+    #[test]
+    fn ac_p4_t6_languages_keep_the_same_order() -> R {
+        let mut others = Vec::new();
+        for code in ["tr", "en", "de", "ar", "fr"] {
+            others.push(Other::new(Locale::parse(code)?, String::new()));
+        }
+        let codes: Vec<String> = in_order(others).into_iter().map(|other| other.code).collect();
+        assert_eq!(codes, ["fr", "ar", "en", "de", "tr"]);
+        Ok(())
+    }
 
     fn kept(body: &str) -> Result<Arc<Kept>, Box<dyn std::error::Error>> {
         let html = article_html::render(&ArticleBody::parse(body)?, Locale::parse("fr")?)?.html;

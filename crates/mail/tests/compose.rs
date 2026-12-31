@@ -770,6 +770,7 @@ fn ac_p2_t35_reply_carries_the_chosen_name() -> R<()> {
 fn ac_p1_t28_reply_uses_the_colours_of_the_pages() -> R<()> {
     let tokens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/jetons.json");
     let tokens = std::fs::read_to_string(tokens)?.to_lowercase();
+    let tokens = tokens.split("\"sombre\"").next().ok_or("thème clair")?;
     for (locale, body) in [("fr", "Bonjour,\n\n- un\n\nhttps://example.org/aide"), ("ar", "السلام عليكم")] {
         let html = html_of(&build(&fixture(locale, body)?, |_| {})?)?;
         let colours: Vec<&str> = html.split('#').skip(1).filter_map(|rest| rest.get(..6)).collect();

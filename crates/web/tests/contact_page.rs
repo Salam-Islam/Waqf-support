@@ -564,6 +564,15 @@ async fn ac_p4_t6_every_help_page_leads_to_the_team() -> R {
             "{page}"
         );
     }
+    // Le remerciement d'un avis, et l'avis sur un article qui n'est plus là.
+    assert!(get(&app, "/fr/ecran/veille/avis", "fr").await?.2.contains(link));
+    let vote = Request::post("/fr/ecran/absent/avis")
+        .header("x-waqf-client-ip", "192.0.2.1")
+        .header(header::ORIGIN, OWN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    let reply = app.clone().oneshot(vote.body(Body::from("utile=oui"))?).await?;
+    assert_eq!(reply.status(), StatusCode::NOT_FOUND);
+    assert!(String::from_utf8(to_bytes(reply.into_body(), 1 << 20).await?.to_vec())?.contains(link));
     let alone = web::router_with_help(settings()?, pool, clock()?, web::HelpCenter::Public)?;
     for page in ["/fr", "/fr/ecran/veille", "/fr/search?q=zzzz", "/fr/ecran/absent"] {
         assert!(!get(&alone, page, "fr").await?.2.contains("/w/v1/form"), "{page}");

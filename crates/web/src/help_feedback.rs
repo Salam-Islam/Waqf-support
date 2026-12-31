@@ -16,7 +16,7 @@ use store::article_feedback;
 
 use crate::help_article::field;
 use crate::help_media::{Peer, noindex};
-use crate::help_public::{guarded, language, refused, segment, write_to_team};
+use crate::help_public::{gone, guarded, language, refused, segment, write_to_team};
 use crate::{AppState, HelpCenter, assets, csrf, i18n, no_store};
 
 #[derive(Template)]
@@ -119,6 +119,7 @@ fn refusal(state: &AppState, lang: &str, collection: &str, slug: &str, status: S
     let words = match status {
         StatusCode::BAD_REQUEST => ("help-feedback-invalid-title", "help-feedback-invalid"),
         StatusCode::TOO_MANY_REQUESTS => ("help-feedback-limit-title", "help-feedback-limit"),
+        StatusCode::NOT_FOUND => return gone(state, state.i18n.of_address(lang)),
         _ => return refused(state.i18n.of_address(lang), status),
     };
     // Sans adresse d'article lisible, le retour mène à l'accueil.
