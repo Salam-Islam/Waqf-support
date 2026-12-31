@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use store::help_public::{self as shelf, PublicArticle};
 
 use crate::admin_team::day;
-use crate::conversation_page::known_language;
+use crate::conversation_page::{LANGUAGES, known_language};
 use crate::help_media::{Help, Peer, cached, come_back, failed, place, robots};
 use crate::{AppState, HelpCenter, assets, i18n, no_store};
 
@@ -173,6 +173,8 @@ struct ArticlePage<'a> {
     late: bool,
     page: Shown,
     json_ld: JsonLd,
+    /// Où écrire à l'équipe, si le formulaire est allumé.
+    write: Option<String>,
 }
 
 #[derive(Template)]
@@ -187,6 +189,19 @@ struct MissingPage<'a> {
     home: Option<String>,
     /// L'accueil dans les autres langues en ligne.
     others: Vec<Other>,
+    write: Option<String>,
+}
+
+/// Le formulaire dans cette langue, sinon rien : une page d'aide ne doit pas être une impasse (P4-T6).
+pub(crate) fn write_to_team(state: &AppState, tr: &i18n::Tr<'_>) -> Option<String> {
+    state.desk().map(|_| format!("/w/v1/form?lang={}", tr.lang()))
+}
+
+/// Le même ordre de langues sur toutes les pages publiques : celui de l'outil, puis les autres par code.
+pub(crate) fn in_order(mut others: Vec<Other>) -> Vec<Other> {
+    let rank = |other: &Other| LANGUAGES.iter().position(|(code, _)| *code == other.code);
+    others.sort_by_key(|other| rank(other).map_or((LANGUAGES.len(), other.code.clone()), |rank| (rank, String::new())));
+    others
 }
 
 pub(crate) fn dir(locale: Locale) -> &'static str {
@@ -285,8 +300,10 @@ async fn missing(state: &AppState, lang: &str) -> Option<Response> {
         return None;
     }
     let others = live.iter().filter(|other| **other != locale);
-    let others = others.map(|other| Other::new(*other, format!("/{other}"))).collect();
-    Some(error_page(state.i18n.of_address(lang), StatusCode::NOT_FOUND, here.then(|| format!("/{locale}")), others))
+    let others = in_order(others.map(|other| Other::new(*other, format!("/{other}"))).collect());
+    let tr = state.i18n.of_address(lang);
+    let write = write_to_team(state, &tr);
+    Some(error_page(tr, StatusCode::NOT_FOUND, here.then(|| format!("/{locale}")), others, write))
 }
 
 /// Les langues qui ont un article en ligne.
@@ -349,6 +366,7 @@ fn article_page<'a>(
     }));
     let codes = [article.info.products.as_slice(), article.info.platforms.as_slice()].concat();
     ArticlePage {
+        write: write_to_team(state, &tr),
         tr,
         lang: locale.to_string(),
         dir: dir(locale),
@@ -358,7 +376,7 @@ fn article_page<'a>(
         title,
         collection: (article.collection.0, article.collection.1.as_str().to_owned()),
         shelf: format!("/{locale}/{}", collection.as_str()),
-        languages: languages.collect(),
+        languages: in_order(languages.collect()),
         original,
         updated,
         official: article.info.authority == Authority::Official,
@@ -373,13 +391,19 @@ fn article_page<'a>(
 
 /// Page d'erreur dans la langue de l'adresse ; un article caché ou inconnu, une adresse mal écrite : la même.
 pub(crate) fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
-    error_page(tr, status, None, Vec::new())
+    error_page(tr, status, None, Vec::new(), None)
 }
 
-fn error_page(tr: i18n::Tr<'_>, status: StatusCode, home: Option<String>, others: Vec<Other>) -> Response {
+fn error_page(
+    tr: i18n::Tr<'_>,
+    status: StatusCode,
+    home: Option<String>,
+    others: Vec<Other>,
+    write: Option<String>,
+) -> Response {
     let (lang, dir) = (tr.lang().to_owned(), tr.dir());
     let missing = status == StatusCode::NOT_FOUND;
-    let mut res = no_store(crate::render(&MissingPage { tr, lang, dir, noindex: true, missing, home, others }));
+    let mut res = no_store(crate::render(&MissingPage { tr, lang, dir, noindex: true, missing, home, others, write }));
     *res.status_mut() = status;
     come_back(res)
 }

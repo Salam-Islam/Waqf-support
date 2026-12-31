@@ -30,17 +30,32 @@
 {%- if !single && !shelves.is_empty() %}
 {% include "aide_champ.html" %}
 {%- endif %}
-{%- for shelf in shelves %}
 {%- if single %}
+{%- for shelf in shelves %}
 <h1 lang="{{ shelf.lang }}"><bdi>{{ shelf.title }}</bdi></h1>
 {% include "aide_champ.html" %}
-{%- else %}
-<h2 lang="{{ shelf.lang }}"><a href="{{ shelf.path }}"><bdi>{{ shelf.title }}</bdi></a></h2>
-{%- endif %}
 <ul class="articles" role="list">
 {%- for (path, title) in shelf.articles %}
 <li><a href="{{ path }}">{{ title }}</a></li>
 {%- endfor %}
 </ul>
 {%- endfor %}
+{%- else %}
+<div class="rayons">
+{%- for shelf in shelves %}
+<section>
+<h2 lang="{{ shelf.lang }}"><a href="{{ shelf.path }}"><bdi>{{ shelf.title }}</bdi></a></h2>
+<ul class="articles" role="list">
+{%- for (path, title) in shelf.articles.iter().take(limits::HELP_HOME_ARTICLES_MAX) %}
+<li><a href="{{ path }}">{{ title }}</a></li>
+{%- endfor %}
+</ul>
+{%- if shelf.articles.len() > limits::HELP_HOME_ARTICLES_MAX %}
+<p class="tous" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"><a href="{{ shelf.path }}">{{ tr.with("help-all", shelf.articles.len()) }}<span class="lu"> : <bdi lang="{{ shelf.lang }}">{{ shelf.title }}</bdi></span></a></p>
+{%- endif %}
+</section>
+{%- endfor %}
+</div>
+{%- endif %}
+{% include "aide_ecrire.html" %}
 {% endblock %}

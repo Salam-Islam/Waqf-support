@@ -154,7 +154,8 @@
   };
 
   const show = () => {
-    count.textContent = `${length()} / ${text.maxChars}`;
+    // Compteur montré seulement près de la limite : la plupart des messages n'en ont pas besoin.
+    count.textContent = length() > 0.8 * Number(text.maxChars) ? `${length()} / ${text.maxChars}` : "";
     remove.hidden = !files.files.length;
   };
   form.addEventListener("input", (event) => {

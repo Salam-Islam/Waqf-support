@@ -53,6 +53,20 @@ impl Page<'_> {
         message.at.replace(' ', "T") + "Z"
     }
 
+    /// Le jour seul : l'heure du serveur (UTC) tromperait une personne qui n'est pas à cette heure (P3-T6b).
+    fn date<'m>(&self, message: &'m TrackedMessage) -> &'m str {
+        message.at.split(' ').next().unwrap_or_default()
+    }
+
+    fn hour<'m>(&self, message: &'m TrackedMessage) -> &'m str {
+        message.at.split(' ').nth(1).unwrap_or_default()
+    }
+
+    /// Le dernier message est le nôtre : à la personne de parler, sinon à nous.
+    fn answered(&self, messages: &[TrackedMessage]) -> bool {
+        messages.last().is_some_and(|message| message.ours)
+    }
+
     /// Le texte de l'équipe, mis en forme comme dans l'outil et dans l'email.
     fn formatted(&self, message: &TrackedMessage) -> Vec<Block> {
         authored_blocks(&message.body)

@@ -23,7 +23,6 @@
 </nav>
 <h1>{{ title }}</h1>
 <ul class="infos" role="list" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
-<li><time datetime="{{ updated }}">{{ tr.with("help-updated", tr.day(updated)) }}</time></li>
 <li>{% if official %}{{ tr.msg("help-official") }}{% else %}{{ tr.msg("help-team") }}{% endif %}</li>
 {%- if !concerns.is_empty() %}
 <li>{{ tr.msg("help-concerns") }} <bdi>{{ concerns }}</bdi></li>
@@ -41,14 +40,19 @@
 <article>
 {{ page }}
 </article>
+<p class="mention" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"><time datetime="{{ updated }}">{{ tr.with("help-updated", tr.day(updated)) }}</time></p>
 <form class="avis" method="post" action="{{ path }}/avis" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">
 <h2 id="avis-titre">{{ tr.msg("help-feedback-question") }}</h2>
+<details>
+<summary>{{ tr.msg("help-feedback-add") }}</summary>
 <label for="commentaire">{{ tr.msg("help-feedback-comment") }}</label>
 <textarea id="commentaire" name="commentaire" rows="3" maxlength="500" dir="auto" aria-describedby="avis-note"></textarea>
 <p id="avis-note">{{ tr.msg("help-feedback-no-reply") }}</p>
+</details>
 <div role="group" aria-labelledby="avis-titre">
 <button name="utile" value="oui">{{ tr.msg("help-feedback-yes") }}</button>
 <button name="utile" value="non">{{ tr.msg("help-feedback-no") }}</button>
 </div>
 </form>
+{% include "aide_ecrire.html" %}
 {% endblock %}

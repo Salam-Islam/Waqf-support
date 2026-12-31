@@ -188,6 +188,9 @@ test("ac_p4_t2c_public_feedback", async ({ browser, baseURL }, info) => {
         const context = await browser.newContext({ ...options, javaScriptEnabled: false });
         const page = await context.newPage();
         await page.goto(address);
+        // Le commentaire est replié : le déplier au clavier, sans script.
+        await page.locator("form.avis summary").focus();
+        await page.keyboard.press("Enter");
         await page.getByRole("textbox").fill("Commentaire inventé");
         await page.locator("form.avis").screenshot({ path: info.outputPath(`avis-${lang}-${width}-${colorScheme}.png`) });
         await page.getByRole("textbox").press("Tab");

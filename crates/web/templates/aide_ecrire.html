@@ -1,0 +1,4 @@
+{#- Dernière ligne de chaque page du centre d'aide (P4-T6) : quand l'aide ne suffit pas, une personne répond. Absente si le formulaire est éteint. -#}
+{%- if let Some(write) = write %}
+<p class="ecrire" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}">{{ tr.msg("help-write") }} <a href="{{ write }}">{{ tr.msg("home-write") }}</a></p>
+{%- endif %}

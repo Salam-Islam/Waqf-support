@@ -16,7 +16,7 @@ use store::article_feedback;
 
 use crate::help_article::field;
 use crate::help_media::{Peer, noindex};
-use crate::help_public::{guarded, language, refused, segment};
+use crate::help_public::{guarded, language, refused, segment, write_to_team};
 use crate::{AppState, HelpCenter, assets, csrf, i18n, no_store};
 
 #[derive(Template)]
@@ -30,6 +30,7 @@ struct FeedbackPage<'a> {
     body: &'static str,
     /// L'article d'où vient l'avis.
     back: String,
+    write: Option<String>,
 }
 
 type Address = Result<Path<(String, String, String)>, PathRejection>;
@@ -42,7 +43,8 @@ fn article(lang: &str, collection: &str, slug: &str) -> Result<(Locale, ArticleS
 fn said(state: &AppState, lang: &str, (title, body): (&'static str, &'static str), back: String) -> Response {
     let tr = state.i18n.of_address(lang);
     let (lang, dir) = (tr.lang().to_owned(), tr.dir());
-    crate::render(&FeedbackPage { tr, lang, dir, noindex: true, title, body, back })
+    let write = write_to_team(state, &tr);
+    crate::render(&FeedbackPage { tr, lang, dir, noindex: true, title, body, back, write })
 }
 
 /// `GET /{lang}/{collection}/{slug}/avis` : le remerciement, sans lecture de la base.

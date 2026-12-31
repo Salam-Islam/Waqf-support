@@ -15,9 +15,9 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const [allowed, stranger] = [8099, 8098];
 
 const words = {
-  fr: { dir: "ltr", title: "Écrire au support", email: "Votre adresse email", message: "Votre message", files: "Fichiers (facultatif)", product: "Produit concerné (facultatif)", tv: "Télé de la mosquée", send: "Envoyer", done: "Demande envoyée", ask: "Est-ce bien votre demande ?", confirm: "Oui, c'est ma demande", confirmed: "C'est confirmé. Nous répondrons à votre adresse email, et ici.", team: "L'équipe du support", reply: "Ajouter un message", sent: "Votre message est bien arrivé." },
-  ar: { dir: "rtl", title: "راسلوا فريق الدعم", email: "عنوان بريدكم الإلكتروني", message: "رسالتكم", files: "ملفات (اختياري)", product: "المنتج المعني (اختياري)", tv: "تلفاز المسجد", send: "إرسال", done: "أُرسل طلبكم", ask: "هل هذا طلبكم؟", confirm: "نعم، هذا طلبي", confirmed: "تم التأكيد. سنرد عليكم على بريدكم الإلكتروني وهنا.", team: "فريق الدعم", reply: "أضيفوا رسالة", sent: "وصلتنا رسالتكم." },
-  en: { dir: "ltr", title: "Write to support", email: "Your email address", message: "Your message", files: "Files (optional)", product: "Product concerned (optional)", tv: "Mosque TV", send: "Send", done: "Request sent", ask: "Is this your request?", confirm: "Yes, this is my request", confirmed: "Confirmed. We will reply to your email address, and here.", team: "The support team", reply: "Add a message", sent: "Your message has arrived." },
+  fr: { dir: "ltr", title: "Écrire au support", email: "Votre adresse email", message: "Votre message", files: "Photo ou document (facultatif)", product: "Produit concerné (facultatif)", tv: "Télé de la mosquée", send: "Envoyer", done: "Votre demande est envoyée", ask: "Est-ce bien votre demande ?", confirm: "Oui, c'est ma demande", confirmed: "C'est confirmé. Nous répondrons à votre adresse email, et ici.", team: "L'équipe du support", reply: "Ajouter un message", sent: "Votre message est bien arrivé." },
+  ar: { dir: "rtl", title: "راسلوا فريق الدعم", email: "عنوان بريدكم الإلكتروني", message: "رسالتكم", files: "صورة أو مستند (اختياري)", product: "المنتج المعني (اختياري)", tv: "تلفاز المسجد", send: "إرسال", done: "أُرسل طلبكم", ask: "هل هذا طلبكم؟", confirm: "نعم، هذا طلبي", confirmed: "تم التأكيد. سنرد عليكم على بريدكم الإلكتروني وهنا.", team: "فريق الدعم", reply: "أضيفوا رسالة", sent: "وصلتنا رسالتكم." },
+  en: { dir: "ltr", title: "Write to support", email: "Your email address", message: "Your message", files: "Photo or document (optional)", product: "Product concerned (optional)", tv: "Mosque TV", send: "Send", done: "Your request has been sent", ask: "Is this your request?", confirm: "Yes, this is my request", confirmed: "Confirmed. We will reply to your email address, and here.", team: "The support team", reply: "Add a message", sent: "Your message has arrived." },
 } as const;
 type Lang = keyof typeof words;
 
@@ -169,7 +169,7 @@ test("ac_p3_t1_no_host_storage_e2e", async ({ page, context }) => {
   const inside = page.frames()[1];
   expect(await inside?.evaluate(kept)).toEqual([0, 0, ""]);
   await form.getByRole("button", { name: "Envoyer" }).click();
-  await expect(form.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  await expect(form.getByRole("heading", { name: "Votre demande est envoyée" })).toBeVisible();
   expect(requests("Depuis un cadre")).toBe(1);
   expect(await page.evaluate(kept)).toEqual([0, 0, ""]);
   expect(await inside?.evaluate(kept)).toEqual([0, 0, ""]);
@@ -200,7 +200,7 @@ test("ac_p3_t2_lost_answer_keeps_the_message_and_sends_once", async ({ page }) =
   await page.getByLabel("Votre message", { exact: true }).fill("Réponse perdue");
   await page.getByLabel("Votre message", { exact: true }).fill("Réponse perdue, complétée");
   await send.click();
-  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Votre demande est envoyée" })).toBeVisible();
   expect([requests("Réponse perdue"), requests("Réponse perdue, complétée")]).toEqual([1, 1]);
 });
 
@@ -219,7 +219,7 @@ test("ac_p3_t2_stale_challenge_is_replaced", async ({ page }) => {
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Envoyer" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Votre demande est envoyée" })).toBeVisible();
   expect(seen).toHaveLength(2);
   expect(seen[0]).toMatch(/^[0-9a-f]{32}$/);
   expect(seen[1]).toBe(seen[0]);
@@ -230,7 +230,7 @@ test("ac_p3_t2_limits_told_before_sending", async ({ page }) => {
   await page.goto("/w/v1/form?lang=fr");
   let sent = 0;
   await page.route("**/w/v1/conversations", (route) => { sent += 1; return route.abort(); });
-  const [message, files, send, alert] = [page.getByLabel("Votre message", { exact: true }), page.getByLabel("Fichiers (facultatif)"), page.getByRole("button", { name: "Envoyer" }), page.getByRole("alert")];
+  const [message, files, send, alert] = [page.getByLabel("Votre message", { exact: true }), page.getByLabel("Photo ou document (facultatif)"), page.getByRole("button", { name: "Envoyer" }), page.getByRole("alert")];
   // Un émoji est un caractère, pas deux.
   await fill(page, "fr", "🕌".repeat(5000));
   await expect(page.locator("#compte")).toHaveText("5000 / 5000");
@@ -291,7 +291,7 @@ test("ac_p3_t2_failed_challenge_is_asked_again", async ({ page }) => {
   await lost;
   await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } }));
   await page.getByRole("button", { name: "Envoyer" }).click();
-  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Votre demande est envoyée" })).toBeVisible();
 });
 
 test("ac_p3_t2_without_script_says_where_to_write", async ({ browser }, info) => {
@@ -320,13 +320,13 @@ test("ac_p5_t4_form_sends_the_bot_trail", async ({ page }) => {
   await page.getByRole("link", { name: "Français", exact: true }).click();
   await fill(page, "fr", "Venu du bot");
   await page.getByRole("button", { name: "Envoyer" }).click();
-  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Votre demande est envoyée" })).toBeVisible();
   // Réponse simulée : une adresse n'a droit qu'à dix envois par heure, partagés par tous ces essais.
   await page.route("**/w/v1/conversations", (route) => route.fulfill({ status: 202, json: { status: "received", message: "Reçu" } }));
   await page.goto("/w/v1/form?lang=fr");
   await fill(page, "fr", "Venu sans bot");
   await page.getByRole("button", { name: "Envoyer" }).click();
-  await expect(page.getByRole("heading", { name: "Demande envoyée" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Votre demande est envoyée" })).toBeVisible();
   expect(sent).toEqual([trail, undefined]);
   expect(requests("Venu du bot")).toBe(1);
 });
