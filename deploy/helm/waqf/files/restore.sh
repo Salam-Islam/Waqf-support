@@ -15,7 +15,6 @@
 #   check                exercice : dernière sauvegarde rejouée dans une base jetable (chaque semaine, par backup.sh watch)
 # L'état est écrit en commentaire de la base qu'il décrit : il change avec elle, dans la même transaction, et la suit si elle est remise.
 set -euo pipefail
-shopt -s extglob
 umask 077
 
 readonly DIR=${WAQF_BACKUPS:-/backups/waqf}
@@ -34,6 +33,7 @@ readonly HEADS=$DIR/audit-heads.log
 readonly KEEP_HEADS=60
 readonly DAMAGED=$DIR/files-damaged.log
 readonly DESK=${WAQF_DESK:-/desk} # échange avec le conteneur `files` (files.sh), qui seul lit les fichiers des emails
+readonly DRILL_LOCK=$DIR/.drill.lock
 readonly DESK_SECONDS=${WAQF_DESK_SECONDS:-1800}
 readonly RECHECK_SECONDS=${WAQF_RECHECK_SECONDS:-60}
 readonly HEAD_RE='^[0-9]+ [0-9a-f]{64}$'
@@ -92,7 +92,7 @@ room() {
 # Un signe de vie pendant un long travail : une connexion muette est coupée par certains hébergeurs.
 dots=
 talk() {
-	(exec 9>&-; while sleep "$DOT_SECONDS" >/dev/null 2>&1; do printf . >&2; done) &
+	(exec 9>&- 7>&-; while sleep "$DOT_SECONDS" >/dev/null 2>&1; do printf . >&2; done) &
 	dots=$!
 }
 hush() {
@@ -269,15 +269,16 @@ release() {
 
 # read_files <empreintes> : les fait relire par le conteneur `files`. Réponse dans `answer` ; sa dernière ligne dit que tout a été vu.
 read_files() {
-	local waited=0
-	rm -f "$DESK/answer" "$DESK/ask"
-	printf '%s\n' "$1" >"$DESK/.ask" && chmod 640 "$DESK/.ask" && mv "$DESK/.ask" "$DESK/ask" || die "dossier d'échange $DESK inutilisable"
-	until [[ -e $DESK/answer ]]; do
+	local waited=0 id=$RANDOM$RANDOM$RANDOM
+	# Un numéro par demande : la réponse tardive à un exercice abandonné ne sert jamais au suivant.
+	rm -f "$DESK"/ask.* "$DESK"/answer.*
+	printf '%s\n' "$1" >"$DESK/.ask" && chmod 640 "$DESK/.ask" && mv "$DESK/.ask" "$DESK/ask.$id" || die "dossier d'échange $DESK inutilisable"
+	until [[ -e $DESK/answer.$id ]]; do
 		((waited < DESK_SECONDS)) || die "le conteneur « files » ne répond pas (voir son journal)"
 		sleep 1
 		waited=$((waited + 1))
 	done
-	answer=$(<"$DESK/answer")
+	answer=$(<"$DESK/answer.$id")
 	[[ ${answer##*$'\n'} =~ ^fin\ ([0-9]+)\ ([0-9]+)$ && ${BASH_REMATCH[1]} == "$(wc -l <<<"$1")" ]] || die "lecture des fichiers interrompue"
 }
 # still_used <empreintes> : celles que la base en service garde encore.
@@ -291,6 +292,7 @@ still_used() {
 # disque. Ils ne sont pas dans la sauvegarde : c'est leur présence et leur contenu qui sont vérifiés, pas leur copie hors du cluster.
 finish_check() {
 	local code=$?
+	hush
 	drop "$SCRATCH" >/dev/null 2>&1 || true
 	if ((code == 0)) && [[ -n $verdict ]]; then
 		echo "OK $(date -u +%Y-%m-%dT%H:%M:%SZ) $verdict" >"$RESULT"
@@ -300,6 +302,9 @@ finish_check() {
 }
 check() {
 	local latest taken size migrations chain head missing expected accounts passkeys lost line kept=()
+	# Tenu jusqu'au bout, à la différence de l'autre verrou.
+	exec 7>"$DRILL_LOCK"
+	flock --nonblock 7 || die "un exercice est déjà en cours"
 	local files total=0 readable=0 answer bad used="" damaged=""
 	one_at_a_time
 	read_state
@@ -376,16 +381,18 @@ UNION ALL SELECT 'p ' || encode(credential_id, 'hex') FROM public.agent_passkeys
 	if [[ -n $files ]]; then
 		total=$(wc -l <<<"$files")
 		# Tirés au hasard, sauf ceux déjà trouvés abîmés, relus d'abord : sinon le tirage suivant les raterait, et l'exercice redirait OK.
+		talk
 		read_files "$({
 			[[ ! -s $DAMAGED ]] || grep -xF -f "$DAMAGED" <<<"$files" || true
 			grep -vxF -f <(cat "$DAMAGED" 2>/dev/null || true) <<<"$files" | shuf || true
 		})"
+		hush
 		readable=${answer##* }
 		bad=$(sed '$d' <<<"$answer")
 		! grep -qvE '^((absent|altere) [0-9a-f]{64})?$' <<<"$bad" || die "lecture des fichiers : réponse illisible"
 		if [[ -n $bad ]]; then
 			# Demandé après la lecture, puis une seconde fois : un fichier purgé ou effacé entre-temps n'est pas une perte.
-			used=$(still_used "${bad//@(absent|altere) /}") || die "recherche des fichiers manquants en échec"
+			used=$(still_used "$(cut -d " " -f 2 <<<"$bad")") || die "recherche des fichiers manquants en échec"
 			if [[ -n $used ]]; then
 				sleep "$RECHECK_SECONDS"
 				used=$(still_used "$used") || die "recherche des fichiers manquants en échec"

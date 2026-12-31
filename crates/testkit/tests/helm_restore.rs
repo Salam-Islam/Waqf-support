@@ -413,6 +413,24 @@ async fn ac_p2_t53_restore_drill_sees_every_loss() -> TestResult {
     db.sql("waqf", &format!("SET session_replication_role = replica; DELETE FROM inbound_emails WHERE raw_sha256 = decode('{bad}', 'hex')"))?;
     db.ok(&drill)?;
     assert!(last()?.contains("fichiers=2 lus=1") && db.bases()? == "waqf", "{}", last()?);
+    // Disque des fichiers perdu : des centaines d'absents se disent vite, au lieu de figer l'exercice et les sauvegardes avec lui.
+    db.sql("waqf", "SET session_replication_role = replica; INSERT INTO inbound_emails (id, mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+        SELECT gen_random_uuid(), (SELECT id FROM mailboxes), 'inbox', 2, n, 'stored', sha256(n::text::bytea), 1 FROM generate_series(1, 1000) n")?;
+    db.ok(&["sh", "-c", "sleep 1.1; bash /etc/waqf/backup.sh now"])?;
+    let began = std::time::Instant::now();
+    assert!(!db.inside(&drill)?.0 && last()?.contains("1000 fichier(s) encore attendu(s)"), "{}", last()?);
+    assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
+    // Un seul exercice à la fois, lecture des fichiers comprise ; une restauration, elle, n'attend pas cette lecture.
+    let slow = "WAQF_DESK=/tmp WAQF_DESK_SECONDS=15 exec bash /etc/waqf/restore.sh check";
+    assert!(Command::new("docker").args(["exec", "--detach", &db.name, "bash", "-c", slow]).status()?.success());
+    db.ok(&["bash", "-c", "for i in {1..60}; do ls /tmp/ask.* 2>/dev/null && exit; sleep 0.2; done; exit 1"])?;
+    let (done, text) = db.inside(&drill)?;
+    assert!(!done && text.contains("un exercice est déjà en cours"), "{text}");
+    let list = db.restore(&["list"])?;
+    let newest = list.split(' ').next().unwrap_or("").to_owned();
+    db.restore(&["load", &newest])?;
+    db.restore(&["undo", &newest])?;
+    db.ok(&["bash", "-c", "exec 7>>/backups/waqf/.drill.lock; flock --timeout 30 7"])?;
     // Personne ne répond : un échec, pas un exercice réussi sans les fichiers.
     let alone = ["env", "WAQF_DESK=/tmp", "WAQF_DESK_SECONDS=1", "bash", "/etc/waqf/restore.sh", "check"];
     assert!(!db.inside(&alone)?.0 && last()?.contains("ne répond pas"), "{}", last()?);
@@ -500,6 +518,7 @@ case "$*" in
   confirm) echo retenue > "$BOX/state"; [ -z "${CUT_CONFIRM:-}" ] || exit 1 ;;
   held) printf '%s' "${HELD:-}" ;;
   esac ;;
+'exec waqf-0 -c backup -- bash /etc/waqf/backup.sh kept waqf_restauration') printf '%s' "${KEPT:-}" ;;
 'exec -i waqf-0 -c backup -- bash /etc/waqf/restore.sh receive '* | 'exec -i waqf-0 -c files -- bash /etc/waqf/files.sh '*)
   # Les vrais scripts du pod, sur des dossiers d'ici.
   export WAQF_BACKUPS=$BOX/backups WAQF_SUPERUSER_SECRET=$BOX/state WAQF_BLOBS=$BOX/files/blobs
@@ -803,6 +822,30 @@ fn ac_p2_t53_restore_from_a_copy_changes_nothing_on_failure() -> TestResult {
         assert_eq!((cluster.state()?.as_str(), said.calls.matches("delete pod").count()), ("aucune", 2), "{env:?}");
         assert_eq!(cluster.keys("secret")?, HERE_BEFORE, "{env:?}");
         assert_eq!(cluster.keys("read")?, cluster.keys("secret")?, "lus par le dernier pod");
+    }
+    // Poste arrêté plus tôt, secrets de l'ancien serveur peut-être déjà lus par le pod : il repart avec ceux d'ici avant toute question.
+    fs::write(cluster.0.join("secret/reply_key"), "autre")?;
+    fs::write(cluster.0.join("secret/reply_key-avant"), "Y2xlLWQtaWNp")?;
+    let said = cluster.run(&["support", "--from", &path], "non\n", &[])?;
+    assert_eq!((said.code, said.calls.matches("delete pod").count()), (Some(1), 1), "{}", said.text);
+    assert_eq!((cluster.keys("secret")?.as_str(), cluster.keys("read")?.as_str()), (HERE_BEFORE, HERE_BEFORE));
+    // Copie incomplète : dit avant la dernière question.
+    let kept = format!("{}\n{}\n", sha("un")?, sha("perdu")?);
+    let said = cluster.run(&["support", "--from", &path], "oui\nnon\n", &[("KEPT", &kept)])?;
+    assert!(said.text.contains("ATTENTION : 1 fichier(s) d'emails attendus"), "{}", said.text);
+    // Ordinateur plein : une liste mal écrite n'est pas une liste vide.
+    let bad = cluster.0.join("bad");
+    fs::create_dir_all(&bad)?;
+    for tool in ["sort", "cp"] {
+        fs::write(bad.join(tool), "#!/bin/sh\nexit 2\n")?;
+        fs::set_permissions(bad.join(tool), fs::Permissions::from_mode(0o755))?;
+        let said = cluster.run(
+            &["support", "--from", &path],
+            TRUSTED,
+            &[("PATH", &format!("{}:/usr/bin:/bin", bad.display()))],
+        )?;
+        assert!(said.code == Some(1) && !said.calls.contains("restore.sh want"), "{tool} : {}", said.text);
+        fs::remove_file(bad.join(tool))?;
     }
     // Dossier qui n'est pas une copie ouverte.
     fs::write(from.join("backups/waqf-20270103T031700Z.dump"), "PGDMP")?;

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fichiers des emails dans le cluster (P2-T53b3). Conteneur à part (`files`) : le dossier est fermé à tout autre utilisateur que celui de
 # l'application, dont l'image n'a pas de shell. Ni secret, ni base. Les empreintes et les fichiers arrivent par l'entrée standard.
-#   watch           répond à l'exercice de restauration (restore.sh check) : il écrit `ask` dans le dossier d'échange, `answer` lui revient
+#   watch           répond à l'exercice de restauration (restore.sh check) : il écrit `ask.<numéro>` dans le dossier d'échange, `answer.<numéro>` lui revient
 #   missing         parmi ces empreintes, celles dont le fichier est absent ou abîmé ; dernière ligne : « fin <vues> <relues> »
 #   room <Kio>      échoue s'il n'y a pas cette place, plus une marge
 #   receive         archive tar : ne range que les fichiers dont le contenu a l'empreinte qui leur sert de nom
-#   erasures        ajoute ces lignes à la liste des personnes effacées
+#   erasures <empreinte>  ajoute ces lignes à la liste des personnes effacées, si elles sont arrivées entières
 set -euo pipefail
 umask 077
 
@@ -86,12 +86,17 @@ receive:1)
 	cut=0
 	tar --extract --directory "$INBOX" --no-same-owner --no-same-permissions || cut=1
 	settle || die "fichiers reçus impossibles à ranger"
+	# Forcé sur le disque : la présence d'un fichier est ce qui évite de le renvoyer.
+	sync -f "$BLOBS"
 	((cut == 0)) || die "envoi interrompu ; ce qui est arrivé entier est gardé"
 	;;
-erasures:1)
+erasures:2)
 	list=$BLOBS/erasures.list
+	trap 'rm -f -- "$INBOX.list"' EXIT
+	cat >"$INBOX.list"
+	genuine "$INBOX.list" "$2" || die "liste des personnes effacées arrivée incomplète"
 	touch "$list"
-	new=$(grep -vxFf "$list") || [[ $? -eq 1 ]] || die "liste des personnes effacées illisible"
+	new=$(grep -vxFf "$list" "$INBOX.list") || [[ $? -eq 1 ]] || die "liste des personnes effacées illisible"
 	[[ -z $new ]] || printf '%s\n' "$new" >>"$list"
 	sync "$list"
 	;;
@@ -99,17 +104,18 @@ watch:1)
 	child=
 	trap '[[ -z $child ]] || kill "$child" 2>/dev/null || true; exit 0' TERM INT
 	while true; do
-		if [[ -e $DESK/ask ]]; then
+		for ask in "$DESK"/ask.*; do
+			[[ -e $ask ]] || continue
 			# Processus à part : son échec se dit, et l'arrêt du pod ne l'attend pas. Sans réponse, l'exercice échoue de lui-même.
 			(
-				mv "$DESK/ask" "$DESK/asked"
+				mv "$ask" "$DESK/asked"
 				inspect "$FILES_READ" "$FILES_READ_SECONDS" <"$DESK/asked" 2>/dev/null >"$DESK/.answer"
 				chmod 640 "$DESK/.answer"
-				mv "$DESK/.answer" "$DESK/answer"
+				mv "$DESK/.answer" "$DESK/answer.${ask##*.}"
 			) &
 			child=$!
 			wait "$child" || echo "fichiers : ECHEC de la lecture pour l'exercice de restauration" >&2
-		fi
+		done
 		sleep "$WATCH_SECONDS" &
 		child=$!
 		wait "$child"

@@ -235,7 +235,7 @@ chez GitHub et comparé à son empreinte avant chaque usage ; sans accès à Git
 bash deploy/helm/restore.sh support
 ```
 
-La commande montre les sauvegardes, demande laquelle, puis demande d'écrire l'adresse du site avant de changer quoi que ce soit
+Votre accès au cluster doit permettre `exec`, supprimer le pod et lire le Secret (`--from` le modifie aussi). La commande montre les sauvegardes, demande laquelle, puis demande d'écrire l'adresse du site avant de changer quoi que ce soit
 (installée sous un autre nom : `WAQF_RELEASE=<nom>` devant).
 
 1. La sauvegarde est chargée **à côté** de la base en service et vérifiée, pendant que l'application tourne. Une sauvegarde d'une version
@@ -281,11 +281,13 @@ Il faut la clé **privée** de la copie, une clé d'accès de **lecture** au sto
    ```
 
    Elle demande si la copie vient de vous, l'envoie, la vérifie, puis demande l'adresse du site. Les fichiers des emails partent ensuite, chacun
-   comparé à son empreinte. Connexion coupée : relancer la même commande, seuls les fichiers qui manquent repartent. La suite est celle d'une
+   comparé à son empreinte. Des fichiers attendus par la base manquent à la copie : c'est dit avant la dernière question. Connexion coupée :
+   relancer la même commande, seuls les fichiers qui manquent repartent. Si on renonce, les fichiers déjà envoyés restent sur le disque. La suite est celle d'une
    restauration ordinaire : base d'avant et secrets d'avant remis si l'application ne démarre pas, aucune réponse ne part avant `--resume`.
 6. **Supprimer le dossier ouvert**, puis remettre `offsite` (et sa clé : `create-secrets.sh support --offsite`) et relancer `helm upgrade`.
 
 Le disque `files` doit tenir tous les fichiers des emails, plus 2 Gio. Une personne effacée **après** la nuit choisie reviendrait : voir « Relire la copie », étape 3.
+Une boîte déjà coupée quand la copie a été faite, par une restauration d'avant, n'est pas rallumée par `--resume` : vérifier l'envoi de chaque boîte.
 
 ### Exercice de restauration
 
