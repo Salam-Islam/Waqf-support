@@ -3,7 +3,7 @@
 {{- $app := 65532 }}
 {{- $pg := 999 }}
 # Un pod, un exemplaire (P2-T53) : PostgreSQL est joint par un socket Unix, comme dans compose.yaml, jamais par le réseau.
-# Ordre de démarrage : dossiers, PostgreSQL, sauvegarde si l'image change, migrations, puis l'application.
+# Ordre de démarrage : dossiers, PostgreSQL, restauration si elle est demandée, sauvegarde si l'image change, migrations, puis l'application.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -90,6 +90,33 @@ spec:
             - { name: config, mountPath: /etc/waqf-pg/pg_hba.conf, subPath: pg_hba.conf, readOnly: true }
             - { name: config, mountPath: /docker-entrypoint-initdb.d/10-waqf.sql, subPath: 10-waqf.sql, readOnly: true }
             {{- include "waqf.secrets" (list "superuser_password" "migrator_password" "db_password") | nindent 12 }}
+        # Démarré avant les migrations et sans les attendre : une restauration reste possible quand l'application ne démarre plus.
+        - name: backup
+          image: {{ .Values.postgres.image }}
+          restartPolicy: Always
+          command: [bash, /etc/waqf/backup.sh, watch]
+          env:
+            - { name: WAQF_BACKUP_HOUR, value: {{ .Values.backupHour | quote }} }
+          {{- include "waqf.locked" $pg | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: backups, mountPath: /backups }
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: config, mountPath: /etc/waqf/backup.sh, subPath: backup.sh, readOnly: true }
+            - { name: config, mountPath: /etc/waqf/restore.sh, subPath: restore.sh, readOnly: true }
+            {{- include "waqf.secrets" (list "superuser_password") | nindent 12 }}
+        # Une restauration demandée par restore.sh se fait ici, application arrêtée ; sinon, rien.
+        - name: restore
+          image: {{ .Values.postgres.image }}
+          command: [bash, /etc/waqf/restore.sh, apply]
+          {{- include "waqf.locked" $pg | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: backups, mountPath: /backups }
+            - { name: pgsocket, mountPath: /run/waqf-pg }
+            - { name: config, mountPath: /etc/waqf/backup.sh, subPath: backup.sh, readOnly: true }
+            - { name: config, mountPath: /etc/waqf/restore.sh, subPath: restore.sh, readOnly: true }
+            {{- include "waqf.secrets" (list "superuser_password") | nindent 12 }}
         - name: backup-before-change
           image: {{ .Values.postgres.image }}
           command: [bash, /etc/waqf/backup.sh, before-change]
@@ -161,18 +188,6 @@ spec:
           resources: {{- toYaml .Values.resources.caddy | nindent 12 }}
           volumeMounts:
             - { name: config, mountPath: /etc/caddy/Caddyfile, subPath: Caddyfile, readOnly: true }
-        - name: backup
-          image: {{ .Values.postgres.image }}
-          command: [bash, /etc/waqf/backup.sh, watch]
-          env:
-            - { name: WAQF_BACKUP_HOUR, value: {{ .Values.backupHour | quote }} }
-          {{- include "waqf.locked" $pg | nindent 10 }}
-          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
-          volumeMounts:
-            - { name: backups, mountPath: /backups }
-            - { name: pgsocket, mountPath: /run/waqf-pg }
-            - { name: config, mountPath: /etc/waqf/backup.sh, subPath: backup.sh, readOnly: true }
-            {{- include "waqf.secrets" (list "superuser_password") | nindent 12 }}
         {{- if .Values.imagePreviews }}
         # Copie sûre des images : ni secret, ni socket de la base, ni fichiers des emails ; seul le dossier d'échange est partagé.
         - name: render

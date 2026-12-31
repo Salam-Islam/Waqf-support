@@ -151,8 +151,9 @@ base n'est pas sur le disque monté. Vérifiez `persistence.database` avant tout
 
 ## Sauvegardes
 
-Une par jour dans le disque `backups` (14 gardées), plus une avant chaque changement de version (5 gardées) ; l'âge annoncé dans la politique
-de confidentialité est respecté. Un échec s'écrit dans le journal du conteneur `backup` et se réessaie toutes les dix minutes.
+Une par jour dans le disque `backups` (14 gardées), plus une avant chaque changement de version et une avant chaque restauration (5 de
+chaque) ; l'âge annoncé dans la politique de confidentialité est respecté. Un échec s'écrit dans le journal du conteneur `backup` et se
+réessaie toutes les dix minutes.
 
 ```sh
 kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh check && echo "moins de 36 h"
@@ -161,8 +162,50 @@ kubectl -n support exec waqf-0 -c backup -- bash /etc/waqf/backup.sh now     # u
 
 **Ce n'est pas suffisant seul** : ces sauvegardes sont dans le même cluster, et les fichiers des emails n'y sont pas. Programmez des
 instantanés réguliers des trois disques (`VolumeSnapshot`, ou l'outil de votre hébergeur), et gardez les secrets ailleurs. Il n'y a pas
-encore ici de restauration en une commande, d'exercice de restauration ni de copie chiffrée vers un stockage S3, qui existent sur une
-machine : essayez une restauration depuis vos instantanés avant de vous y fier.
+encore ici de copie chiffrée vers un stockage S3, qui existe sur une machine.
+
+### Restaurer
+
+```sh
+bash deploy/helm/restore.sh support
+```
+
+La commande montre les sauvegardes, demande laquelle, puis demande d'écrire l'adresse du site avant de changer quoi que ce soit
+(installée sous un autre nom : `WAQF_RELEASE=<nom>` devant).
+
+1. La sauvegarde est chargée **à côté** de la base en service et vérifiée, pendant que l'application tourne. Une sauvegarde d'une version
+   plus récente que celle en service est refusée.
+2. Le pod redémarre. Avant l'application, la base en service est sauvegardée, puis remplacée d'un seul geste. Si cette sauvegarde échoue,
+   la restauration est abandonnée.
+3. Si l'application ne démarre pas sur la base restaurée, celle d'avant est remise, et le pod redémarre encore.
+
+**Poste éteint ou connexion coupée en chemin** : relancer la même commande, elle reprend où elle en était.
+
+**Aucune réponse ne part d'une base restaurée** : sa file contient des réponses peut-être déjà parties. Relisez les dernières demandes,
+renvoyez ce qui manque, puis rallumez l'envoi :
+
+```sh
+bash deploy/helm/restore.sh support --resume
+```
+
+Les personnes effacées depuis la sauvegarde le sont de nouveau au démarrage. Le bot public s'arrête : le relancer depuis sa page.
+
+**Disque de la base perdu** (« base vide alors que des sauvegardes existent ») : la même commande marche, même si l'application n'a jamais
+démarré sur le disque neuf. **Disque des sauvegardes perdu aussi** : revenir d'abord à vos instantanés.
+
+### Exercice de restauration
+
+Une fois par semaine, le conteneur `backup` rejoue la dernière sauvegarde de nuit dans une base jetable, sans toucher au service. Il contrôle
+le schéma, le journal d'audit, les comptes et les clés d'accès. Un échec se réessaie le lendemain. Le résultat (`OK …` ou `ECHEC …`), et
+l'exercice à la demande :
+
+```sh
+kubectl -n support exec waqf-0 -c backup -- cat /backups/waqf/restore-check.last
+bash deploy/helm/restore.sh support --check
+```
+
+Rien ne prévient tout seul d'un échec : branchez la première commande sur votre surveillance. À la différence d'une machine, l'exercice ne
+relit **pas** les fichiers des emails. Il demande une place libre de trois fois la taille de la base sur son disque.
 
 `helm uninstall` garde les trois disques et les secrets. Pour tout effacer, il faut supprimer les `PersistentVolumeClaim` à la main.
 

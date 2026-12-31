@@ -167,6 +167,7 @@ impl Drop for Server {
 #[test]
 fn ac_p2_t54_restore_checks_then_swaps_and_holds_replies() -> TestResult {
     let server = Server::new("ok")?;
+    fs::write(server.root().join("backups/audit-heads.log"), "7 tete\n")?;
     // La plus récente d'abord, quel que soit son nom : la 2 est la nocturne. Un autre fichier n'est pas proposé.
     let said = server.run(&[], &format!("2\n{DOMAIN}\n"), &[])?;
     assert_eq!(said.code, Some(0), "{}", said.text);
@@ -178,6 +179,12 @@ fn ac_p2_t54_restore_checks_then_swaps_and_holds_replies() -> TestResult {
     assert!(said.text.contains("RESTAURÉ : la base est celle du 02/01/2027 à 03 h 17 UTC"), "{}", said.text);
     assert_eq!(server.bases()?, format!("waqf {NIGHT}\n"), "seule la base restaurée reste");
     assert_eq!(server.read("state/send-held")?, "a@example.org\n");
+    // Relevé des lignes d'audit d'avant : de côté, sinon l'exercice du dimanche verrait un journal tronqué.
+    let heads = fs::read_dir(server.root().join("backups"))?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("audit-heads."))
+        .collect::<Vec<_>>();
+    assert!(matches!(heads.as_slice(), [one] if one.starts_with("audit-heads.avant-")), "{heads:?}");
     let order =
         |what: &str| said.calls.lines().position(|l| l.contains(what)).ok_or(format!("{what} : {}", said.calls));
     let steps = [

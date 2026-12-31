@@ -19,7 +19,7 @@ data:
     {{- end }}
     reply_cancel_secs = 5
     {{- .Values.extraConfig | nindent 4 }}
-  {{- range $file := list "Caddyfile" "pg_hba.conf" "10-waqf.sql" "backup.sh" "app-ro.sh" }}
+  {{- range $file := list "Caddyfile" "pg_hba.conf" "10-waqf.sql" "backup.sh" "restore.sh" "app-ro.sh" }}
   {{ $file }}: |
     {{- $.Files.Get (printf "files/%s" $file) | nindent 4 }}
   {{- end }}
