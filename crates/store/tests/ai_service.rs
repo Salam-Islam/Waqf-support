@@ -95,11 +95,19 @@ impl Bench {
     }
 
     async fn trial(&self, now: i64) -> R<Result<Trial, TrialError>> {
-        Ok(start_trial(&mut *self.pool.acquire().await?, &cap()?, &self.sealing, at(now)?).await)
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+        let started = start_trial(&mut conn, &cap()?, &self.sealing, at(now)?).await;
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+        Ok(started)
     }
 
     async fn passed(&self, revision: &str) -> R<bool> {
-        Ok(end_trial(&mut *self.pool.acquire().await?, revision, true, at(NOW)?).await?)
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+        let kept = end_trial(&mut conn, revision, true, at(NOW)?).await;
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+        Ok(kept?)
     }
 
     async fn lines(&self) -> R<Vec<serde_json::Value>> {
