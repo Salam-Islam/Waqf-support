@@ -5,7 +5,7 @@ use std::future::{Future, ready};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use ai::context::{ContextError, Question};
+use ai::context::{ContextError, Instructions, Question};
 use ai::detector::{Category, Detection, Detector, DetectorError, redact_checked};
 use ai::form::{Choices, Form};
 use ai::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
@@ -185,8 +185,11 @@ async fn ac_p6_t9_external_profile_gets_only_the_form() -> R {
         r#"{"topic":"ecran-noir","product":null,"language":"fr","version":null,"tried":[]}"#,
         &Choices::new(&["ecran-noir"], &[], &[], &[])?,
     )?;
-    let sendable = ChatRequest::from_form(&external, "consignes", &form, 100, Reasoning::Off)?;
-    assert!(ChatRequest::from_form(&Profile::local(), "consignes", &form, 100, Reasoning::Off).is_ok());
+    let sendable = ChatRequest::from_form(&external, &Instructions::fixed("consignes"), &form, 100, Reasoning::Off)?;
+    assert!(
+        ChatRequest::from_form(&Profile::local(), &Instructions::fixed("consignes"), &form, 100, Reasoning::Off)
+            .is_ok()
+    );
     // Une requête faite pour le modèle local ne part pas non plus par l'adaptateur externe : refus avant tout réseau
     // (port 1 : une connexion serait refusée).
     let endpoint = Endpoint::parse("https://api.example.org/v1")?;
