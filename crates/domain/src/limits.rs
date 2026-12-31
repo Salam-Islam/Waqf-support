@@ -1303,6 +1303,9 @@ pub const NOTICE_LATE_AFTER: Duration = Duration::from_hours(48);
 /// Annonce refusée définitivement (5xx) par le serveur d'envoi (P2-T40a6) : délai avant le nouvel essai. Le refus peut viser
 /// l'expéditeur, donc la boîte, et non la personne : l'annonce attend que la boîte soit corrigée.
 pub const NOTICE_REFUSED_RETRY: Duration = Duration::from_hours(1);
+/// Destinataires différents dont une boîte a vu refuser définitivement (5xx) la réponse ou l'accusé, sans que rien n'en parte
+/// depuis, avant que la surveillance la dise bloquée (P2-T40a7) : une ou deux adresses fausses ne prouvent rien.
+pub const REFUSED_RECIPIENTS_ALERT: u32 = 3;
 /// Résumé quotidien (P2-T12d) : demandes citées au plus par liste ; au-delà, l'email dit qu'il y en a d'autres.
 pub const DIGEST_LISTED_MAX: u16 = 50;
 /// … et avis réunis au plus dans un résumé ; le reste attend le suivant.

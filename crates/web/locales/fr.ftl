@@ -174,6 +174,7 @@ reply-queued = en file d'envoi
 reply-sent = envoyée
 reply-failed = échec de l'envoi
 reply-why-refused = Un serveur de messagerie a refusé cet email : l'adresse est peut-être fausse, ou la boîte pleine. Vérifiez l'adresse avant de répondre de nouveau.
+reply-why-rejected = Le serveur d'envoi a refusé cet email : l'adresse du contact est peut-être fausse, ou l'adresse d'envoi de l'équipe n'est pas acceptée. Vérifiez l'adresse du contact avant de répondre de nouveau ; si elle est juste, ou si d'autres réponses échouent, prévenez un administrateur.
 reply-why-no-address = Rien n'est parti : le contact n'a aucune adresse email utilisable.
 reply-why-file = Rien n'est parti : un fichier joint n'a pas pu être relu. Joignez-le de nouveau, puis renvoyez votre réponse.
 reply-why-unreachable = Rien n'est parti malgré plusieurs essais : un serveur de messagerie ne répond pas, ou refuse pour l'instant. Répondez de nouveau ; si cela recommence, prévenez un administrateur.

@@ -43,7 +43,7 @@ async function enter(browser: Browser, who: keyof typeof people, lang: string) {
 
 test("ac_p1_t22_refused_reply_replaces_the_queued_message_e2e", async ({ browser }) => {
   for (const [lang, queued, why] of [
-    ["fr", "Réponse mise en file d'envoi.", "Un serveur de messagerie a refusé cet email"],
+    ["fr", "Réponse mise en file d'envoi.", "Le serveur d'envoi a refusé cet email"],
     ["ar", "", ""],
   ] as const) {
     const [number, id] = request(`issue-${lang}`);

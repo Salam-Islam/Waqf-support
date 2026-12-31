@@ -174,6 +174,7 @@ reply-queued = queued for sending
 reply-sent = sent
 reply-failed = sending failed
 reply-why-refused = A mail server refused this email: the address may be wrong, or the mailbox full. Check the address before replying again.
+reply-why-rejected = The sending server refused this email: the contact's address may be wrong, or your team's sending address is not accepted. Check the contact's address before replying again; if it is right, or if other replies fail, tell an administrator.
 reply-why-no-address = Nothing was sent: the contact has no usable email address.
 reply-why-file = Nothing was sent: an attached file could not be read back. Attach it again, then send your reply.
 reply-why-unreachable = Nothing was sent after several attempts: a mail server is not responding, or refuses for now. Reply again; if it happens again, tell an administrator.
