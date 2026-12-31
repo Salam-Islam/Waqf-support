@@ -303,13 +303,36 @@ pub struct ViewCounts {
     pub absent: i64,
 }
 
-/// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement, sauf
-/// `mentions` (tout statut, mentions non lues seulement). Mêmes conditions que `list` (un test les compare).
-pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Result<ViewCounts, RepoError> {
+/// Demandes en retard et bientôt en retard, de toute l'équipe : les mêmes pour chaque agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, sqlx::FromRow)]
+pub struct LateCounts {
+    pub late: i64,
+    pub soon: i64,
+}
+
+/// Compte les demandes en retard et bientôt en retard. Lit toutes les demandes ouvertes : le plus cher des compteurs.
+pub async fn late_counts(conn: &mut PgConnection, sla: SlaClock) -> Result<LateCounts, RepoError> {
     let sla = sla.binds();
     let counts = sqlx::query_as(
-        "WITH sla AS MATERIALIZED (SELECT * FROM conversation_sla($2, $3, $4, $5, $6))
-         SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
+        "SELECT count(*) FILTER (WHERE s.sla = 'late') AS late, count(*) FILTER (WHERE s.sla = 'soon') AS soon
+         FROM conversation_sla($1, $2, $3, $4, $5) s",
+    )
+    .bind(&sla.priorities)
+    .bind(&sla.first)
+    .bind(&sla.resolve)
+    .bind(sla.now)
+    .bind(sla.soon)
+    .fetch_one(conn)
+    .await?;
+    Ok(counts)
+}
+
+/// Compteurs des vues en une seule requête (`late` : ceux des retards, déjà lus), sur les conversations `open`, `pending`
+/// ou `snoozed` seulement, sauf `mentions` (tout statut, mentions non lues seulement). Mêmes conditions que `list` (un test
+/// les compare).
+pub async fn counts(conn: &mut PgConnection, me: AgentId, late: LateCounts) -> Result<ViewCounts, RepoError> {
+    let counts = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
                 count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id = $1::uuid) AS mine,
                 count(*) FILTER (WHERE c.status = 'pending') AS pending,
                 count(*) FILTER (WHERE c.status = 'open') AS open,
@@ -319,17 +342,13 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Resu
                 count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IN (SELECT g.id FROM agents g WHERE g.id <> $1::uuid AND NOT g.available)) AS absent,
                 (SELECT count(DISTINCT nm.conversation_id) FROM note_mentions nm
                  WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions,
-                (SELECT count(*) FILTER (WHERE s.sla = 'late') FROM sla s) AS late,
-                (SELECT count(*) FILTER (WHERE s.sla = 'soon') FROM sla s) AS soon
+                $2::bigint AS late, $3::bigint AS soon
          FROM conversations c
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )
     .bind(me.to_string())
-    .bind(&sla.priorities)
-    .bind(&sla.first)
-    .bind(&sla.resolve)
-    .bind(sla.now)
-    .bind(sla.soon)
+    .bind(late.late)
+    .bind(late.soon)
     .fetch_one(conn)
     .await?;
     Ok(counts)

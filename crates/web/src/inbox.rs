@@ -448,10 +448,9 @@ impl Nav {
     /// Navigation d'une page `here` hors des demandes. L'erreur est déjà journalisée.
     pub(crate) async fn load(state: &AppState, principal: &Principal, here: &'static str) -> Result<Self, StatusCode> {
         let read = async {
+            let late = crate::late_counts::read(state).await?;
             let mut conn = state.pool.acquire().await?;
-            let set = state.service.get();
-            let sla = inbox::SlaClock { policy: set.sla, soon: set.reminders.soon(), now: state.clock.now() };
-            let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
+            let counts = inbox::counts(&mut conn, principal.agent(), late).await?;
             let agent = store::agents::name_and_availability(&mut conn, principal.agent()).await?;
             Ok::<_, RepoError>((counts, agent))
         };
@@ -570,6 +569,8 @@ pub(crate) async fn load_screen(
     let prefix = &state.settings.conversation_prefix;
     let now = state.clock.now();
     let loaded = async {
+        // Avant de prendre une connexion : attendre le compte d'un autre n'en retient aucune.
+        let late = crate::late_counts::read(state).await?;
         let mut conn = state.pool.acquire().await?;
         let tag_id = match &filters.tag {
             Some(slug) => store::tags::id_of(&mut conn, slug).await.map_err(|_| RepoError::Corrupt)?,
@@ -607,7 +608,7 @@ pub(crate) async fn load_screen(
         let set = state.service.get();
         let sla = inbox::SlaClock { policy: set.sla, soon: set.reminders.soon(), now };
         let page = inbox::list(&mut conn, view, principal.agent(), after, filter, sla).await?;
-        let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
+        let counts = inbox::counts(&mut conn, principal.agent(), late).await?;
         let agent = store::agents::name_and_availability(&mut conn, principal.agent()).await?;
         // Le choix du filtre n'est offert que sur la liste de l'inbox ; à côté d'une conversation, le catalogue ne sert
         // qu'à nommer l'étiquette de la pastille.

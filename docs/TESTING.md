@@ -50,7 +50,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
 | Scripts du formulaire du site, et du parcours du bot | ≤ 30 Kio sans compression | en place (`contact_page.rs`, `bot_page.rs`) |
 | Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |
-| Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 8 pour la liste (9 avec un filtre par étiquette), 19 pour une demande (plafonds écrits dans `speed_budget.rs`), le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
+| Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 9 pour la liste (10 avec un filtre par étiquette), 20 pour une demande (plafonds écrits dans `speed_budget.rs`), le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
 | Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) | en place |
 
 ## 3. Conventions
