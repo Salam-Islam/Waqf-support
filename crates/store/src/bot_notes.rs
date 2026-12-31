@@ -10,6 +10,7 @@ use domain::limits;
 use sqlx::{Connection, PgConnection};
 
 use crate::bot::{self, BotStoreError};
+use crate::realtime;
 
 pub type Notes = BTreeMap<BlockId, BlockNote>;
 
@@ -58,6 +59,7 @@ pub async fn set(
             .bind(note.as_str()),
     };
     if query.execute(&mut *tx).await?.rows_affected() == 1 {
+        realtime::bot_changed(&mut tx).await?;
         tx.commit().await?;
         return Ok(());
     }

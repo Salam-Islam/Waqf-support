@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 93] = [
+    let more_objects: [(&str, &str, &str); 94] = [
         // Le premier serveur de chaque secret (P2-T38c, 0193) : ajouté, jamais changé ni supprimé.
         ("app_rw", "mailbox_servers", "INSERT SELECT"),
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
@@ -194,6 +194,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "bot_layout", "DELETE INSERT SELECT"),
         // Notes de l'équipe sur les blocs (P5-T7, 0196).
         ("app_rw", "bot_notes", "DELETE INSERT SELECT"),
+        // Présence dans l'éditeur du bot (P5-T12, 0202).
+        ("app_rw", "bot_presence", "DELETE INSERT SELECT"),
         // Service d'IA extérieur (P6-T11, 0197) : retiré quand il est oublié ou que son adresse change.
         ("app_rw", "ai_service", "DELETE INSERT SELECT"),
         // Essais de l'IA (P6-T7, 0201) : demandés, pris, finis, puis oubliés. Rien pour `app_ro`.
@@ -322,7 +324,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 65] = [
+    let columns: [(&str, &str, &str, String); 66] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -368,6 +370,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "started_at finished_at calls input_used output_used model rules_version proposal reason failed_check masked question_cut body raw cards"
                 .to_string(),
         ),
+        ("app_rw", "bot_presence", "UPDATE", "flow block kind expires_at".to_string()),
         // Ni `id` ni `address`, auxquels la clé chiffrée est liée.
         (
             "app_rw",

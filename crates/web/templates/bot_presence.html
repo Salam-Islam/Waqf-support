@@ -1,0 +1,7 @@
+{#- Les autres personnes dans l'éditeur du bot (P5-T12b) ; `waqf-collegues.js` y ajoute le nom du bloc, que la page connaît. #}
+<div id="collegues-lus" data-etat="{{ stamp }}">
+{%- for p in present %}
+{%- let writes = p.at.kind == PresenceKind::Composing %}
+<span class="presence{% if writes %} presence-composing{% endif %}" data-flow="{{ p.at.flow.get() }}"{% if let Some(block) = p.at.block %} data-bloc="{{ block.get() }}"{% endif %}><bdi>{{ p.name }}</bdi> {% if writes %}{{ tr.msg("bot-presence-edits") }}{% else %}{{ tr.msg("bot-presence-views") }}{% endif %}</span>
+{%- endfor %}
+</div>

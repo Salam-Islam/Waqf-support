@@ -24,7 +24,7 @@ use crate::bot_canvas::Reader;
 use crate::bot_names::{Cited, ReadError};
 use crate::bot_page::{Asked, EXAMPLE, LANGUAGES, Met, Page, Pictures, Sizes, meets, offered, spoken};
 use crate::frame::OwnPolicy;
-use crate::session::Signed;
+use crate::session::{Framed, Signed};
 use crate::{AppState, assets, bot_cards, i18n, no_store, render};
 
 /// `script-src 'self'` désigne l'adresse de la page, pas son origine isolée. Aucun `connect-src` : rien ne s'appelle.
@@ -170,7 +170,7 @@ fn failed(error: &ReadError, tr: i18n::Tr<'_>) -> Response {
 
 pub(crate) async fn page(
     State(state): State<AppState>,
-    Signed { principal, .. }: Signed,
+    Framed(Signed { principal, .. }): Framed,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
