@@ -109,6 +109,12 @@ fn copy_of(ids: &[u32], at: Option<(BlockId, usize)>) -> GraphOp {
     GraphOp::CopyBlocks { ids: ids.iter().copied().map(b).collect(), at }
 }
 
+#[cfg(test)]
+fn into_sub(ids: &[u32], exits: &[&str]) -> GraphOp {
+    let exits = exits.iter().map(|exit| name(exit)).collect();
+    GraphOp::IntoSub { ids: ids.iter().copied().map(b).collect(), name: name("Compte"), exits }
+}
+
 /// Décide `op`, vérifie que l'inverse rend le graphe de départ (identifiants jamais rendus), et rend l'état suivant.
 #[cfg(test)]
 fn round_trip(draft: &GraphDraft, op: GraphOp) -> GraphDraft {
@@ -393,6 +399,7 @@ fn ac_p5_t1_graph_ops_codes_without_text() {
         (copy_of(&[3], None), "copy_blocks", Some(3)),
         (copy_of(&[3], Some((b(1), 0))), "copy_blocks", Some(1)),
         (GraphOp::RemoveBlocks { ids: [b(4), b(3)].into() }, "remove_blocks", Some(3)),
+        (into_sub(&[4, 3], &["Suite"]), "into_sub", Some(3)),
         (GraphOp::Several(vec![GraphOp::RemoveBlock { id: b(3) }]), "several", Some(3)),
         (GraphOp::RemoveBlock { id: b(3) }, "remove_block", Some(3)),
         (GraphOp::BypassBlock { id: b(3), to: Some(b(4)) }, "bypass_block", Some(3)),
@@ -456,6 +463,11 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
         (proptest::collection::btree_set(id().prop_map(b), 0..4), proptest::option::of((id().prop_map(b), 0usize..3)))
             .prop_map(|(ids, at)| GraphOp::CopyBlocks { ids, at }),
         proptest::collection::btree_set(id().prop_map(b), 0..4).prop_map(|ids| GraphOp::RemoveBlocks { ids }),
+        (proptest::collection::btree_set(id().prop_map(b), 0..4), 1usize..3).prop_map(|(ids, n)| GraphOp::IntoSub {
+            ids,
+            name: name("Compte"),
+            exits: vec![name("Suite"); n],
+        }),
         (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::BypassBlock { id: b(n), to: t.map(b) }),
         (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::SetBlock { id: b(n), kind: message(t) }),
         (id(), 0usize..3, proptest::option::of(id())).prop_map(|(n, e, t)| GraphOp::Link {
@@ -935,4 +947,203 @@ fn ac_p5_t12_free_answer_name() {
     let kept = format!("{} 2", "a".repeat(limits::BOT_ANSWER_NAME_MAX_CHARS - 2));
     assert_eq!(free(&long, &[&long]), kept);
     assert!(AnswerName::free(" ", &taken(&[])).is_err());
+}
+
+/// Un parcours par défaut : Début 1 → Boutons 2 → (Message 3 → Boutons 4 → (Message 5 | libre) | Équipe 6), 5 → Équipe 6.
+#[cfg(test)]
+fn nested() -> GraphDraft {
+    let blocks = vec![
+        block(1, BlockKind::Start { next: Some(b(2)) }),
+        block(2, buttons(&[Some(3), Some(6)])),
+        block(3, message(Some(4))),
+        block(4, buttons(&[Some(5), None])),
+        block(5, message(Some(6))),
+        block(6, BlockKind::Team),
+    ];
+    let main = Flow { id: f(1), name: name("Accueil"), kind: FlowKind::Default, blocks };
+    GraphDraft::new(Graph::new(vec![main]).unwrap(), 0, 7, 2).unwrap()
+}
+
+/// Les blocs choisis passent dans un sous-parcours, les mêmes ; à leur place, un bloc l'appelle, et chaque suite repart où elle allait.
+#[test]
+fn ac_p5_t7_chosen_blocks_become_a_sub_flow() {
+    let draft = nested();
+    let ids = |ids: &[u32]| ids.iter().copied().map(b).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(draft.graph().ways_out(&ids(&[3, 4])), [Some(b(5)), None]);
+    assert_eq!(draft.graph().ways_out(&ids(&[4, 5])), [None, Some(b(6))]);
+    assert_eq!(draft.graph().ways_out(&ids(&[2, 3])), [Some(b(6)), Some(b(4))]);
+    assert_eq!(draft.graph().ways_out(&ids(&[6])), []);
+    let next = round_trip(&draft, into_sub(&[3, 4], &["Lu", "Rien"]));
+    let [main, sub] = next.graph().flows() else { panic!("deux parcours") };
+    let call = BlockKind::GoTo { flow: f(2), exits: vec![Some(b(5)), None] };
+    assert_eq!(
+        main.blocks,
+        [
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, buttons(&[Some(10), Some(6)])),
+            block(5, message(Some(6))),
+            block(6, BlockKind::Team),
+            block(10, call),
+        ]
+    );
+    assert_eq!((sub.id, &sub.name), (f(2), &name("Compte")));
+    assert_eq!(sub.kind, FlowKind::Sub { exits: vec![name("Lu"), name("Rien")] });
+    assert_eq!(
+        sub.blocks,
+        [
+            block(7, BlockKind::Start { next: Some(b(3)) }),
+            block(3, message(Some(4))),
+            block(4, buttons(&[Some(8), Some(9)])),
+            block(8, BlockKind::SubEnd { exit: 0 }),
+            block(9, BlockKind::SubEnd { exit: 1 }),
+        ]
+    );
+    assert_eq!((next.next_block(), next.next_flow()), (11, 3));
+    // Plusieurs chemins vers la même suite : une seule sortie. Plusieurs liens vers la même entrée : tous vers l'appel.
+    let next = round_trip(&draft, into_sub(&[2, 3, 4, 5], &["Équipe", "Rien"]));
+    assert_eq!(next.graph().ways_out(&ids(&[1])), [Some(b(10))]);
+    let twice = draft.decide(GraphOp::Link { from: b(2), exit: 1, to: Some(b(3)) }).unwrap().0;
+    let next = round_trip(&twice, into_sub(&[3], &["Suite"]));
+    assert_eq!(next.graph().ways_out(&ids(&[2])), [Some(b(9))]);
+    // Appelé ensuite d'ailleurs : le même sous-parcours, deux appels.
+    let again = BlockKind::GoTo { flow: f(2), exits: vec![None] };
+    let twice = round_trip(&next, GraphOp::InsertBlock { from: b(4), exit: 1, kind: again });
+    let calls = twice.graph().flows().iter().flat_map(|flow| &flow.blocks).filter(|b| b.kind.called().is_some());
+    assert_eq!(calls.count(), 2);
+}
+
+#[test]
+fn ac_p5_t7_sub_flow_from_blocks_refused() {
+    let draft = nested();
+    for (ids, exits, why) in [
+        // Le Début reste, et tous les blocs sont du même parcours.
+        (&[1, 2][..], &["A", "B"][..], GraphOpError::Misplaced),
+        (&[], &["A"], GraphOpError::Unknown),
+        (&[3, 99], &["A"], GraphOpError::Unknown),
+        // On y entre par deux blocs : l'un depuis le chemin, l'autre depuis un bloc resté dehors, ou depuis nulle part.
+        (&[3, 5], &["A", "B"], GraphOpError::Entries),
+        (&[4, 6], &["A", "B"], GraphOpError::Entries),
+        // Un nom par sortie.
+        (&[3, 4], &["A"], GraphOpError::ExitCount),
+        (&[3, 4], &["A", "B", "C"], GraphOpError::ExitCount),
+        // Tout s'y finit : rien ne suivrait.
+        (&[6], &[], GraphOpError::Ends),
+        (&[6], &["A"], GraphOpError::Ends),
+    ] {
+        assert_eq!(draft.decide(into_sub(ids, exits)), Err(why), "{ids:?} {exits:?}");
+    }
+    // Ni dans un sous-parcours, ni avec un appel : un seul niveau.
+    let sub = sample().decide(GraphOp::NewBlock { flow: f(3), kind: BlockKind::Team }).unwrap().0;
+    assert_eq!(sub.decide(into_sub(&[9], &["A"])), Err(GraphOpError::Misplaced));
+    let call = BlockKind::GoTo { flow: f(3), exits: vec![None] };
+    let calling = sample().decide(GraphOp::InsertBlock { from: b(1), exit: 0, kind: call }).unwrap().0;
+    assert_eq!(calling.decide(into_sub(&[9], &["A"])), Err(GraphOpError::Misplaced));
+    // Plus de sorties qu'un sous-parcours n'en peut avoir.
+    let many: Vec<Option<u32>> = (3..12).map(Some).collect();
+    let mut blocks = vec![block(1, BlockKind::Start { next: Some(b(2)) }), block(2, buttons(&many))];
+    blocks.extend((3..13).map(|n| block(n, if n == 3 { buttons(&[Some(4), Some(12)]) } else { BlockKind::Team })));
+    let main = Flow { id: f(1), name: name("Accueil"), kind: FlowKind::Default, blocks };
+    let wide = GraphDraft::new(Graph::new(vec![main]).unwrap(), 0, 13, 2).unwrap();
+    assert!(wide.decide(into_sub(&[2], &["A"; 9])).is_ok());
+    let refused = Err(GraphOpError::Graph(GraphError::SubExits(f(2))));
+    let ten = wide.decide(GraphOp::Link { from: b(2), exit: 1, to: None }).unwrap().0;
+    let ten = ten.decide(GraphOp::Link { from: b(3), exit: 0, to: Some(b(4)) }).unwrap().0;
+    assert_eq!(ten.decide(into_sub(&[2, 3], &["A"; 10])), refused);
+}
+
+/// Une question emporte son numéro : ce qui cite sa réponse, avant comme après, la cite toujours.
+#[test]
+fn ac_p5_t7_sub_flow_keeps_cited_answers() {
+    let cites = |n: u32, next| BlockKind::Message {
+        text: Texts::new(vec![(fr(), Message::parse(&format!("Merci {{{{{n}}}}}.")).unwrap())]).unwrap(),
+        next,
+    };
+    let blocks = vec![
+        block(1, BlockKind::Start { next: Some(b(2)) }),
+        block(2, question("Prénom", Some(b(3)), Some(b(3)))),
+        block(3, cites(2, Some(b(4)))),
+        block(4, question("Ville", Some(b(5)), Some(b(5)))),
+        block(5, cites(4, Some(b(6)))),
+        block(6, BlockKind::Team),
+    ];
+    let main = Flow { id: f(1), name: name("Accueil"), kind: FlowKind::Default, blocks };
+    let draft = GraphDraft::new(Graph::new(vec![main]).unwrap(), 0, 7, 2).unwrap();
+    let next = round_trip(&draft, into_sub(&[3, 4], &["Suite"]));
+    let asked = next.graph().asked_before();
+    assert!(asked.get(&b(3)).unwrap().contains(&b(2)), "posée avant l'appel");
+    assert!(asked.get(&b(5)).unwrap().contains(&b(4)), "posée dans le sous-parcours");
+    assert_eq!(next.graph().answer_names(), draft.graph().answer_names());
+}
+
+proptest! {
+    /// Faire un sous-parcours ne change rien au chemin du visiteur : chaque sortie mène au même bloc qu'avant.
+    #[test]
+    fn ac_p5_t7_sub_flow_changes_no_way(
+        ops in proptest::collection::vec(any_op(), 0..12),
+        ids in proptest::collection::btree_set((1u32..16).prop_map(b), 1..5),
+    ) {
+        let mut draft = sample();
+        for op in ops {
+            if let Ok((next, _)) = draft.decide(op) {
+                draft = next;
+            }
+        }
+        gathered(&draft, ids);
+    }
+}
+
+/// La même règle sur chaque choix possible dans un parcours : assez aboutissent pour qu'elle ne passe pas à vide.
+#[test]
+fn ac_p5_t7_sub_flow_of_any_choice_changes_no_way() {
+    let draft = nested();
+    let choice = |bits: u32| (2..=6).filter(|n| bits >> n & 1 == 1).map(b).collect();
+    let made = (0..128u32).step_by(4).filter(|bits| gathered(&draft, choice(*bits))).count();
+    // Les dix suites de blocs qui se suivent de 2 à 5, et tous à la fois : il y reste une sortie libre.
+    assert_eq!(made, 11);
+}
+
+/// Fait un sous-parcours de ces blocs et compare tous les pas possibles ; faux : refusé.
+#[cfg(test)]
+fn gathered(draft: &GraphDraft, ids: std::collections::BTreeSet<BlockId>) -> bool {
+    let exits = vec![name("Suite"); draft.graph().ways_out(&ids).len()];
+    let Ok((next, _)) = draft.decide(GraphOp::IntoSub { ids, name: name("Compte"), exits }) else { return false };
+    for (was, is) in draft.graph().flows().iter().zip(next.graph().flows()) {
+        assert_eq!(steps(draft.graph(), was), steps(next.graph(), is));
+    }
+    true
+}
+
+/// Chaque pas d'une marche depuis le Début : un bloc, le rang de sa sortie, le bloc suivant. Les appels et les fins de
+/// sous-parcours se traversent sans se voir.
+#[cfg(test)]
+fn steps(graph: &Graph, flow: &Flow) -> std::collections::BTreeSet<(BlockId, usize, Option<BlockId>)> {
+    let find = |id| graph.flows().iter().flat_map(|flow| &flow.blocks).find(|block| block.id == id).unwrap();
+    // Le prochain bloc que l'on voit, et l'appel d'où il sera rendu.
+    let land = |mut to: Option<BlockId>, mut call: Option<BlockId>| loop {
+        let at = to?;
+        to = match (&find(at).kind, call) {
+            (BlockKind::GoTo { flow, .. }, _) if graph.flows().iter().any(|other| other.id == *flow) => {
+                call = Some(at);
+                graph.flows().iter().find(|other| other.id == *flow)?.blocks.first()?.kind.exits().first().copied()?
+            }
+            (BlockKind::SubEnd { exit }, Some(from)) => {
+                call = None;
+                find(from).kind.exits().get(*exit).copied().flatten()
+            }
+            _ => return Some((at, call)),
+        };
+    };
+    let (mut todo, mut seen) = (vec![(flow.blocks.first().unwrap().id, None)], std::collections::BTreeSet::new());
+    let mut steps = std::collections::BTreeSet::new();
+    while let Some((id, call)) = todo.pop() {
+        if !seen.insert((id, call)) {
+            continue;
+        }
+        for (rank, to) in find(id).kind.exits().into_iter().enumerate() {
+            let next = land(to, call);
+            steps.insert((id, rank, next.map(|(id, _)| id)));
+            todo.extend(next);
+        }
+    }
+    steps
 }

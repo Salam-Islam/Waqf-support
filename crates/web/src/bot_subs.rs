@@ -4,9 +4,10 @@
 
 use axum::http::StatusCode;
 use domain::bot::Label;
-use domain::bot::graph::{BlockKind, Flow, FlowId, FlowKind, Graph, GraphOp};
+use domain::bot::graph::{BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphOp};
 use domain::limits;
 
+use crate::bot_canvas::{Names, Reader};
 use crate::bot_changes::separators;
 use crate::bot_faults::{Faults, Told};
 use crate::bot_flows::{Answer, Typed, refused, seal, settings};
@@ -49,6 +50,44 @@ fn names<'t>(typed: impl Iterator<Item = &'t str>) -> Result<Vec<Label>, &'stati
         names.push(name);
     }
     if names.is_empty() { Err("flows-no-exit") } else { Ok(names) }
+}
+
+/// Le nom de chaque sortie d'un sous-parcours fait de blocs choisis : le début de ce que dit le bloc où elle menait, sinon sa sorte ;
+/// numéroté s'il est pris.
+pub(crate) fn exits_after(graph: &Graph, ways: &[Option<BlockId>], tr: &Tr<'_>) -> Result<Vec<Label>, Refusal> {
+    let unnamed = Names::default();
+    let blocks = || graph.flows().iter().flat_map(|flow| flow.blocks.iter().map(move |block| (flow, block)));
+    let said = |way: &Option<BlockId>| {
+        let Some((flow, block)) = way.and_then(|to| blocks().find(|(_, block)| block.id == to)) else {
+            return [tr.msg("into-exit"), tr.msg("into-exit")];
+        };
+        let (kind, reader) = (&block.kind, Reader { graph, flow, names: &unnamed, tr });
+        let own = kind.text().is_some() || kind.outside().is_some() || kind.picture().is_some();
+        let parts = own.then(|| reader.body(kind)).flatten().unwrap_or_default();
+        [excerpt(parts.into_iter().map(|part| part.text).collect()), reader.face(kind).1]
+    };
+    let mut names: Vec<Label> = Vec::new();
+    for way in ways {
+        let words = said(way);
+        // Un début de texte peut ne pas faire un nom : une adresse coupée, un numéro, rien d'écrit.
+        let tries = words
+            .iter()
+            .filter(|word| !word.is_empty())
+            .flat_map(|word| std::iter::once(word.clone()).chain((2..=ways.len()).map(move |n| format!("{word} {n}"))));
+        let free = |name: &Label| !names.iter().any(|other| same(other, name));
+        let name = tries.filter_map(|name| Label::parse(&name).ok()).find(free);
+        names.push(name.ok_or(Refusal(StatusCode::UNPROCESSABLE_ENTITY, "gesture-refused"))?);
+    }
+    Ok(names)
+}
+
+/// Le début d'un texte, sur une ligne, assez court pour un nom numéroté.
+fn excerpt(text: String) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(limits::BOT_LABEL_ADVICE_CHARS) {
+        Some((end, _)) => format!("{}…", line.get(..end).unwrap_or_default().trim_end()),
+        None => line,
+    }
 }
 
 /// Un sous-parcours vide, avec une sortie par ligne tapée ; ou la copie d'un autre, avec les siennes.

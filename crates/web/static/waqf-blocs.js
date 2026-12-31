@@ -293,6 +293,11 @@
     const name = ids.length > 1 ? `${byId("copie").dataset.plusieurs} ${ids.length}` : byId(`fiche-${ids[0]}-nom`).textContent.trim();
     return { ids, seen: ids.map((id) => byId(`fiche-${id}`).dataset.sceau).join(","), flow: flow(), name, ends: ways.every(({ dataset }) => ids.includes(dataset.etait)) };
   };
+  // Les blocs choisis et où ils mènent, sans le Début, qui reste : il n'a pas de quoi se retirer.
+  const together = () => {
+    const ids = group("groupe").filter((id) => byId(`retire-${id}`));
+    return { block: ids.join(","), was: ids.map((id) => byId(`retire-${id}`).dataset.etait).join(",") };
+  };
   // Une touche sans effet se dit : sans cela, on croirait avoir copié.
   const tell = (why, ...more) => {
     const said = byId("copie");
@@ -466,10 +471,7 @@
       return;
     }
     if (target.closest("#retire-groupe")) {
-      // Le Début reste : il n'a pas de quoi se retirer.
-      const ids = group("groupe").filter((id) => byId(`retire-${id}`));
-      const was = ids.map((id) => byId(`retire-${id}`).dataset.etait).join(",");
-      ask("retire-groupe", { gesture: "remove", block: ids.join(","), was }, { then: (calm) => {
+      ask("retire-groupe", { gesture: "remove", ...together() }, { then: (calm) => {
         if (calm) document.querySelector(".bloc").focus();
       } });
       return;
@@ -484,6 +486,15 @@
         else document.querySelector(".bloc").focus();
       },
     });
+  });
+  // Un sous-parcours de ces blocs : la page ouvre celui qui l'appelle, et dit comment l'appeler d'ailleurs.
+  main.addEventListener("submit", (event) => {
+    if (event.target.id !== "groupe-sous") return;
+    event.preventDefault();
+    ask("groupe-sous-nom", { gesture: "into", ...together(), value: byId("groupe-sous-nom").value }, { then: (calm) => {
+      landed(1)(calm);
+      tell("sous");
+    } });
   });
   byId("ajouter-lien").addEventListener("submit", (event) => {
     event.preventDefault();

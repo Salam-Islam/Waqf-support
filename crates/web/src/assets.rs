@@ -105,21 +105,21 @@ pub(crate) const EDITOR_SCRIPT: Asset = Asset {
 /// Ajouter, relier et retirer un bloc du bot (P5-T7b), avec le précédent.
 pub(crate) const SHAPES_SCRIPT: Asset = Asset {
     name: "waqf-blocs.js",
-    integrity: "sha384-lFqZkZdhRmNvHin9cQw3EDZmAbtH/oc2DK1pgPN0rSFH4L+u/dHKH61J3JlmN2RB",
+    integrity: "sha384-MWDxTdS+BNOEhOQwbOa9iNLOQKBx2FuJGZvPp2B5VRD0ZkegUMOkXudjlGWIAYiM",
     body: include_bytes!("../static/waqf-blocs.js"),
 };
 
 /// Plusieurs blocs du bot à la fois (P5-T7d3), avec les précédents.
 pub(crate) const GROUP_SCRIPT: Asset = Asset {
     name: "waqf-groupe.js",
-    integrity: "sha384-5AbBgGQR5sPLXkUb2eurgKQUUY6qQSuDV9icN1QaAswK/JVon7SfhaDKvXu8MOfM",
+    integrity: "sha384-fYPWmOxNR3lje5Tno2MOIIq9/KK+B+fkV0d9Aane7BqIt+qUQKwerRy8m3MhUCFC",
     body: include_bytes!("../static/waqf-groupe.js"),
 };
 
 /// Gestes de l'éditeur du bot (P5-T7), seul sur `/bot`, pour qui modifie le bot.
 pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     name: "waqf-gestes.js",
-    integrity: "sha384-fs3i+t9jAms2AFwcv2Wt1oeb+BjQ1yKVz7M9w1umTgsQYfQ2JU1Z94YU8JCYriDe",
+    integrity: "sha384-8/0lAWNmZtj9ylsLvOcH6+NPfRdvYQ4tjscYoxtVuyL4kY30ERWtHCPYYOGWYDwf",
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
