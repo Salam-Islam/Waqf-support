@@ -748,7 +748,7 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 /* Champ vide et sans curseur : la mise en forme et le délai d'annulation attendent, à leur place ; Tab et la souris les montrent
    (P1-T26). */
 :is(.reply-tools, .reply-preview, .gestes small) { transition: opacity var(--vite) var(--courbe); }
-.composer:not(:focus-within, :hover):has(#reply-body:placeholder-shown) :is(.reply-tools, .reply-preview, .gestes small:not(.reply-parallel)) { opacity: 0; }
+@media (hover: hover) { .composer:not(:focus-within, :hover):has(#reply-body:placeholder-shown) :is(.reply-tools, .reply-preview, .gestes small:not(.reply-parallel)) { opacity: 0; } }
 .reply-tools span { font-weight: 600; }
 .reply-bar #reply-status { flex: 1; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */

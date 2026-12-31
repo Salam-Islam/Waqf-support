@@ -20,7 +20,7 @@
 {%- endfor %}
 {%- if !nav.beyond().is_empty() %}
 {#- Pages de gestion, rangées sous « Plus » (P1-T26) ; au téléphone, `#rail-plus` les montre déjà. #}
-<li><details class="rail-autres" data-menu><summary class="rail-lien"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg>{{ tr.msg("rail-more") }}</summary>
+<li><details class="rail-autres" data-menu><summary class="rail-lien"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg>{{ tr.msg("rail-more") }}{% for (href, label, _) in nav.beyond() %}{% if *href == nav.here %}<span class="visually-hidden"> ({{ tr.msg(label) }})</span>{% endif %}{% endfor %}</summary>
 <ul role="list">
 {%- for (href, label, icon) in nav.beyond() %}
 <li><a class="rail-lien" href="{{ href }}"{% if *href == nav.here %} aria-current="true"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></li>

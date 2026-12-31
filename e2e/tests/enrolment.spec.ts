@@ -2053,12 +2053,19 @@ test("ac_p1_t26_ctrl_enter_sends_once_and_can_be_undone", async ({ browser }, in
   await expect(reply).toHaveValue("Bonjour,\non regarde.");
   await reply.evaluate((area) => area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, repeat: true, bubbles: true, cancelable: true })));
   expect(await count("m.kind = 'public_reply'")).toBe("0");
+  // Ce qui est tapé avant la réponse du serveur n'est pas perdu : c'est le texte suivant.
+  await tab.route(/\/reply$/, async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
   await reply.press("Control+Enter");
+  await reply.pressSequentially("Ensuite");
   const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
   await expect(cancel).toBeVisible();
+  await expect(reply).toHaveValue("Ensuite");
   expect(await count("m.kind = 'public_reply'")).toBe("1");
   await cancel.click();
-  await expect(reply).toHaveValue("Bonjour,\non regarde.");
+  await expect(reply).toHaveValue("Bonjour,\non regarde.\n\nEnsuite");
   await expect.poll(() => sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id
                                 JOIN conversations c ON c.id = m.conversation_id
                                 WHERE c.number = ${number} AND o.cancelled_at IS NOT NULL`)).toBe("1");
@@ -2066,7 +2073,16 @@ test("ac_p1_t26_ctrl_enter_sends_once_and_can_be_undone", async ({ browser }, in
   await tab.locator("#note-body").fill("Vu avec le bureau.");
   await tab.locator("#note-body").press("Meta+Enter");
   await expect(tab.locator("#main").getByText("Vu avec le bureau.").first()).toBeVisible();
+  await expect(tab.locator("#note-body")).toHaveValue("");
   expect(await count("m.kind = 'public_reply'")).toBe("1");
+  // Un geste replié dans un panneau fermé (fenêtre étroite) s'atteint par la palette, qui ouvre les deux.
+  await tab.setViewportSize({ width: 1100, height: 800 });
+  await tab.locator("#fiche").evaluate((panel: HTMLDetailsElement) => (panel.open = false));
+  await tab.keyboard.press("Control+k");
+  await tab.locator("#palette-input").fill("Gérer cette");
+  await tab.keyboard.press("Enter");
+  await expect(tab.locator("#gerer-personne")).toBeFocused();
+  await expect(tab.locator("#gerer a").last()).toBeVisible();
   await context.close();
 });
 

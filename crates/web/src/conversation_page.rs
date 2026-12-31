@@ -901,7 +901,7 @@ pub(crate) async fn page(
     let manages = can_erase_person(&principal).is_ok() || (head.mergeable && can_merge_contacts(&principal).is_ok());
     let shortcuts = [
         (can, "r", "shortcut-reply"),
-        (can, "Ctrl Enter", "shortcut-send"),
+        (can || notes, "Ctrl Enter", "shortcut-send"),
         (notes, "n", "shortcut-note"),
         (triage.is_some(), "a", "shortcut-assign"),
         (resolvable, "e", "shortcut-resolve"),
