@@ -1,7 +1,7 @@
 //! P2-T21 : une seule garde de session (`web::session::Signed`). Toute route refuse une requête sans session, sauf une
-//! liste publique écrite ici ; le refus ramène à la page demandée, ou change la page entière pour un geste htmx.
+//! liste publique écrite ici, et chaque route privée ne s'ouvre qu'à partir du rôle écrit ici ; le refus ramène à la page demandée, ou change la page entière pour un geste htmx.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::Arc;
 
@@ -151,6 +151,16 @@ impl Browser {
     }
 
     async fn send(&self, method: &str, uri: &str, extra: &[(&str, &str)]) -> R<(StatusCode, HeaderMap, String)> {
+        self.send_body(method, uri, extra, "").await
+    }
+
+    async fn send_body(
+        &self,
+        method: &str,
+        uri: &str,
+        extra: &[(&str, &str)],
+        body: &str,
+    ) -> R<(StatusCode, HeaderMap, String)> {
         let mut req = Request::builder()
             .method(method.parse::<Method>()?)
             .uri(uri)
@@ -160,7 +170,7 @@ impl Browser {
         for (name, value) in extra {
             req = req.header(*name, *value);
         }
-        let (parts, body) = self.app.clone().oneshot(req.body(Body::empty())?).await?.into_parts();
+        let (parts, body) = self.app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?.into_parts();
         let body = if parts.status.is_success() { Vec::new() } else { to_bytes(body, 1 << 20).await?.to_vec() };
         Ok((parts.status, parts.headers, String::from_utf8(body)?))
     }
@@ -277,4 +287,393 @@ async fn ac_p2_t21_login_brings_back_to_the_page() -> R<()> {
     let background = [("HX-Request", "true"), ("X-Waqf-Background", "1")];
     assert_eq!(location("/inbox", &background).await?, (401, String::new()), "relecture de fond : la page reste");
     Ok(())
+}
+
+/// Le rôle le plus bas qui ouvre chaque route privée, sous le tableau des droits le plus strict (`testkit::db::fresh`). Une route
+/// neuve se range ici, ou dans `UNSEEN` : une à une, comme `PUBLIC`.
+const VIEWER: [&str; 21] = [
+    "GET /bot",
+    "GET /bot/figures",
+    "GET /c/{number}",
+    "GET /c/{number}/history",
+    "GET /c/{number}/m/{message}/html",
+    "GET /events",
+    "GET /inbox",
+    "GET /passkeys",
+    "GET /passkeys/new",
+    "GET /recovery-codes",
+    "GET /reports",
+    "GET /reports/csv",
+    "GET /search",
+    "POST /c/{number}/presence",
+    "POST /parole",
+    "POST /passkeys/new/options",
+    "POST /passkeys/new/passkey",
+    "POST /passkeys/remove",
+    "POST /reauth/options",
+    "POST /recovery-codes",
+    "POST /sessions/others",
+];
+
+/// Ouvertes à partir de l'agent.
+const AGENT: [&str; 52] = [
+    "GET /bot/figures/csv",
+    "GET /bot/flows",
+    "GET /bot/history",
+    "GET /bot/history/{number}",
+    "GET /bot/lists",
+    "GET /bot/lists/csv",
+    "GET /bot/lists/entries/{id}",
+    "GET /bot/review",
+    "GET /bot/site",
+    "GET /bot/todo",
+    "GET /bot/uncovered",
+    "GET /c/{number}/contact",
+    "GET /c/{number}/files",
+    "GET /c/{number}/responses",
+    "GET /c/{number}/responses/{id}",
+    "GET /responses",
+    "GET /responses/new",
+    "GET /responses/{id}",
+    "GET /tags/propose",
+    "POST /bot/lists/entries/{id}/{gesture}",
+    "POST /bot/stop",
+    "POST /c/{number}/address/retry",
+    "POST /c/{number}/ai-draft",
+    "POST /c/{number}/assign",
+    "POST /c/{number}/cancel",
+    "POST /c/{number}/contact",
+    "POST /c/{number}/draft",
+    "POST /c/{number}/files/new",
+    "POST /c/{number}/files/{id}/remove",
+    "POST /c/{number}/language",
+    "POST /c/{number}/note",
+    "POST /c/{number}/preview",
+    "POST /c/{number}/priority",
+    "POST /c/{number}/product",
+    "POST /c/{number}/reply",
+    "POST /c/{number}/resend",
+    "POST /c/{number}/responses/{id}/inserted",
+    "POST /c/{number}/status",
+    "POST /c/{number}/tag",
+    "POST /c/{number}/theme",
+    "POST /c/{number}/untag",
+    "POST /preferences/availability",
+    "POST /preferences/notices",
+    "POST /preferences/schedule",
+    "POST /responses",
+    "POST /responses/{id}/manage",
+    "POST /responses/{id}/origin",
+    "POST /responses/{id}/passage",
+    "POST /responses/{id}/revise",
+    "POST /search/bulk",
+    "POST /tags/propose",
+    "POST /tags/propose/{id}/withdraw",
+];
+
+/// Ouvertes à partir de l'administrateur.
+const ADMIN: [&str; 117] = [
+    "GET /admin",
+    "GET /admin/ai",
+    "GET /admin/ai/sandbox",
+    "GET /admin/ai/topics",
+    "GET /admin/audit",
+    "GET /admin/catalogue",
+    "GET /admin/emails",
+    "GET /admin/gaps",
+    "GET /admin/links",
+    "GET /admin/mailboxes",
+    "GET /admin/organisation",
+    "GET /admin/profiles",
+    "GET /admin/public",
+    "GET /admin/routing",
+    "GET /admin/routing/rules/new",
+    "GET /admin/routing/rules/{id}",
+    "GET /admin/sending",
+    "GET /admin/sessions",
+    "GET /admin/settings",
+    "GET /admin/settings-file",
+    "GET /admin/settings-file/download",
+    "GET /admin/tags",
+    "GET /admin/tags/{id}",
+    "GET /admin/team",
+    "GET /admin/team/invite",
+    "GET /admin/team/{id}",
+    "GET /admin/updates",
+    "GET /bot/export",
+    "GET /bot/history/{number}/redact",
+    "GET /bot/import",
+    "GET /bot/resume",
+    "GET /c/{number}/erase",
+    "GET /c/{number}/export",
+    "GET /kb",
+    "GET /kb/bulletins",
+    "GET /kb/bulletins/{id}",
+    "GET /kb/collections",
+    "GET /kb/new",
+    "GET /kb/{id}",
+    "GET /kb/{id}/history",
+    "POST /admin/ai/sandbox",
+    "POST /admin/ai/topics",
+    "POST /admin/catalogue",
+    "POST /admin/catalogue/{id}",
+    "POST /admin/catalogue/{id}/restore",
+    "POST /admin/catalogue/{id}/retire",
+    "POST /admin/organisation",
+    "POST /admin/organisation/accent",
+    "POST /admin/organisation/languages",
+    "POST /admin/organisation/logo",
+    "POST /admin/organisation/logo/new",
+    "POST /admin/organisation/time-zone",
+    "POST /admin/organisation/tool-name",
+    "POST /admin/public/bot",
+    "POST /admin/public/form",
+    "POST /admin/public/help",
+    "POST /admin/routing/rules",
+    "POST /admin/routing/rules/{id}",
+    "POST /admin/routing/rules/{id}/{gesture}",
+    "POST /admin/routing/teams",
+    "POST /admin/routing/teams/{id}",
+    "POST /admin/routing/teams/{id}/retire",
+    "POST /admin/sending",
+    "POST /admin/settings",
+    "POST /admin/settings/bot-review",
+    "POST /admin/settings/bot/cancel",
+    "POST /admin/settings/follow-ups",
+    "POST /admin/settings/pauses",
+    "POST /admin/settings/reminders",
+    "POST /admin/settings/routing",
+    "POST /admin/settings/signature",
+    "POST /admin/tags",
+    "POST /admin/tags/proposals/{id}/accept",
+    "POST /admin/tags/proposals/{id}/refuse",
+    "POST /admin/tags/{id}",
+    "POST /admin/tags/{id}/archive",
+    "POST /admin/tags/{id}/merge",
+    "POST /admin/tags/{id}/restore",
+    "POST /admin/team/invite",
+    "POST /admin/team/invite/revoke",
+    "POST /admin/team/{id}/access",
+    "POST /admin/team/{id}/extras",
+    "POST /admin/team/{id}/role",
+    "POST /admin/team/{id}/sessions",
+    "POST /bot",
+    "POST /bot/approve",
+    "POST /bot/confirm",
+    "POST /bot/export",
+    "POST /bot/fix",
+    "POST /bot/flows/{gesture}",
+    "POST /bot/import",
+    "POST /bot/lists",
+    "POST /bot/lists/{id}/{gesture}",
+    "POST /bot/presence",
+    "POST /bot/publish",
+    "POST /bot/redact",
+    "POST /bot/reports/{id}",
+    "POST /bot/resume",
+    "POST /bot/rollback",
+    "POST /bot/todo/review",
+    "POST /c/{number}/erase",
+    "POST /c/{number}/export",
+    "POST /kb/bulletins",
+    "POST /kb/bulletins/{id}",
+    "POST /kb/bulletins/{id}/reply",
+    "POST /kb/bulletins/{id}/{step}",
+    "POST /kb/collections",
+    "POST /kb/collections/{id}/move/{way}",
+    "POST /kb/collections/{id}/titles",
+    "POST /kb/images",
+    "POST /kb/new",
+    "POST /kb/preview",
+    "POST /kb/{id}",
+    "POST /kb/{id}/info",
+    "POST /kb/{id}/place",
+    "POST /kb/{id}/step/{step}",
+    "POST /responses/settings",
+];
+
+/// Ouvertes au propriétaire seul.
+const OWNER: [&str; 28] = [
+    "GET /admin/ai/confirm",
+    "GET /admin/audit/export",
+    "GET /admin/export",
+    "GET /admin/links/confirm",
+    "GET /admin/mailboxes/confirm",
+    "GET /admin/mailboxes/edit",
+    "GET /admin/profiles/confirm",
+    "GET /admin/role-rights",
+    "GET /admin/role-rights/confirm",
+    "GET /admin/sessions/confirm",
+    "GET /admin/settings/bot",
+    "GET /admin/settings/lasting",
+    "GET /admin/start",
+    "GET /admin/updates/confirm",
+    "POST /admin/ai/confirm",
+    "POST /admin/audit/export",
+    "POST /admin/export",
+    "POST /admin/export/remove",
+    "POST /admin/links/confirm",
+    "POST /admin/profiles/confirm",
+    "POST /admin/role-rights/confirm",
+    "POST /admin/sessions/confirm",
+    "POST /admin/settings-file/confirm",
+    "POST /admin/settings-file/review",
+    "POST /admin/settings/bot",
+    "POST /admin/settings/lasting",
+    "POST /admin/start",
+    "POST /admin/updates/confirm",
+];
+
+/// Refusées ici à tous, faute de service allumé, d'objet ou de corps que ce test ne fabrique pas : il ne prouve rien de leur
+/// droit, que leurs propres tests vérifient. À raccourcir, jamais à allonger pour faire passer une route.
+const UNSEEN: [&str; 29] = [
+    "GET /admin/ai/service/confirm",
+    "GET /admin/organisation/logo/{id}",
+    "GET /bot/choices",
+    "GET /bot/discarded/{id}",
+    "GET /bot/fix/{element}",
+    "GET /bot/history/{number}/back",
+    "GET /bot/history/{number}/export",
+    "GET /bot/preview",
+    "GET /bot/report",
+    "GET /c/{number}/a/{id}",
+    "GET /c/{number}/a/{id}/original",
+    "GET /c/{number}/a/{id}/thumb",
+    "GET /c/{number}/merge",
+    "GET /c/{number}/preview",
+    "GET /c/{number}/previous",
+    "GET /kb/bulletins/{id}/reply",
+    "GET /kb/images/{id}",
+    "GET /kb/{id}/history/{number}",
+    "GET /kb/{id}/translate",
+    "POST /admin/ai/service/confirm",
+    "POST /admin/ai/service/test",
+    "POST /admin/mailboxes/confirm",
+    "POST /admin/mailboxes/test",
+    "POST /bot/changes/{part}",
+    "POST /bot/discarded/{id}",
+    "POST /bot/report",
+    "POST /c/{number}/merge",
+    "POST /kb/{id}/translate",
+    "POST /reauth",
+];
+
+/// Un objet de chaque sorte, sous le même identifiant [`THING`] : une adresse répond alors autrement que « inconnu » à qui a le droit.
+const THINGS: &str = "
+INSERT INTO tags (id, slug, label, color) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'son', '{\"fr\":\"Son\",\"ar\":\"صوت\",\"en\":\"Sound\"}', '#2e7d32');
+INSERT INTO catalogue_items (id, kind, slug, label_fr, label_ar, label_en, position) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'product', 'ecran', 'Écran', 'شاشة', 'Screen', 1);
+INSERT INTO teams (id, name) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'Accueil');
+INSERT INTO routing_rules (id, name, position) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'Règle', 1);
+INSERT INTO kb_collections (id, slug, titles) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'debut', '{\"fr\": \"Début\"}');
+INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at, source_lang)
+  VALUES ('0190a8f0-0000-7000-8000-000000000900', 'Accès', 'public', '0190a8f0-0000-7000-8000-0000000000a1', now(), now(), 'fr');
+INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
+  VALUES ('0190a8f0-0000-7000-8000-000000000900', 'fr', 1, 'Bonjour', '0190a8f0-0000-7000-8000-0000000000a1', now());
+INSERT INTO tag_proposals (id, proposed_by, label_fr, label_ar, label_en, created_at)
+  VALUES ('0190a8f0-0000-7000-8000-000000000900', '0190a8f0-0000-7000-8000-0000000000a1', 'Neuf', 'جديد', 'New', now());
+INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
+  VALUES ('0190a8f0-0000-7000-8000-000000000900', '0190a8f0-0000-7000-8000-000000000900', '0190a8f0-0000-7000-8000-000000000900', 'fr', 'aide', 'Aide', 'Texte', '0190a8f0-0000-7000-8000-0000000000a1', now());
+INSERT INTO bulletins (id, severity, created_by, created_at) VALUES ('0190a8f0-0000-7000-8000-000000000900', 1, '0190a8f0-0000-7000-8000-0000000000a1', now());
+INSERT INTO bulletin_texts (bulletin_id, locale, title, message) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'fr', 'Panne', 'En cours');
+";
+const THING: &str = "0190a8f0-0000-7000-8000-000000000900";
+
+/// Les corps essayés, dans l'ordre : un formulaire, puis du JSON aux champs en texte et en nombres. Celui que la route ne sait
+/// pas lire est refusé avant son contrôle du droit : il ne compte pas.
+const JSON_TEXT: &str = r#"{"version":"0","op":"x","what":"x","live":"x","content":"x","note":"","revision":"0","languages":"fr","target":"1","mark":"1","reason":"x","changed":"","seen":"x","links":"","routing":"x","profile":"x","updates_mode":"x","updates_hour":"0","agent":"","admin":"","hours":"","bot_lockout_on":"x","bot_lockout_hours":"1","bot_second_person":"x","email":"x","role":"x","disabled":true,"give":[],"remove":[],"contact":"x","apart":[],"merged":[],"credential_id":"","purpose":"add_passkey"}"#;
+const JSON_NUMBERS: &str = r#"{"version":0,"ai_on":0,"ai_calls_a_day":1,"ai_fresh_days":1,"after":0,"signed_in_idle_hours":1,"signed_in_max_days":1,"auto_close_hours":0,"raw_days":0,"sent_file_days":0,"received_file_days":0,"bot_list_email_months":0,"bot_list_settled_months":0,"bot_report_days":0,"article_feedback_days":0,"mailbox_archive_months":0,"anonymise_months":0}"#;
+const BODIES: [(&str, &str); 3] = [
+    ("application/x-www-form-urlencoded", "revision=1"),
+    ("application/json", JSON_TEXT),
+    ("application/json", JSON_NUMBERS),
+];
+
+/// L'adresse d'un objet qui existe, pour cette route.
+fn address(path: &str, number: i64, attachment: &str, colleague: &str) -> String {
+    let id = match path {
+        _ if path.starts_with("/c/{number}/a/") => attachment,
+        _ if path.starts_with("/bot/lists/entries/") => "0190a8f0-0000-7000-8000-000000000411",
+        _ if path.starts_with("/bot/lists/") => "0190a8f0-0000-7000-8000-000000000401",
+        _ if path.starts_with("/admin/team/") => colleague,
+        _ => THING,
+    };
+    let part = |part: &str| match part {
+        "{number}" if path.starts_with("/c/") => format!("WS-{number}"),
+        "{number}" => "7".to_owned(),
+        "{message}" => "0190a8f0-0000-7000-8000-0000000002e1".to_owned(),
+        "{element}" => format!("response-{THING}"),
+        "{gesture}" if path.contains("/entries/") => "note".to_owned(),
+        "{gesture}" if path.contains("/lists/") => "archive".to_owned(),
+        "{gesture}" | "{way}" => "up".to_owned(),
+        "{step}" if path.contains("/bulletins/") => "publish".to_owned(),
+        "{step}" => "submit".to_owned(),
+        "{part}" => "1".to_owned(),
+        part if part.starts_with('{') => id.to_owned(),
+        part => part.to_owned(),
+    };
+    path.split('/').map(part).collect::<Vec<_>>().join("/")
+}
+
+/// Chaque route privée, essayée par chaque rôle du plus bas au plus haut : 403 ou 404 tant que le droit manque, autre chose dès
+/// qu'il est là. Un contrôle oublié, ou une route neuve non rangée, fait échouer ce test.
+#[tokio::test]
+async fn ac_p2_t21_each_role_opens_only_its_routes() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    testkit::erasure::seed(&pool).await?;
+    sqlx::raw_sql(THINGS).execute(&pool).await?;
+    let app = app(&pool)?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+        .bind(testkit::erasure::NADIA_CONV)
+        .fetch_one(&pool)
+        .await?;
+    let attachment: String = sqlx::query_scalar("SELECT id::text FROM attachments WHERE filename = 'nadia-photo.png'")
+        .fetch_one(&pool)
+        .await?;
+    let mut browsers = Vec::new();
+    for role in ["viewer", "agent", "admin", "owner"] {
+        browsers.push((role, Browser::open(&app, Some(&session_of(&pool, role).await?)).await?));
+    }
+    let colleague: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE role = 'viewer'").fetch_one(&pool).await?;
+    let mut found: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for route in routes()?.into_iter().filter(|route| !PUBLIC.contains(&route.as_str())) {
+        let (method, path) = route.split_once(' ').ok_or("route")?;
+        let uri = address(path, number, &attachment, &colleague);
+        let bodies = if method == "GET" { &[("text/plain", "")][..] } else { &BODIES[..] };
+        let mut lowest = "unseen";
+        'roles: for (role, browser) in &browsers {
+            for (kind, body) in bodies {
+                let (status, _, said) = browser.send_body(method, &uri, &[("Content-Type", kind)], body).await?;
+                // Refus d'axum, avant le code de la route : corps d'un autre type, ou champs absents.
+                let unread = said.starts_with("Failed to") || said.starts_with("Expected request with");
+                if !unread && !matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND) {
+                    lowest = role;
+                    break 'roles;
+                }
+            }
+        }
+        found.entry(lowest).or_default().insert(route);
+    }
+    let set = |routes: &[&str]| routes.iter().map(|route| (*route).to_owned()).collect::<BTreeSet<_>>();
+    for (role, routes) in
+        [("viewer", &VIEWER[..]), ("agent", &AGENT), ("admin", &ADMIN), ("owner", &OWNER), ("unseen", &UNSEEN)]
+    {
+        assert_eq!(found.remove(role).unwrap_or_default(), set(routes), "routes ouvertes à partir de : {role}");
+    }
+    Ok(())
+}
+
+/// Session complète d'un compte neuf de ce rôle.
+async fn session_of(pool: &PgPool, role: &str) -> R<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1 || '-role@example.org', $1, $1::agent_role) RETURNING id::text",
+    )
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    store::sessions::create(&mut tx, &hash, AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok(token.as_str().to_owned())
 }

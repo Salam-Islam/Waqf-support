@@ -135,6 +135,7 @@ Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture ; ce 
 | 2026-12-24 | L'export complet est en JSONL, une table par fichier, avec un manifeste, et non un `pg_dump` ; secrets et clés d'accès n'y sont pas | Lisible sans PostgreSQL ni notre outil, donc une vraie sortie ; un secret exporté serait un risque sans utilité ailleurs | Claude | P2-T13a, F-GDPR-3, DATA_MODEL |
 | 2026-12-24 | Un fichier absent ou abîmé du stockage n'arrête pas l'export complet : il est compté et nommé par son empreinte | Refuser tout l'export pour un seul fichier empêcherait de partir ; le bilan le dit au propriétaire | Claude | P2-T13b, F-GDPR-3 |
 | 2026-12-24 | `backup.sh` efface aussi par âge les sauvegardes (nocturnes et avant migration), à l'âge annoncé par la politique, lu dans la base ; un jour de marge ; plancher de 14 jours gardés ; âge absent ou illisible : rien n'est effacé ; une sauvegarde en échec n'efface rien | La politique annonce un âge maximal que la rotation par nombre ne garantissait pas | Claude, à la demande du propriétaire | P2-T34 |
+| 2026-12-31 | La clé redemandée pour effacer une personne ne vaut que pour elle, comme celle de l'export ; la base la vérifie dans la transaction de l'effacement | Un effacement ne se défait pas : la signature doit porter sur la personne montrée par la page | Claude, délégation du propriétaire | PLAN P2-T8b |
 
 ## Sécurité
 
