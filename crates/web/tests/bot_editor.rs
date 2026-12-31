@@ -910,6 +910,11 @@ async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
     assert!(panel.contains("Ouvrez") && !panel.contains("Texte du jour"), "le texte d'alors : {panel}");
     assert!(before.contains(r#"<a href="/bot?layer=changes&#38;flow=1">Après</a>"#), "{before}");
     assert!(before.contains("La dernière version mise en ligne, avant les changements"), "{before}");
+    // P5-T18 : un parcours né depuis n'existe pas « Avant ». La page le dit, et « Après » y ramène.
+    let (_, newer) = get(&app, "/bot?layer=changes&side=before&flow=7", &cookie, "fr").await?;
+    assert!(newer.contains("Le parcours demandé n’existe pas de ce côté : voici"), "{newer}");
+    assert!(newer.contains(r#"<a href="/bot?layer=changes&#38;flow=7">Après</a>"#), "{newer}");
+    assert!(!before.contains("n’existe pas de ce côté"), "{before}");
     for never in ["data-deplace", "waqf-gestes", "waqf-collegues", r#"name="apercu""#, r#"id="a-corriger""#] {
         assert!(!before.contains(never), "{never} : {before}");
     }

@@ -27,6 +27,12 @@ pub(crate) fn callers(graph: &Graph, sub: FlowId) -> Vec<&Flow> {
     graph.flows().iter().filter(calls).collect()
 }
 
+/// Un autre sous-parcours que `but` porte ce nom : dans l'éditeur, un sous-parcours se choisit par son nom.
+pub(crate) fn named(graph: &Graph, name: &Label, but: Option<FlowId>) -> bool {
+    let subs = graph.flows().iter().filter(|flow| matches!(flow.kind, FlowKind::Sub { .. }));
+    subs.into_iter().any(|flow| Some(flow.id) != but && same(&flow.name, name))
+}
+
 /// Une fin du sous-parcours rend cette sortie.
 fn returned(flow: &Flow, rank: usize) -> bool {
     flow.blocks.iter().any(|block| matches!(block.kind, BlockKind::SubEnd { exit } if exit == rank))
@@ -52,16 +58,23 @@ fn names<'t>(typed: impl Iterator<Item = &'t str>) -> Result<Vec<Label>, &'stati
     if names.is_empty() { Err("flows-no-exit") } else { Ok(names) }
 }
 
-/// Le nom de chaque sortie d'un sous-parcours fait de blocs choisis : le début de ce que dit le bloc où elle menait, sinon sa sorte ;
-/// numéroté s'il est pris.
-pub(crate) fn exits_after(graph: &Graph, ways: &[Option<BlockId>], tr: &Tr<'_>) -> Result<Vec<Label>, Refusal> {
-    let unnamed = Names::default();
+/// Le nom de chaque sortie d'un sous-parcours fait de blocs choisis : le titre de la réponse (`titles`) ou le début de ce que dit
+/// le bloc où elle menait, sinon sa sorte ; numéroté s'il est pris.
+pub(crate) fn exits_after(
+    graph: &Graph,
+    ways: &[Option<BlockId>],
+    titles: &Names,
+    tr: &Tr<'_>,
+) -> Result<Vec<Label>, Refusal> {
     let blocks = || graph.flows().iter().flat_map(|flow| flow.blocks.iter().map(move |block| (flow, block)));
     let said = |way: &Option<BlockId>| {
         let Some((flow, block)) = way.and_then(|to| blocks().find(|(_, block)| block.id == to)) else {
             return [tr.msg("into-exit"), tr.msg("into-exit")];
         };
-        let (kind, reader) = (&block.kind, Reader { graph, flow, names: &unnamed, tr });
+        let (kind, reader) = (&block.kind, Reader { graph, flow, names: titles, tr });
+        if let Some(title) = kind.response().and_then(|id| titles.responses.get(&id)) {
+            return [excerpt(title.clone()), reader.face(kind).1];
+        }
         let own = kind.text().is_some() || kind.outside().is_some() || kind.picture().is_some();
         let parts = own.then(|| reader.body(kind)).flatten().unwrap_or_default();
         [excerpt(parts.into_iter().map(|part| part.text).collect()), reader.face(kind).1]
@@ -92,6 +105,9 @@ fn excerpt(text: String) -> String {
 
 /// Un sous-parcours vide, avec une sortie par ligne tapée ; ou la copie d'un autre, avec les siennes.
 pub(crate) fn create(graph: &Graph, name: Label, typed: &Typed) -> Result<GraphOp, Refusal> {
+    if named(graph, &name, None) {
+        return Err(refused("flows-same-name"));
+    }
     if typed.from.is_empty() {
         let lines = typed.exits.iter().flat_map(|text| text.lines()).filter(|line| !line.trim().is_empty());
         return Ok(GraphOp::NewFlow { name, kind: FlowKind::Sub { exits: names(lines).map_err(refused)? } });

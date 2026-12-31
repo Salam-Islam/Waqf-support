@@ -2318,3 +2318,74 @@ test("ac_p5_t18_short_header_on_a_phone_e2e", async ({ page, context }, info) =>
   }
   expect(problems).toEqual([]);
 });
+
+// Moins de gestes (P5-T18f) : la palette s'ouvre à côté du « + », quelques lettres mènent à la sorte, et les boutons s'écrivent à la suite.
+test("ac_p5_t18_a_block_built_from_the_keyboard_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  const labels = () => (kept(3).buttons as { label: Record<string, string> }[]).map(({ label }) => label.fr);
+  for (const lang of ["fr", "ar"] as const) {
+    await speak(context, lang);
+    await page.goto("/bot");
+    await page.locator("#bloc-1").click();
+    await page.keyboard.press("Control+Enter");
+    const [palette, block] = [(await page.locator("#ajouter").boundingBox())!, (await page.locator("#bloc-1").boundingBox())!];
+    const gap = Math.max(palette.x - (block.x + block.width), block.x - (palette.x + palette.width));
+    expect(gap, `à côté du bloc, sans le couvrir (${lang})`).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(40);
+    expect(palette.x >= 0 && palette.y >= 0 && palette.x + palette.width <= page.viewportSize()!.width && palette.y + palette.height <= page.viewportSize()!.height).toBe(true);
+    await look(page, info, `palette-${lang}`);
+    await page.keyboard.press("Escape");
+  }
+  await speak(context, "fr");
+  await page.goto("/bot");
+  await page.locator("#bloc-1").click();
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.type("vid");
+  await expect(page.locator("#ajouter [data-sorte='video']")).toBeFocused();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#ajouter-choix li:not([hidden]) button").nth(1)).toBeFocused();
+  await page.keyboard.press("Escape");
+  // Entrée va d'un bouton au suivant, en ajoute un après le dernier, et retire le dernier s'il reste vide.
+  await page.locator("#bloc-3").click();
+  const names = page.locator("#fiche-3 [data-langue='fr'] > input[data-champ]");
+  const before = labels().length;
+  await names.first().focus();
+  for (let n = 1; n < before; n += 1) await page.keyboard.press("Enter");
+  await expect(names.nth(before - 1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(names).toHaveCount(before + 1);
+  await expect(names.nth(before)).toBeFocused();
+  await page.keyboard.type("Autre chose");
+  await page.keyboard.press("Enter");
+  await expect(names).toHaveCount(before + 2);
+  await expect(names.nth(before + 1)).toBeFocused();
+  expect(labels()[before]).toBe("Autre chose");
+  await page.keyboard.press("Enter");
+  await expect(names).toHaveCount(before + 1);
+  expect(labels()).toHaveLength(before + 1);
+  // Taper sans attendre le serveur : le texte va au nouveau bouton, pas à la fin du précédent.
+  await page.route("**/bot", async (route) => {
+    if (route.request().method() === "POST") await new Promise((done) => { setTimeout(done, 300); });
+    await route.continue();
+  });
+  await names.nth(before).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Et puis");
+  await expect(names).toHaveCount(before + 2);
+  await expect(names.nth(before + 1)).toHaveValue("Et puis");
+  await expect(names.nth(before)).toHaveValue("Autre chose");
+  await page.unroute("**/bot");
+  // Vide ici mais écrit dans une autre langue : Entrée ne retire rien.
+  await names.nth(before + 1).fill("");
+  await page.locator("#fiche-3 [data-langue='en'] > input[data-champ]").nth(before + 1).evaluate((input) => { (input as HTMLInputElement).value = "More"; });
+  await page.keyboard.press("Enter");
+  await names.nth(before).fill("Une autre chose");
+  await page.locator("#fiche-3").focus();
+  await expect.poll(() => labels()[before]).toBe("Une autre chose");
+  await expect(names).toHaveCount(before + 2);
+  // Au clavier, on rencontre d'abord ce que l'on écrit, puis les flèches qui le déplacent.
+  const order = await page.locator("#fiche-3 li.suite").first().locator("input[data-champ], select, [data-change]").evaluateAll((all) => all.map((at) => at.tagName));
+  expect([order[0], order.indexOf("SELECT") < order.indexOf("BUTTON")]).toEqual(["INPUT", true]);
+  expect(problems).toEqual([]);
+});
