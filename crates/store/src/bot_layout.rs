@@ -9,6 +9,7 @@ use domain::limits;
 use sqlx::PgConnection;
 
 use crate::bot::{self, BotStoreError};
+use crate::realtime;
 
 /// Écart avec la place calculée, en pixels, dans le sens de lecture : construit seulement dans les bornes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -71,7 +72,8 @@ pub async fn set(conn: &mut PgConnection, _editor: &CanEditBot, wanted: &Offsets
     .bind(ys)
     .bind(known)
     .bind(i64::try_from(limits::BOT_BLOCKS_MAX).unwrap_or(i64::MAX))
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
+    realtime::bot_changed(conn).await?;
     Ok(())
 }

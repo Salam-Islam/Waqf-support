@@ -193,7 +193,7 @@
   };
 
   // `done` : le geste que cette page vient de confirmer ; pour son champ, le serveur fait foi (espaces retirés, adresse complétée).
-  const swap = async (page, done) => {
+  const swap = async (page, done, alone) => {
     const next = page?.getElementById("main");
     if (!next?.querySelector("#etat")) throw new Error("page inattendue");
     for (const script of next.querySelectorAll("script")) script.remove();
@@ -204,7 +204,8 @@
     const elsewhere = next.querySelector(".etabli").dataset.flow !== main.querySelector(".etabli").dataset.flow;
     // Annuler un déplacement remet les boutons dans leur ordre : ce qui était tapé là ne va pas sur un autre bouton.
     const boards = (root, { dataset: { de } }) => root.querySelector(`[data-boutons][data-de="${de}"]`)?.dataset.boutons;
-    const shuffled = (old) => reverses(done?.body ?? {}) && old.dataset.champ.startsWith("button-") && boards(main, old) !== boards(page, old);
+    // Un collègue a pu les changer aussi.
+    const shuffled = (old) => (!done || reverses(done.body)) && old.dataset.champ.startsWith("button-") && boards(main, old) !== boards(page, old);
     const { gesture, was: before } = done?.body ?? {};
     if (gesture === "set") known.set(done.id, [...(known.get(done.id) ?? []), before, page.getElementById(done.id)?.value].slice(-KNOWN));
     // Les boutons ont changé de rang : leurs textes connus aussi.
@@ -246,11 +247,13 @@
     const opened = [...main.querySelectorAll("details[id][open]")].map((details) => details.id);
     for (const id of opened) page.getElementById(id)?.setAttribute("open", "");
     // L'état et les textes perdus restent les mêmes éléments : un lecteur d'écran suit ceux qu'il connaît.
-    for (const id of ["etat", "etat-voir", "etat-encore", "perdus", "copie", "groupe-dit"]) page.getElementById(id).replaceWith(byId(id));
+    for (const id of ["etat", "etat-voir", "etat-encore", "perdus", "copie", "groupe-dit", "collegues", "collegues-ici"]) page.getElementById(id).replaceWith(byId(id));
     const frame = next.querySelector("iframe");
     // Sans `ask` : la personne qui modifie ne choisit pas la langue à chaque enregistrement.
     if (frame) {
       frame.src = (spoken ? frame.src.replace(/\blang=[^&]*/, `lang=${spoken}`) : frame.src).replace("&ask=1", "");
+      // Demandé par la page seule : le cadre non plus ne prolonge pas la session (`web::bot_preview`).
+      if (alone) frame.src += "&alone=1";
       // L'écran que l'on regardait, retrouvé par son bloc.
       const seen = main.querySelector("iframe")?.dataset.bloc;
       if (seen) {
@@ -283,11 +286,13 @@
   };
 
   // `fetch` ne rend que du texte ; ici, une page arrive déjà lue (`page`) et une phrase de refus reste du texte (`text`).
-  const ask = (method, url, body) => new Promise((done, lost) => {
+  // `alone` : demandé par la page seule, ce qui ne prolonge pas la session.
+  const ask = (method, url, body, alone) => new Promise((done, lost) => {
     const req = new XMLHttpRequest();
     req.open(method, url);
     req.timeout = 20_000;
     if (body) req.setRequestHeader("HX-CSRF", token().content);
+    if (alone) req.setRequestHeader("X-Waqf-Background", "1");
     req.onreadystatechange = () => {
       if (req.readyState === 2 && req.getResponseHeader("Content-Type")?.startsWith("text/html")) req.responseType = "document";
     };
@@ -298,8 +303,8 @@
     req.onerror = req.ontimeout = req.onabort = () => lost(new Error("sans réponse"));
     req.send(body);
   });
-  const load = async () => {
-    const { status, page } = await ask("GET", window.location.href);
+  const load = async (alone) => {
+    const { status, page } = await ask("GET", window.location.href, null, alone);
     if (status !== 200 || !page) throw new Error(`page : ${status}`);
     // Droit retiré, ou plus rien en préparation : réessayer n'y changerait rien.
     if (!page.getElementById("etat")) throw new Error("closed");
@@ -449,6 +454,52 @@
       busy = false;
     }
   };
+
+  // Changé par une autre personne, ou dans un autre onglet (`waqf-collegues.js`) : la page se met à jour, sauf au milieu d'un texte, d'une
+  // fenêtre ou de l'aperçu. Un geste en route rend déjà la page ; tant qu'elle n'est pas à jour, le battement suivant redemande.
+  const immersed = () => {
+    const at = document.activeElement;
+    return document.querySelector("dialog[open]") || at.matches("iframe") || (at.matches("input:not(#bot-cherche), textarea") && "touche" in at.dataset);
+  };
+  // Dit une fois par changement : chaque lettre tapée efface la phrase, que chaque battement redirait.
+  let postponed = "";
+  document.addEventListener("waqf:ailleurs", async ({ detail }) => {
+    if (busy || queue.length) return;
+    const tell = (what) => {
+      if (!byId("etat").hasAttribute("data-attention")) byId("etat").textContent = byId("etat").dataset[what];
+    };
+    const later = () => {
+      if (postponed !== detail) tell("later");
+      postponed = detail;
+    };
+    if (immersed()) {
+      later();
+      return;
+    }
+    busy = true;
+    try {
+      const page = await load(true);
+      await released();
+      // Elle a pu se mettre à écrire, ou agir, pendant ce temps.
+      if (queue.length) return;
+      if (immersed()) {
+        later();
+        return;
+      }
+      await swap(page, null, true);
+      if (byId("perdus").hidden) tell("elsewhere");
+      else say("refused");
+    } catch (error) {
+      // Droit retiré, ou plus aucun parcours : la page ouverte à neuf le montre. Un texte pas encore gardé reste d'abord lisible.
+      if (error.message !== "closed") return;
+      if (!fields().some(typed)) window.location.reload();
+      else if (postponed !== "closed") say("closed");
+      postponed = "closed";
+    } finally {
+      busy = false;
+      if (queue.length) send();
+    }
+  });
 
   // En quittant un champ (`asked` faux), un texte déjà refusé ou un conflit attend que la personne y touche ou tranche.
   const save = (field, asked) => {

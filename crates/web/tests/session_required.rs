@@ -80,8 +80,13 @@ const PUBLIC: [&str; 40] = [
 const RECOVERY: [&str; 3] = ["GET /passkeys/new", "POST /passkeys/new/options", "POST /passkeys/new/passkey"];
 
 /// Routes que seule la page appelle d'elle-même : leur refus ne change pas la page.
-const BACKGROUND: [&str; 4] =
-    ["GET /events", "GET /admin/organisation/logo/{id}", "GET /kb/images/{id}", "POST /c/{number}/presence"];
+const BACKGROUND: [&str; 5] = [
+    "GET /events",
+    "GET /admin/organisation/logo/{id}",
+    "GET /kb/images/{id}",
+    "POST /bot/presence",
+    "POST /c/{number}/presence",
+];
 
 fn app(pool: &PgPool) -> R<Router> {
     let settings = Settings {

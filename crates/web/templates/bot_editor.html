@@ -9,6 +9,7 @@
 <script src="/static/{{ assets::GESTURES_SCRIPT.name }}" integrity="{{ assets::GESTURES_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::SHAPES_SCRIPT.name }}" integrity="{{ assets::SHAPES_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::GROUP_SCRIPT.name }}" integrity="{{ assets::GROUP_SCRIPT.integrity }}" defer></script>
+<script src="/static/{{ assets::COLLEAGUES_SCRIPT.name }}" integrity="{{ assets::COLLEAGUES_SCRIPT.integrity }}" defer></script>
 {%- endif %}
 {%- endif %}
 {%- endblock %}
@@ -38,6 +39,9 @@
 <span class="ici" aria-current="page">{{ tr.msg("canvas-example-name") }}</span>
 {%- endif %}
 </nav>
+{%- endif %}
+{%- if edits && drawn.is_some() %}
+<div id="collegues" class="presence-list" data-bat="{{ domain::limits::PRESENCE_BEAT_SECS }}"></div>
 {%- endif %}
 <div class="bot-suites">
 {%- match check %}
@@ -111,7 +115,7 @@
 {%- if edits %}
 {%- let [undo, redo] = steps %}
 {#- Après l'état : son texte change au moment du clic, et pousserait les boutons sous la souris. #}
-<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}"></p>
+<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}" data-elsewhere="{{ tr.msg("save-elsewhere") }}" data-later="{{ tr.msg("save-later") }}"></p>
 <button type="button" id="etat-voir" class="button-link" hidden>{{ tr.msg("save-see") }}</button>
 <button type="button" id="etat-encore" class="button-link" hidden>{{ tr.msg("save-retry") }}</button>
 <div class="reculer">
@@ -152,7 +156,7 @@
 </header>
 {%- if let Some(drawn) = drawn %}
 {%- let canvas = &drawn.canvas %}
-<div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
+<div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}" data-empreinte="{{ stamp }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
 {%- if edits %}
 <p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}" data-plusieurs="{{ tr.msg("group-title") }}" data-sous="{{ tr.msg("into-done") }}"></p>
 <p id="groupe-dit" class="visually-hidden" role="status"></p>
@@ -240,6 +244,9 @@
 <div id="langue-textes" class="bascule" role="group" aria-label="{{ tr.msg("side-language") }}" data-toutes="{{ tr.msg("side-all") }}" data-manque="{{ tr.msg("canvas-to-write") }}"{% if edits %} data-fautif="{{ tr.msg("fault-title") }}"{% endif %} hidden></div>
 <button type="button" id="reglage-ferme" class="icon-button" aria-label="{{ tr.msg("panel-close") }}" title="{{ tr.msg("panel-close") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
 </div>
+{%- if edits %}
+<p id="collegues-ici" role="status" hidden>{{ tr.msg("bot-presence-here") }} <span class="presence-list"></span></p>
+{%- endif %}
 {%- for sheet in drawn.sheets %}
 <section id="fiche-{{ sheet.id }}"{% if sheet.starts %} data-debut{% endif %}{% if let Some(seal) = &sheet.seal %} data-sceau="{{ seal }}"{% endif %} tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
 <h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>

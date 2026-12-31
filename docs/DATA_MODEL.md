@@ -1180,6 +1180,10 @@ CREATE UNIQUE INDEX messages_one_bulletin_reply ON messages (bulletin_id, conver
 --                 500 caractères [DB]). Hors empreinte, révision, journal et versions. Note d'un bloc retiré gardée pour « Annuler », ôtée au-delà
 --                 de 600 lignes [DOM] ; un import qui change le graphe vide la table, comme son annulation et son rétablissement : `undo` et `redo`
 --                 d'un import gardent son `file_digest` dans bot_draft_ops. app_rw : SELECT, INSERT, DELETE, UPDATE (text). app_ro : aucun droit.
+-- 0202 (P5-T12b, `store::bot_presence`) : bot_presence, qui modifie le bot en ce moment : agent_id PK → agents [CASCADE], flow, block (numéros,
+--                 sans clé étrangère ; block vide : aucun bloc ouvert), kind (presence_kind), expires_at. Même règle que `presence` : battement de
+--                 10 s, valable 30 s, lignes expirées effacées au battement. app_rw : SELECT, INSERT, DELETE, UPDATE (flow, block, kind,
+--                 expires_at). app_ro : aucun droit. Hors de l'export complet.
 -- 0143 (P5-T15f, `store::bot_review`) : bot_version_images, (version, image_id) PK, écrites avec la version ; image_id →
 --                 article_images [DB] : l'image d'une version ne s'efface pas. app_rw : SELECT, INSERT, DELETE (déclencheur
 --                 bot_version_images_kept : version caviardée seulement ; tout rôle sauf migrator et superutilisateur). app_ro : rien.
@@ -1435,6 +1439,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `kb_feedback` | non concerné (anonyme) |
 | `bot_layout` | non concerné : place des blocs du bot dans le dessin, sans lien avec une personne |
 | `bot_notes` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite avec le champ, aucun contrôle automatique) |
+| `bot_presence` | non concerné : place d'un agent dans l'éditeur, effacée 30 s après son départ (au battement suivant de l'équipe) |
 | `bot_stats_daily` | non concerné : des nombres par jour, sans lien avec une personne |
 | `bot_reports` | non concerné : textes de l'équipe sur le bot, sans lien avec un contact (règle d'écriture dite sous le champ, aucun contrôle automatique) ; supprimés après la durée réglée (366 jours après la suite donnée, sans réglage) |
 | `bot_reviews` | non concerné : un membre de l'équipe et une date, sans lien avec un contact |

@@ -11,6 +11,7 @@ use kb::bot_format::{self, FormatError, GRAPH_FORMAT, OLD_GRAPH_FORMAT};
 use sqlx::{Connection, PgConnection};
 
 use crate::bot_exchange::FileDigest;
+use crate::realtime;
 use crate::responses::ResponsesError;
 
 /// Code du geste d'import dans `bot_draft_ops`.
@@ -445,7 +446,7 @@ pub(crate) struct Step {
     pub now: Timestamp,
 }
 
-/// Écrit un geste. Un nouveau geste vide ce qui restait à rétablir ; puis le graphe d'avant n'est gardé que pour les `BOT_UNDO_MAX`
+/// Écrit un geste, et prévient les éditeurs ouverts. Un nouveau geste vide ce qui restait à rétablir ; puis le graphe d'avant n'est gardé que pour les `BOT_UNDO_MAX`
 /// derniers gestes qui en ont encore un : annuler en rend un et en garde un, donc cinquante gestes s'annulent tous.
 async fn record(conn: &mut PgConnection, step: Step) -> Result<(), BotStoreError> {
     let Step { author, op, revision, code, target, file, previous, now } = step;
@@ -481,6 +482,7 @@ async fn record(conn: &mut PgConnection, step: Step) -> Result<(), BotStoreError
     .bind(i64::try_from(limits::BOT_UNDO_MAX).map_err(|_| BotStoreError::Corrupt)?)
     .execute(&mut *conn)
     .await?;
+    realtime::bot_changed(conn).await?;
     Ok(())
 }
 

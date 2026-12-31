@@ -111,6 +111,20 @@ async fn ac_p1_t8c_events_announce_changed_conversations() -> R<()> {
     Ok(())
 }
 
+/// P5-T12b : les pages de l'éditeur du bot apprennent qu'il a changé, sans savoir quoi ni par qui.
+#[tokio::test]
+async fn ac_p5_t12_stream_says_the_bot_changed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let changes = Changes::default();
+    let (app, _) = app(&pool, &changes)?;
+    let admin = session(&pool, "a@example.org", "admin").await?;
+    let mut stream = open(&app, Some(&admin)).await?.into_body().into_data_stream();
+    assert_eq!(changes.publish(Change::Bot), 1);
+    let told = tokio::time::timeout(Duration::from_secs(2), stream.next()).await?.ok_or("flux fermé")??;
+    assert_eq!(std::str::from_utf8(&told)?, "event: bot\ndata: change\n\n");
+    Ok(())
+}
+
 /// Un flux qui ne suit pas perd les plus anciens changements et reçoit « tout relire » : rien ne grossit sans borne.
 #[tokio::test]
 async fn ac_p1_t8c_late_stream_asks_to_reload_everything() -> R<()> {
