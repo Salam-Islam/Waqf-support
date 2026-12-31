@@ -81,8 +81,8 @@ struct ConfirmPage<'a> {
     nav: Nav,
     csrf_token: String,
     purpose: &'static str,
-    /// Libellé, avant, après.
-    effects: [(&'static str, String, String); 3],
+    /// Libellé, avant, après ; seulement ce qui change.
+    effects: Vec<(&'static str, String, String)>,
     /// Ce que le changement demande de savoir, en clés de traduction.
     notes: Vec<&'static str>,
     version: i64,
@@ -262,6 +262,7 @@ pub(crate) async fn confirm(
             ("setting-ai_calls_a_day", old.calls().to_string(), new.calls().to_string()),
             ("setting-ai_fresh_days", days(old), days(new)),
         ];
+        let effects = effects.into_iter().filter(|(_, before, after)| before != after).collect();
         let values = FIELDS.iter().map(|field| field.name).zip(new.values()).collect();
         render(&ConfirmPage { nav, csrf_token, purpose: "sensitive_settings", effects, notes, version, on, values, tr })
     })

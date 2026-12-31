@@ -183,7 +183,7 @@ struct ConfirmPage<'a> {
     nav: Nav,
     csrf_token: String,
     purpose: &'static str,
-    /// Libellé, avant, après.
+    /// Libellé, avant, après ; seulement ce qui change.
     effects: Vec<(&'static str, String, String)>,
     /// Le service à enregistrer ; absent : l'oublier.
     wanted: Option<Confirmed>,
@@ -264,7 +264,7 @@ pub(crate) async fn confirm(
 fn effects(tr: &i18n::Tr<'_>, old: Option<&Service>, new: Option<&Confirmed>) -> Vec<(&'static str, String, String)> {
     let none = || tr.msg("ai-service-nothing");
     let done = |done: bool| tr.msg(if done { "ai-service-yes" } else { "ai-service-no" });
-    vec![
+    let mut effects = vec![
         (
             "ai-service-address",
             old.map_or_else(none, |s| s.address.to_string()),
@@ -277,7 +277,9 @@ fn effects(tr: &i18n::Tr<'_>, old: Option<&Service>, new: Option<&Confirmed>) ->
         ),
         ("ai-service-contract", done(old.is_some_and(|s| s.contract.is_some())), done(new.is_some_and(|s| s.contract))),
         ("ai-service-register", done(old.is_some_and(|s| s.register.is_some())), done(new.is_some_and(|s| s.register))),
-    ]
+    ];
+    effects.retain(|(_, before, after)| before != after);
+    effects
 }
 
 async fn answer(

@@ -2042,7 +2042,19 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     let publisher = Agent::new(&pool, "p@example.org", "agent", &["kb_edit", "kb_publish"]).await?;
     let (status, html) = publisher.get("/kb/bulletins").await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"name="message-fr""#), "{html}");
+    // Les langues de l'outil d'abord ; les autres repliées, et ouvertes dès qu'elles portent un texte (P1-T22s).
+    let folded = |html: &str| html.split_once(r#"<details class="repli" id="autres-langues""#).map(|p| p.0.to_owned());
+    let first = folded(&html).ok_or("repli absent")?;
+    for (lang, before) in [("fr", true), ("ar", true), ("en", true), ("es", false), ("it", false)] {
+        assert_eq!(first.contains(&format!(r#"name="message-{lang}""#)), before, "{lang} : {html}");
+        assert!(html.contains(&format!(r#"name="message-{lang}""#)), "{lang} : {html}");
+    }
+    let sent = [("severity", "2"), ("hours", "6"), ("title-it", "Guasto")];
+    let (_, _, typed) = publisher.post("/kb/bulletins", &sent).await?;
+    assert!(
+        folded(&typed).is_some_and(|p| p.contains(r#"value="Guasto""#)),
+        "une saisie n'est jamais repliée : {typed}"
+    );
 
     // Titre manquant : dit à l'écran, et chaque champ garde sa saisie.
     let sent = [("severity", "2"), ("hours", "6"), ("message-fr", "Sans titre."), ("title-ar", "عطل")];
@@ -2065,6 +2077,7 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     assert_eq!(html.matches("Texte français.").count(), 1, "{html}");
     assert!(html.contains("Autres langues") && html.contains("نص عربي"), "{html}");
     assert!(html.contains(r#"lang="fr" dir="ltr"><bdi>Panne</bdi></span>"#), "{html}");
+    assert!(html.contains(r#"<li class="entree"><span class="article-nom">"#), "les textes l'un sous l'autre : {html}");
     assert!(html.contains(r#"/publish" hx-post"#) && !html.contains(r#"/advance" hx-post"#), "{html}");
     assert!(html.contains("Durée prévue après publication : 6 heures"), "{html}");
 
