@@ -61,6 +61,8 @@ fn ac_p6_t7_question_is_bounded() {
     let most = "ش".repeat(limits::AI_SANDBOX_QUESTION_MAX_CHARS);
     assert_eq!(parse(&most), Ok(most.clone()));
     assert_eq!(parse(&format!("{most}ش")), Err(SandboxQuestionError::TooLong));
+    // Le journal n'en dit que la taille.
+    assert_eq!(format!("{:?}", SandboxQuestion::parse("secret")), "Ok(SandboxQuestion(6 octets))");
     let sql = include_str!("../../store/migrations/0201_ai_sandbox.sql");
     assert!(sql.contains(&format!("BETWEEN 1 AND {}", limits::AI_SANDBOX_QUESTION_MAX_CHARS)));
     let id = "0190a8f0-0000-7000-8000-0000000000e1";
