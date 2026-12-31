@@ -164,14 +164,14 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-MfOODwxXe4XsYtfTcjgk/vlL8oOarc47EUZftJ5aZfTJ8+T0kTUABDS8HHKsGOSI",
+    integrity: "sha384-4Hu6R4vnNRIuqugh+at2yK/s020/weKEMsZVHPkiLplUgBkJLjMXF8RgV6FcwPYV",
     body: include_bytes!("../static/waqf-aide.css"),
 };
 
 /// Écrire et suivre (accueil du cadre, formulaire, bot, suivi ; P3-T6) : en plus de la précédente, que les articles lisent seule.
 pub(crate) const REQUEST_STYLESHEET: Asset = Asset {
     name: "waqf-demande.css",
-    integrity: "sha384-Oyiksjo1c/Y4S0L/RiYm2M6b1Art8cYBVumBU3sKPyuoK1anFxCUXEI1y+zhQvCm",
+    integrity: "sha384-9uSZm2bjdfBCdNSlRxlvWaIi/5KrVQ8AYKeDvyusxrhRnWBrR224r2TN1Iel+pDE",
     body: include_bytes!("../static/waqf-demande.css"),
 };
 

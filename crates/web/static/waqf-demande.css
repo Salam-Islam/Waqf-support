@@ -6,7 +6,7 @@
 .mise { display: grid; gap: var(--u3); overflow-wrap: anywhere; }
 .mise :is(ul, ol) { margin: 0; padding-inline-start: var(--u6); }
 .echanges .texte, .joint .texte { white-space: pre-wrap; }
-.qui { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--u3); color: var(--encre-2); font-size: .875rem; }
+.qui { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--u3); color: var(--encre-2); }
 .qui span { color: var(--encre); font-weight: var(--gras-titre); }
 .etape { margin-block: 0 var(--u4); font-size: 1.125rem; }
 .fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }
@@ -50,6 +50,6 @@ h1:has(~ #fini:not([hidden])) { margin: 0; color: var(--encre-2); font-size: 1re
 .choix a:not(.fixe):dir(rtl)::after { rotate: -45deg; }
 .choix a:not(.fixe):hover { border-color: var(--action); background: var(--lettre); }
 .choix .fixe { padding-inline: 0; border-color: transparent; color: var(--action); text-decoration: underline; }
-.choix small { display: block; color: var(--encre-2); font-size: .875rem; }
+.choix small { display: block; color: var(--encre-2); font-size: 1rem; }
 /* Page de suivi : chaque ligne d'un message prend le sens de sa propre langue. */
 .echanges .texte { unicode-bidi: plaintext; }

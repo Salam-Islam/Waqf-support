@@ -87,7 +87,6 @@ h4, h5, h6 { font-size: 1rem; }
 /* Répondre à l'enquête n'est pas l'action de la page : deux boutons égaux, sans aplat. */
 .avis button { min-inline-size: 6rem; border-color: var(--trait); background: none; color: var(--encre); }
 .fil, .infos, .mention { color: var(--encre-2); }
-.infos, .mention { font-size: .875rem; }
 .fil { gap: var(--u2); }
 .fil li + li::before { content: "/" / ""; margin-inline-end: var(--u2); }
 .retard, .bulletin { border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); color: var(--prudence); }

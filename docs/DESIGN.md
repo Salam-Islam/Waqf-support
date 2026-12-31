@@ -301,7 +301,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucune carte, aucun ornement ; des
   boutons pour « Chercher » (P4-T2b), l'avis sur un article (P4-T2c) la page de suivi et la page du formulaire du site (P3-T2a ; un seul plein, refus sur fond de prudence au-dessus du champ en cause).
   Les pages où l'on écrit (accueil du cadre, formulaire, bot, suivi) ajoutent `waqf-demande.css` (P3-T6), et les écrans du bot `waqf-bot.css` (P5-T7j), sans jeton à elles.
-  Une seule information par ligne : l'état d'abord, une date ou une précision en 14 px atténués, jamais ce qu'il faut faire pour continuer. Une liste de titres a un trait fin entre deux lignes de 44 px
+  Une seule information par ligne : l'état d'abord, une date ou une précision en encre atténuée, à la même taille (16 px au moins partout). Une liste de titres a un trait fin entre deux lignes de 44 px
   environ ; le lien d'un titre de rayon est de l'encre. Chaque page du centre d'aide finit par « Écrire à l'équipe » (P4-T6). Le bouton posé sur un autre site (P3-T2b) porte ses couleurs dans son script, recopiées des jetons, et la police du système : rien ne se charge avant le clic.
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
