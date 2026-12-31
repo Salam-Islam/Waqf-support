@@ -38,9 +38,10 @@ function listen(page: Page) {
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
 const zoom = (page: Page) => page.locator("#zoom").textContent().then((text) => Number.parseInt(text!, 10) / 100);
+/** Un geste enregistré remplace le dessin : le bloc n'a alors un instant pas de place. À lire avec `expect.poll` après un geste. */
 const inside = async (page: Page, selector: string) => {
-  const [a, b] = [await box(page, "#toile"), await box(page, selector)];
-  return b.x >= a.x - 1 && b.y >= a.y - 1 && b.x + b.width <= a.x + a.width + 1 && b.y + b.height <= a.y + a.height + 1;
+  const [a, b] = [await page.locator("#toile").boundingBox(), await page.locator(selector).boundingBox()];
+  return !!a && !!b && b.x >= a.x - 1 && b.y >= a.y - 1 && b.x + b.width <= a.x + a.width + 1 && b.y + b.height <= a.y + a.height + 1;
 };
 
 /** Chaque lien part du bord d'un bloc, en face d'une ligne, et arrive au bord d'un autre. */
@@ -246,7 +247,7 @@ test("ac_p5_t5_chosen_block_opens_its_panel_e2e", async ({ page, context }, info
       await expect(page.locator("#fiche-2")).toBeVisible();
       await expect(page.locator("#bloc-2")).toBeFocused();
       await expect(page.locator("#bloc-2")).toHaveAttribute("aria-selected", "true");
-      expect(await inside(page, "#bloc-2"), "le bloc choisi reste visible à côté du panneau").toBe(true);
+      await expect.poll(() => inside(page, "#bloc-2"), "le bloc choisi reste visible à côté du panneau").toBe(true);
       await look(page, info, `panneau-${lang}`);
       // Échap ferme aussi depuis le bloc.
       await page.keyboard.press("Escape");

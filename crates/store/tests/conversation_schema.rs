@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 94] = [
+    let more_objects: [(&str, &str, &str); 95] = [
         // Le premier serveur de chaque secret (P2-T38c, 0193) : ajouté, jamais changé ni supprimé.
         ("app_rw", "mailbox_servers", "INSERT SELECT"),
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
@@ -222,6 +222,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Passages de l'IA (P6-T5b2, 0161) : demandés, pris, finis, puis oubliés. Rien pour `app_ro` (brouillon : donnée personnelle).
         ("app_rw", "ai_runs", "DELETE INSERT SELECT"),
         ("app_rw", "ai_drafts", "DELETE INSERT SELECT"),
+        // Traductions de l'IA (P6-T3, 0205) : comme un passage.
+        ("app_rw", "ai_texts", "DELETE INSERT SELECT"),
         ("app_rw", "ai_run_sources", "INSERT SELECT"),
         ("app_rw", "reply_actions", "INSERT SELECT"),
         // Bibliothèque de réponses (P1-T12b, 0037) : une réponse s'ajoute et s'archive, une révision s'ajoute (immuable).
@@ -324,7 +326,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 66] = [
+    let columns: [(&str, &str, &str, String); 67] = [
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.
@@ -394,6 +396,13 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "started_at finished_at calls input_used output_used model rules_version proposal reason question_cut"
                 .to_string(),
         ),
+        (
+            "app_rw",
+            "ai_texts",
+            "UPDATE",
+            "started_at finished_at calls input_used output_used model rules_version body reason source_cut numbers_differ read_mark"
+                .to_string(),
+        ),
         ("app_rw", "reply_actions", "UPDATE", "applied_at".to_string()),
         (
             "app_rw",
@@ -410,10 +419,10 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "UPDATE",
             "accent accent_version ai_calls_a_day ai_fresh_days ai_on ai_topics ai_topics_version ai_version allowed_links anonymise_months answer_review_days article_feedback_days article_review_days auto_close_hours auto_resolve_hours bot_list_email_months bot_list_settled_months bot_lockout_hours bot_lockout_on bot_next_at bot_next_lockout_hours bot_next_lockout_on bot_next_second_person \
              bot_report_days bot_review_days bot_second_person bot_version default_language everyday_version follow_up_same_person form_disposable form_mailbox form_on form_sites form_version \
-             help_center help_version languages languages_version lasting_version links_version logo logo_version mail_canary mail_origin mail_sending mail_version mailbox_archive_months notice_keep_hours org_address org_backup_days org_contact org_host org_mail_host \
+             help_center help_version hours_version languages languages_version lasting_version links_version logo logo_version mail_canary mail_origin mail_sending mail_version mailbox_archive_months notice_keep_hours org_address org_backup_days org_contact org_host org_mail_host \
              org_name org_outside_eu org_version pause_2_hours pause_3_hours pause_4_hours pause_5_hours pause_usual_hours pauses_version privacy_updated_at public_bot public_bot_version raw_days received_file_days reminders_version reply_cancel_secs routing_on sent_file_days setup_ended setup_passed setup_profile \
              signature_ar signature_en signature_fr signature_version signed_in_idle_hours signed_in_max_days signed_in_version sla_high_first_hours sla_high_resolution_hours sla_low_first_hours sla_low_resolution_hours \
-             sla_normal_first_hours sla_normal_resolution_hours sla_soon_hours sla_urgent_first_hours sla_urgent_resolution_hours time_zone tool_name tool_version translation_late_days \
+             sla_normal_first_hours sla_normal_resolution_hours sla_soon_hours sla_urgent_first_hours sla_urgent_resolution_hours team_hours time_zone tool_name tool_version translation_late_days \
              updates_by_hand updates_checked_at updates_found updates_hour updates_mode updates_security updates_version zone_version"
                 .to_string(),
         ),

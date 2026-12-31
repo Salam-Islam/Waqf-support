@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Pose le mot de passe du rôle de lecture seule `app_ro`, créé par les migrations (même rôle que set-ro-password.sh) :
-# chiffres de l'équipe, empreinte d'audit et contrôle du bot. Lancé à chaque démarrage du pod.
+# Pose le mot de passe du rôle de lecture seule `app_ro`, créé par les migrations : chiffres de l'équipe, empreinte d'audit et
+# contrôle du bot. Lancé dans un conteneur, à chaque livraison (deploy.sh) ou à chaque démarrage du pod (Helm). Même fichier
+# dans deploy/stack et deploy/helm/waqf/files.
 # Le mot de passe passe par l'entrée standard de psql, et une commande en échec n'est pas recopiée dans le journal.
 set -euo pipefail
 secret=$(</run/secrets/db_ro_password)

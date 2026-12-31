@@ -5,7 +5,7 @@
 <header class="page-tete">
 <div>
 <h1>{{ tr.msg("updates-title") }}</h1>
-<p>{{ tr.msg("updates-intro") }}</p>
+<p>{% if cluster %}{{ tr.msg("updates-intro-cluster") }}{% else %}{{ tr.msg("updates-intro") }}{% endif %}</p>
 </div>
 </header>
 {%- if let Some(n) = notice %}
@@ -22,17 +22,21 @@
 {%- when Version::After { release, commit } %} {{ tr.with("version-after", release.as_str()) }} <bdi>({{ commit }})</bdi>
 {%- when Version::Development %} {{ tr.msg("version-development") }}
 {%- endmatch %}</p>
-{%- if let Some(w) = waiting %}
+{%- if let (Some(w), Some([notes, guide])) = (waiting, links.as_ref()) %}
 <p id="en-attente"><strong>{{ tr.with("updates-waiting", w.release.to_string()) }}</strong>
 {%- if w.content == Content::Security %} {{ tr.msg("updates-flaw") }}{% endif %}
-{%- if w.install == Install::ByHand %} {{ tr.msg("updates-by-hand") }}{% endif %}
-<a href="{{ RELEASES }}{{ w.release }}" rel="noreferrer">{{ tr.msg("updates-notes") }}</a></p>
+{%- if w.install == Install::ByHand && !cluster %} {{ tr.msg("updates-by-hand") }}{% endif %}
+<a href="{{ notes }}" rel="noreferrer">{{ tr.msg("updates-notes") }}</a></p>
+{%- if cluster %}
+<p id="installer">{{ tr.msg("updates-how-cluster") }} <a href="{{ guide }}" rel="noreferrer">{{ tr.msg("updates-guide-cluster") }}</a></p>
+{%- else %}
 <p>{{ tr.msg("updates-command") }}</p>
 <pre dir="ltr" tabindex="0"><code>sudo bash /srv/waqf/stack/update.sh</code></pre>
 {%- endif %}
+{%- endif %}
 {%- match check %}
 {%- when Check::Never %}
-<p id="verification">{{ tr.msg("updates-never-checked") }}</p>
+<p id="verification">{% if cluster %}{{ tr.msg("updates-never-checked-cluster") }}{% else %}{{ tr.msg("updates-never-checked") }}{% endif %}</p>
 {%- when Check::Late(m) %}
 <p id="verification" class="form-error">{{ tr.msg("updates-late") }} <time dir="ltr" data-local{% if let Some(iso) = m.iso %} datetime="{{ iso }}"{% endif %}>{{ m.at }} UTC</time></p>
 {%- when Check::Fresh(m) %}
@@ -49,10 +53,14 @@
 <p class="hint" id="aide-{{ value }}">{{ tr.msg(&format!("{key}-help")) }}</p>
 {%- endfor %}
 </fieldset>
+{%- if cluster %}
+<input type="hidden" name="updates_hour" value="{{ hour.value }}">
+{%- else %}
 <label>{{ tr.msg(hour.label) }}
 {% call fields::number(hour, "quoi-updates_hour aide-updates_hour") %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
 <p class="hint" id="quoi-updates_hour">{{ tr.msg("setting-updates_hour-help") }}</p>
 {% call fields::hint(hour) %}{% endcall %}
+{%- endif %}
 {%- if owner %}
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
 {%- endif %}

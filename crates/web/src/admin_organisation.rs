@@ -1,6 +1,7 @@
 //! Page `/admin/organisation` (P2-T34, SPEC F-GDPR-2, D17) : l'association dit qui elle est, et la politique de
 //! confidentialité (`privacy_page`) est en ligne dès que tout est rempli. Tout vider la retire, sauf si le formulaire du
-//! site y mène. Le nom de l'outil, son logo et sa couleur (P2-T35, F-ADMIN-3), les langues proposées (P2-T41) et le fuseau s'y règlent à part.
+//! site y mène. Le nom de l'outil, son logo et sa couleur (P2-T35, F-ADMIN-3), les langues proposées (P2-T41), le fuseau et les
+//! horaires de l'équipe (P2-T32c) s'y règlent à part.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -14,10 +15,12 @@ use domain::display_name::DisplayNameError;
 use domain::languages::{Languages, LanguagesError, SHIPPED};
 use domain::limits;
 use domain::organisation::{Organisation, OrganisationError, Typed};
+use domain::team_hours::{Opening, TeamHours};
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use store::conversation::RepoError;
 use store::service_settings::logo::{Candidate, logo, logo_candidate};
+use store::service_settings::team_hours::{save_team_hours, team_hours};
 use store::service_settings::{
     SaveError, Saved, accent, languages, organisation, save_accent, save_languages, save_organisation, save_time_zone,
     save_tool_name, time_zone, tool_name,
@@ -31,7 +34,7 @@ use crate::{AppState, assets, i18n, no_store, privacy_page, render, with_nav};
 /// Jeton `--action` clair : la couleur d'origine, montrée dans le champ tant qu'aucune n'est choisie.
 const ORIGINAL: &str = "#2743b8";
 
-/// Les six formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
+/// Les sept formulaires de la page. Un enregistrement ne remplace que le sien : la saisie de l'autre reste.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
     Name,
@@ -39,6 +42,7 @@ pub(crate) enum Part {
     Accent,
     Languages,
     Zone,
+    Hours,
     Policy,
 }
 
@@ -56,6 +60,8 @@ enum Notice {
     WrongLanguages(LanguagesError),
     /// Fuseau illisible ou inconnu de la base.
     WrongZone,
+    /// Le rang du jour refusé (lundi : 0).
+    WrongHours(usize),
 }
 
 impl Notice {
@@ -66,6 +72,7 @@ impl Notice {
             Self::Stale => tr.msg("settings-stale"),
             Self::Needed => tr.msg("org-needed"),
             Self::WrongZone => tr.msg("org-zone-unknown"),
+            Self::WrongHours(rank) => tr.with("org-hours-order", tr.msg(&format!("reports-day-{rank}"))),
             Self::WrongAccent(AccentError::Unreadable(_)) => tr.msg("org-accent-pale"),
             Self::WrongAccent(AccentError::Form) => tr.msg("org-accent-form"),
             Self::WrongLanguages(LanguagesError::Empty) => tr.msg("org-languages-empty"),
@@ -103,6 +110,46 @@ impl Notice {
     }
 }
 
+/// Un jour du formulaire des horaires, tel que tapé.
+struct Day {
+    open: bool,
+    from: String,
+    until: String,
+    /// Le message d'erreur parle de ce jour.
+    refused: bool,
+}
+
+impl Day {
+    /// Un jour fermé propose des heures courantes : le cocher suffit.
+    fn of(opening: Option<Opening>) -> Self {
+        let times = opening.map(|opening| [opening.from(), opening.until()].map(|time| time.to_string()));
+        let [from, until] = times.unwrap_or_else(|| ["09:00", "18:00"].map(str::to_owned));
+        Self { open: opening.is_some(), from, until, refused: false }
+    }
+}
+
+/// La semaine d'un formulaire. En trop, les champs sont ignorés : sept jours de trois champs, la version et le jeton.
+fn typed_days(form: &[u8]) -> (i64, [Day; 7]) {
+    let pairs: Vec<_> = url::form_urlencoded::parse(form).collect();
+    let value = |name: &str| pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_ref()).unwrap_or("");
+    let days = std::array::from_fn(|rank| Day {
+        open: pairs.iter().any(|(key, value)| key == "day" && *value == rank.to_string()),
+        from: value(&format!("from_{rank}")).to_owned(),
+        until: value(&format!("until_{rank}")).to_owned(),
+        refused: false,
+    });
+    (value("hours_version").parse().unwrap_or(-1), days)
+}
+
+/// Les heures d'un jour non coché ne comptent pas.
+fn team_hours_of(days: &[Day; 7]) -> Result<TeamHours, usize> {
+    let mut read = [None; 7];
+    for (rank, (slot, day)) in read.iter_mut().zip(days).enumerate().filter(|(_, (_, day))| day.open) {
+        *slot = Some(Opening::new(&day.from, &day.until).map_err(|_| rank)?);
+    }
+    Ok(TeamHours::new(read))
+}
+
 #[derive(Template)]
 #[template(path = "admin_organisation.html")]
 struct Page<'a> {
@@ -128,6 +175,10 @@ struct Page<'a> {
     zone_version: i64,
     zone: TimeZone,
     zones: Vec<String>,
+    hours_version: i64,
+    days: [Day; 7],
+    /// Ce que le public lit des horaires enregistrés.
+    hours_said: Option<String>,
     /// Adresse de la politique, quand elle est en ligne.
     online: Option<String>,
 }
@@ -158,6 +209,7 @@ enum Draft {
     Languages(i64, (Vec<String>, String)),
     /// Le fuseau refusé n'est pas dans la liste : celui en vigueur revient.
     Zone(i64),
+    Hours(i64, Box<[Day; 7]>),
 }
 
 /// `draft` : montré à la place de ce qui est en base.
@@ -175,11 +227,13 @@ async fn show(
         let (name, zone) = (tool_name(&mut *conn).await?, time_zone(&mut *conn).await?);
         let (spoken, colour) = (languages(&mut *conn).await?, accent(&mut *conn).await?);
         let (_, logo_version) = logo(&mut *conn).await?;
+        let ((hours, _), [hours_version, _]) = team_hours(&mut *conn).await?;
         drop(conn);
         let zones = store::notices::time_zones(&state.pool).await?;
-        Ok::<_, RepoError>((stored, name, (logo_version, colour), spoken, zone, zones))
+        Ok::<_, RepoError>((stored, name, (logo_version, colour), spoken, (zone, zones), (hours, hours_version)))
     };
-    let (stored, name, (logo_version, colour), spoken, zone, mut zones) = match read.await {
+    let (stored, name, (logo_version, colour), spoken, (zone, mut zones), (hours, mut hours_version)) = match read.await
+    {
         Ok(stored) => stored,
         Err(error) => return internal(&error),
     };
@@ -195,6 +249,7 @@ async fn show(
     let (mut tool_version, mut tool_name) = (tool_version, name.chosen().unwrap_or_default().to_owned());
     let mut languages = (spoken.codes().into_iter().map(str::to_owned).collect(), spoken.default_code().to_owned());
     let (mut field_colour, mut candidate) = (colour, None);
+    let mut days = hours.days().map(Day::of);
     match draft {
         Some(Draft::Organisation(seen, draft)) => (version, typed) = (seen, draft),
         Some(Draft::Name(seen, draft)) => (tool_version, tool_name) = (seen, draft),
@@ -202,10 +257,12 @@ async fn show(
         Some(Draft::Accent(seen, proposed)) => (accent_version, field_colour) = (seen, proposed.or(colour)),
         Some(Draft::Languages(seen, draft)) => (languages_version, languages) = (seen, draft),
         Some(Draft::Zone(seen)) => zone_version = seen,
+        Some(Draft::Hours(seen, draft)) => (hours_version, days) = (seen, *draft),
         None => {}
     }
     let mut res = with_nav(state, headers, principal, "/admin/organisation", |tr, csrf_token, nav| {
         let online = online.then(|| privacy_page::address(tr.lang()));
+        let hours_said = hours.sentence(&zone, tr.lang());
         render(&Page {
             tr,
             nav,
@@ -225,6 +282,9 @@ async fn show(
             zone_version,
             zone,
             zones,
+            hours_version,
+            days,
+            hours_said,
             online,
         })
     })
@@ -421,7 +481,7 @@ pub(crate) async fn save_zone(
     let saved = async {
         let new = TimeZone::parse(&field(&form, "time_zone")).map_err(|_| SaveError::Zone)?;
         let mut conn = state.pool.acquire().await?;
-        save_time_zone(&mut conn, &cap, &new, seen).await
+        save_time_zone(&mut conn, &cap, &state.service, &new, seen).await
     };
     match saved.await {
         Err(SaveError::Zone) => {
@@ -430,4 +490,28 @@ pub(crate) async fn save_zone(
         }
         saved => outcome(&state, &headers, &principal, Part::Zone, saved).await,
     }
+}
+
+/// `POST /admin/organisation/team-hours` : quand l'équipe répond (P2-T32c). Aucun jour coché : plus rien ne se montre au public.
+pub(crate) async fn save_hours(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let (seen, mut days) = typed_days(&form);
+    let new = match team_hours_of(&days) {
+        Ok(new) => new,
+        Err(rank) => {
+            days.iter_mut().skip(rank).take(1).for_each(|day| day.refused = true);
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some((Part::Hours, Notice::WrongHours(rank))));
+            return show(&state, &headers, &principal, code, notice, Some(Draft::Hours(seen, Box::new(days)))).await;
+        }
+    };
+    let saved = async {
+        let mut conn = state.pool.acquire().await?;
+        save_team_hours(&mut conn, &cap, &state.service, new, seen).await
+    };
+    outcome(&state, &headers, &principal, Part::Hours, saved.await).await
 }

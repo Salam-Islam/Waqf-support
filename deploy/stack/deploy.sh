@@ -5,14 +5,14 @@
 # WAQF_HTTPS_PORT (facultatif, 443 par défaut), WAQF_BACKUPS (dossier des sauvegardes ; /srv/waqf/backups par défaut, le
 # dossier que posent setup-server.sh et waqf-backup.service), WAQF_CONFIG (config.toml de l'application ; celui de ce
 # dossier par défaut). Si cette configuration règle `audit_anchor_to` (empreinte d'audit, docs/OPERATIONS.md §2),
-# l'option compose.audit.yaml est ajoutée à la pile : elle exige le secret db_ro_password. De même,
+# l'option compose.audit.yaml est ajoutée à la pile (commande de vérification). De même,
 # `WAQF_SEND_SECRET=oui` ajoute compose.send.yaml, qui exige le secret mailbox-send (P2-T38a), et `clamd_socket` dans la
 # configuration ajoute compose.antivirus.yaml (P1-T7c2) : l'antivirus démarre après un succès, et sa panne n'annule rien.
 # De même, `ai_relay` vers le relais de la pile ajoute compose.relay.yaml (P6-T11c2).
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
 # image tirée ; dès qu'une base existe, sauvegarde (backup.sh --before-migration) juste avant la migration, et sans
 # sauvegarde réussie rien n'est migré (le retour arrière remet l'ancienne image, jamais l'ancien schéma) ;
-# migrations (« expand » seulement, compatibles avec la version en service) ; démarrage ; tests de fumée
+# migrations (« expand » seulement, compatibles avec la version en service) ; mot de passe du rôle de lecture seule ; démarrage ; tests de fumée
 # (/readyz sur le réseau interne, /healthz par Caddy). En cas d'échec : retour automatique au digest précédent, noté seulement après un succès.
 set -euo pipefail
 
@@ -50,7 +50,7 @@ readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé}
 [[ -d ${WAQF_BLOBS:?dossier WAQF_BLOBS exigé (brut des emails, voir docs/OPERATIONS.md)} ]] || die "WAQF_BLOBS : dossier absent"
 readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Option de l'empreinte d'audit : décidée par la configuration elle-même, jamais par un second réglage qui pourrait la
-# contredire (l'application refuse de démarrer si l'adresse est réglée sans le secret que l'option lui donne).
+# contredire.
 readonly CONFIG=${WAQF_CONFIG:-$DIR/config.toml}
 [[ -r $CONFIG ]] || die "configuration illisible : $CONFIG"
 files=(--file "$DIR/compose.yaml")
@@ -177,6 +177,9 @@ if [[ -n $previous && $previous != "$DIGEST" && -n $postgres ]]; then
 	printf '%s\n' "$previous $known ${readable:--}" >"$LEAVING.tmp" && mv "$LEAVING.tmp" "$LEAVING" || die "$LEAVING pas écrit, version en service inchangée"
 fi
 compose run --rm migrate || die "migrations en échec, version en service inchangée"
+# Rôle créé par les migrations, donc après elles ; à chaque livraison, donc aussi sur un serveur installé avant (P2-T54j).
+compose run --rm read-only-role ||
+	die "mot de passe du rôle de lecture seule non posé (secret db_ro_password absent ou mal formé ?), version en service inchangée"
 # `render` (copie reconstruite des images, P1-T7b2) tourne avec la même image que `app` : démarré et rétabli avec elle.
 if compose up --detach --wait app caddy render && smoke; then
 	printf '%s\n' "$DIGEST" >"$STATE/current-digest.tmp"
