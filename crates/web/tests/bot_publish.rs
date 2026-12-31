@@ -966,6 +966,7 @@ async fn ac_p5_t6_discarded_changes_are_settled_on_the_page() -> R {
         "{html}"
     );
     let (status, html) = get(&app, &format!("/bot/discarded/{question}?lang=fr"), &team.admin).await?;
+    assert!(!html.contains("#ouvrir-"), "ici on tranche, sans lien vers le dessin : {html}");
     assert!(status == StatusCode::OK && html.contains(r#"data-purpose="bot_confirm""#), "{html}");
     assert!(html.contains("Quel souci ?") && !html.contains("Langues servies"), "seulement ce changement : {html}");
     assert!(html.contains(r#"data-next="/bot/review?lang=fr""#));
