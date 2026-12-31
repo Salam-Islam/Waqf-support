@@ -64,6 +64,7 @@ fn ac_p2_t53_every_container_is_locked_down() -> TestResult {
     for (name, user, expected) in [
         ("folders", 65532, vec![]),
         ("postgres", 999, vec!["superuser_password", "migrator_password", "db_password"]),
+        ("restore", 999, vec!["superuser_password"]),
         ("backup-before-change", 999, vec!["superuser_password"]),
         ("bootstrap", 65532, vec!["superuser_password"]),
         ("migrate", 65532, vec!["migrator_password"]),
@@ -98,8 +99,8 @@ fn ac_p2_t53_every_container_is_locked_down() -> TestResult {
         assert!(body.contains("@sha256:") && body.contains("memory:"), "{name} : image épinglée et mémoire bornée");
     }
     // Aucun conteneur oublié par la liste ci-dessus.
-    assert_eq!(manifest.matches("readOnlyRootFilesystem: true").count(), 10);
-    assert_eq!(manifest.lines().filter(|l| l.trim_start().starts_with("image: ")).count(), 10);
+    assert_eq!(manifest.matches("readOnlyRootFilesystem: true").count(), 11);
+    assert_eq!(manifest.lines().filter(|l| l.trim_start().starts_with("image: ")).count(), 11);
     let render = container(&manifest, "render")?;
     assert!(!render.contains("waqf-pg") && !render.contains("name: files"), "render : ni base ni emails");
     for line in
@@ -287,9 +288,21 @@ fn ac_p2_t53_chart_follows_the_stack() -> TestResult {
 fn ac_p2_t53_upgrade_order_and_data_kept() -> TestResult {
     let manifest = render(&[])?;
     let place = |name: &str| manifest.find(&format!("        - name: {name}\n")).ok_or(format!("{name} absent"));
-    let order = ["folders", "postgres", "backup-before-change", "bootstrap", "migrate", "read-only-role", "app"];
+    let order = [
+        "folders",
+        "postgres",
+        "backup",
+        "restore",
+        "backup-before-change",
+        "bootstrap",
+        "migrate",
+        "read-only-role",
+        "app",
+    ];
     let places = order.iter().map(|n| place(n)).collect::<Result<Vec<_>, _>>()?;
     assert!(places.is_sorted(), "sauvegarde avant les migrations, application après");
+    // Sans cette ligne, la sauvegarde ne finirait jamais de démarrer et bloquerait la suite.
+    assert!(container(&manifest, "backup")?.contains("restartPolicy: Always"));
     assert!(container(&manifest, "backup-before-change")?.contains(DIGEST), "une sauvegarde par changement d'image");
     assert_eq!(manifest.matches("helm.sh/resource-policy: keep").count(), 3, "les disques survivent à helm uninstall");
     assert!(manifest.contains("podManagementPolicy: Parallel"), "retour arrière possible depuis un pod en panne");
@@ -414,9 +427,12 @@ fn ac_p2_t53_backup_rotation_and_announced_age() -> TestResult {
         assert!(sandbox.backup(&["now"], &[env])?.status.success());
         assert_eq!(sandbox.dumps("avant-")?.len(), 1, "{env:?}");
     }
+    // Une restauration ne chasse aucune nuit : sa sauvegarde est comptée à part.
+    assert!(sandbox.backup(&["before-restore"], &[])?.status.success());
+    assert_eq!((sandbox.dumps("avant-restauration-")?.len(), sandbox.dumps("waqf-2")?.len()), (1, 14));
     // Âge annoncé : tout ce qui le dépasse part, sauf la copie renommée à la main.
     assert!(sandbox.backup(&["now"], &[("DAYS", "30")])?.status.success());
-    assert!(sandbox.dumps("avant-")?.is_empty() && sandbox.dumps("waqf-2020")?.is_empty());
+    assert!(sandbox.dumps("avant-c")?.is_empty() && sandbox.dumps("waqf-2020")?.is_empty());
     assert_eq!(sandbox.dumps("waqf-copie")?.len(), 1);
     Ok(())
 }
@@ -472,28 +488,74 @@ fn ac_p2_t53_release_name_checked() -> TestResult {
 
 #[test]
 fn ac_p2_t53_daily_backup_retries_without_stopping() -> TestResult {
+    // L'application écoute : ses migrations sont finies.
+    let app = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = app.local_addr()?.port().to_string();
+    let up = ("WAQF_APP_PORT", port.as_str());
     // `sleep` s'arrête au troisième tour : la boucle, elle, ne s'arrête jamais d'elle-même.
     let sleep = "echo tour >> \"$BOX/log\"; [ \"$(wc -l < \"$BOX/log\")\" -lt 3 ] || kill -TERM $PPID";
     let tools: Vec<_> = POSTGRES.iter().copied().chain([("sleep", sleep)]).collect();
-    let failing = Sandbox::new("retry", &tools)?;
-    let out = failing.backup(&["watch"], &[("DUMP_FAIL", "1"), ("WAQF_BACKUP_HOUR", "0")])?;
+    // Exercice déjà réussi : seul le rythme des sauvegardes est regardé ici.
+    let sandbox = |name: &str| -> Result<Sandbox, Box<dyn Error>> {
+        let sandbox = Sandbox::new(name, &tools)?;
+        fs::create_dir_all(sandbox.0.join("backups"))?;
+        fs::write(sandbox.0.join("backups/restore-check.last"), "OK \n")?;
+        Ok(sandbox)
+    };
+    let failing = sandbox("retry")?;
+    let out = failing.backup(&["watch"], &[("DUMP_FAIL", "1"), ("WAQF_BACKUP_HOUR", "0"), up])?;
     assert!(out.status.success(), "SIGTERM arrête proprement");
     assert_eq!(String::from_utf8_lossy(&out.stderr).matches("ECHEC").count(), 3);
-    let healthy = Sandbox::new("daily", &tools)?;
+    let healthy = sandbox("daily")?;
     healthy.old("waqf-20200101T030000Z")?;
     healthy.old("waqf-copie-a-la-main")?;
-    assert!(healthy.backup(&["watch"], &[("WAQF_BACKUP_HOUR", "0")])?.status.success());
+    assert!(healthy.backup(&["watch"], &[("WAQF_BACKUP_HOUR", "0"), up])?.status.success());
     assert_eq!(healthy.dumps("waqf-2")?.len(), 2, "une seule par jour, même avec une copie à la main");
-    let early = Sandbox::new("early", &tools)?;
+    let early = sandbox("early")?;
     early.old("waqf-20200101T030000Z")?;
-    assert!(early.backup(&["watch"], &[("WAQF_BACKUP_HOUR", "24")])?.status.success());
+    assert!(early.backup(&["watch"], &[("WAQF_BACKUP_HOUR", "24"), up])?.status.success());
     assert_eq!(early.dumps("waqf-")?.len(), 1, "pas avant l'heure");
+    // Migrations en cours, ou base neuve : l'application n'écoute pas encore, rien n'est exporté.
+    let starting = sandbox("starting")?;
+    assert!(starting.backup(&["watch"], &[("WAQF_BACKUP_HOUR", "0"), ("WAQF_APP_PORT", "1")])?.status.success());
+    assert!(starting.dumps("")?.is_empty(), "pas pendant les migrations");
     assert!(healthy.backup(&["check"], &[])?.status.success());
     Command::new("find")
         .arg(early.0.join("backups"))
         .args(["-name", "*.dump", "-exec", "touch", "-d", "2 days ago", "{}", "+"])
         .status()?;
     assert!(!early.backup(&["check"], &[])?.status.success(), "sauvegarde trop vieille signalée");
+    Ok(())
+}
+
+/// Exercice de restauration (P2-T53b) : une fois par semaine, et le lendemain d'un échec.
+#[test]
+fn ac_p2_t53_restore_drill_runs_every_week() -> TestResult {
+    let app = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = app.local_addr()?.port().to_string();
+    let sleep = "kill -TERM $PPID";
+    // Le faux `pg_restore` refuse toute restauration : l'exercice se voit à son résultat.
+    let tools: Vec<_> = POSTGRES.iter().copied().chain([("sleep", sleep)]).collect();
+    for (last, age, runs) in [
+        (None, "now", true),
+        (Some("OK 2027-01-03"), "6 days ago", false),
+        (Some("OK 2027-01-03"), "8 days ago", true),
+        (Some("ECHEC 2027-01-03"), "6 hours ago", false),
+        (Some("ECHEC 2027-01-03"), "2 days ago", true),
+    ] {
+        let sandbox = Sandbox::new("drill", &tools)?;
+        sandbox.old("waqf-20200101T030000Z")?;
+        let file = sandbox.0.join("backups/restore-check.last");
+        if let Some(last) = last {
+            fs::write(&file, last)?;
+            assert!(Command::new("touch").args(["-d", age]).arg(&file).status()?.success());
+        }
+        let out = sandbox.backup(&["watch"], &[("WAQF_BACKUP_HOUR", "24"), ("WAQF_APP_PORT", port.as_str())])?;
+        assert!(out.status.success(), "un exercice raté n'arrête pas les sauvegardes");
+        let ran = String::from_utf8_lossy(&out.stderr).contains("ECHEC de l'exercice");
+        assert_eq!(ran, runs, "{last:?} {age}");
+        assert!(!runs || fs::read_to_string(&file)?.starts_with("ECHEC 20"), "{last:?} {age}");
+    }
     Ok(())
 }
 
