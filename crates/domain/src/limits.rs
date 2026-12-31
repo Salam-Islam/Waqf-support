@@ -868,6 +868,10 @@ pub const RESPONSE_DIGITS_MAX: usize = 6;
 pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
 /// Formulaire des liens permis (P2-T37c) : autant que l'adresse de la page de confirmation peut en porter.
 pub const LINKS_FORM_MAX_BYTES: usize = 64 * KIB;
+/// Champs lus dans le formulaire d'une boîte mail (P2-T38c) : il en a quinze.
+pub const MAILBOX_FORM_FIELDS_MAX: usize = 20;
+/// Taille de ce formulaire : ses champs font au plus 255 caractères.
+pub const MAILBOX_FORM_MAX_BYTES: usize = 8 * KIB;
 /// Longueur d'une valeur insérée dans une réponse (prénom, numéro de demande), en caractères, après nettoyage.
 pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 /// Bibliothèque de réponses : titre d'une réponse, en caractères au plus.

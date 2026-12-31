@@ -14,6 +14,7 @@ mod admin_export;
 mod admin_gaps;
 mod admin_home;
 mod admin_links;
+mod admin_mailboxes;
 mod admin_organisation;
 mod admin_profiles;
 mod admin_public;
@@ -265,6 +266,8 @@ struct AppState {
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
     ai: Option<LeftOut>,
     version: Version,
+    /// Dossier des secrets du serveur, pour dire si le mot de passe d'une boîte y est (P2-T38c).
+    mail_secrets: Option<Arc<std::path::Path>>,
 }
 
 impl AppState {
@@ -326,6 +329,8 @@ pub struct Options {
     pub ai: Option<LeftOut>,
     /// Version en service (P2-T51).
     pub version: Version,
+    /// Dossier des secrets du serveur (P2-T38c) ; sans lui, aucune boîte n'entre en service depuis l'écran.
+    pub mail_secrets: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -520,6 +525,7 @@ fn build(
         bot_second: options.bot_second,
         ai: options.ai,
         version: options.version,
+        mail_secrets: options.mail_secrets.map(Arc::from),
         copies: options.copies,
         kb_previews: Arc::new(tokio::sync::Semaphore::new(limits::ARTICLE_PREVIEWS_MAX)),
         bot_previews: Arc::new(tokio::sync::Semaphore::new(limits::BOT_PREVIEWS_MAX)),
@@ -989,6 +995,14 @@ fn build(
             get(admin_role_rights::confirm)
                 .post(admin_role_rights::save)
                 .layer(DefaultBodyLimit::max(limits::SETTINGS_FORM_MAX_BYTES)),
+        )
+        .route("/admin/mailboxes", get(admin_mailboxes::page))
+        .route("/admin/mailboxes/edit", get(admin_mailboxes::edit))
+        .route(
+            "/admin/mailboxes/confirm",
+            get(admin_mailboxes::confirm)
+                .post(admin_mailboxes::save)
+                .layer(DefaultBodyLimit::max(limits::MAILBOX_FORM_MAX_BYTES)),
         )
         .route("/admin/sessions", get(admin_sessions::page))
         .route(

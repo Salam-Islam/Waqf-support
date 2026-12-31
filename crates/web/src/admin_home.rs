@@ -24,6 +24,7 @@ use store::inbound::{self, InboundError};
 use store::service_settings::{Overview, overview, updates};
 
 use crate::admin_bot_rules::{delay, in_force, second_key};
+use crate::admin_mailboxes;
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
 use crate::admin_updates::{mode_key, still_waiting};
@@ -90,6 +91,8 @@ struct Read {
     profile: Option<Profile>,
     /// Sites que les réponses et le bot peuvent citer.
     links: usize,
+    /// Boîtes mail en service.
+    mailboxes: usize,
     /// Durée des connexions.
     sessions: SessionRule,
     /// Mises à jour : le choix, et la version qui attend.
@@ -131,6 +134,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
     drop(conn);
     Ok(Read {
         links,
+        mailboxes: admin_mailboxes::in_use(state).await?,
         settings,
         overview: overview(&state.pool).await?,
         unprocessed,
@@ -279,6 +283,12 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
         (
             "hub-emails",
             vec![
+                link(
+                    everyday,
+                    admin_mailboxes::PATH,
+                    "mailboxes-title",
+                    active(i64::try_from(read.mailboxes).unwrap_or(i64::MAX)),
+                ),
                 link(everyday, "/admin/sending", "sending-title", tr.msg(sending)),
                 link(
                     everyday,

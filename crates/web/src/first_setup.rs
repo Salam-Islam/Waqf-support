@@ -11,11 +11,11 @@ use domain::first_setup::{Progress, Standing, Step};
 use domain::inbox::neutralize_bidi;
 use store::first_setup::{Gesture, Stored, apply, is_ended, read};
 
-use crate::admin_profiles;
 use crate::admin_settings::{field, internal};
 use crate::inbox::Nav;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
+use crate::{admin_mailboxes, admin_profiles};
 
 pub(crate) const PATH: &str = "/admin/start";
 
@@ -54,8 +54,6 @@ struct Line {
     help: &'static str,
     /// La page de réglage, et la clé de son nom.
     page: (&'static str, &'static str),
-    /// Cette page suffit à faire l'étape.
-    enough: bool,
 }
 
 #[derive(Template)]
@@ -115,14 +113,16 @@ pub(crate) async fn page(
                         (Some(_), true) => "start-mailbox-help",
                     };
                     let now = stored.mailbox.as_deref().map_or_else(|| tr.msg("start-no-mailbox"), neutralize_bidi);
-                    ("start-mailbox", now, help, ("/admin/sending", "sending-title"))
+                    let page = match &stored.mailbox {
+                        None => (admin_mailboxes::PATH, "mailboxes-title"),
+                        Some(_) => ("/admin/sending", "sending-title"),
+                    };
+                    ("start-mailbox", now, help, page)
                 }
                 Step::Form => ("hub-form", tr.msg(form), "start-form-help", ("/admin/public#formulaire", "hub-form")),
             };
             let (standing, current) = (progress.standing(step), progress.current() == Some(step));
-            // Une boîte s'ajoute encore sur le serveur (P2-T38c).
-            let enough = step != Step::Mailbox || stored.mailbox.is_some();
-            Line { name: step.as_str(), title, standing, current, now, help, page, enough }
+            Line { name: step.as_str(), title, standing, current, now, help, page }
         };
         render(&Page {
             lines: Step::ALL.into_iter().map(line).collect(),

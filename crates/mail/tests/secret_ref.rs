@@ -114,3 +114,22 @@ fn ac_p1_t1_secret_never_printed() -> TestResult {
     assert!(error.contains("open"));
     Ok(())
 }
+
+/// P2-T38c : le mot de passe posé par la commande du serveur, dans `mailboxes/`, passe avant celui monté seul ; mêmes contrôles.
+#[test]
+fn ac_p2_t38_password_set_on_the_server_wins() -> TestResult {
+    let dir = credentials_dir("placed")?;
+    write(&dir, "imap", b"ancien", 0o440)?;
+    write(&dir, "seul", b"monte", 0o440)?;
+    let placed = dir.join("mailboxes");
+    fs::create_dir(&placed)?;
+    let known = SecretRef::check(name("imap")?, &dir)?;
+    assert_eq!(known.read()?.expose(), b"ancien");
+    write(&placed, "imap", b"nouveau", 0o440)?;
+    assert_eq!(known.read()?.expose(), b"nouveau", "boîte déjà relevée : prise à la connexion suivante");
+    write(&placed, "ouvert", b"nouveau", 0o444)?;
+    assert_eq!(SecretRef::check(name("imap")?, &dir)?.read()?.expose(), b"nouveau");
+    assert_eq!(SecretRef::check(name("seul")?, &dir)?.read()?.expose(), b"monte");
+    assert_eq!(SecretRef::check(name("ouvert")?, &dir).err(), Some(SecretRefError::WorldAccessible(full("ouvert"))));
+    Ok(())
+}

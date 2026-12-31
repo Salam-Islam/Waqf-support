@@ -140,6 +140,8 @@ if ! getent group waqf-secrets >/dev/null; then
 fi
 [[ $(getent group waqf-secrets | cut -d: -f3) == 10999 ]] || { echo "waqf-secrets n'a pas le GID 10999" >&2; exit 1; }
 install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets
+# Mots de passe des boîtes mail, posés un à un par mailbox-secret.sh.
+install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets/mailboxes
 for name in csrf_key db_password db_ro_password ip_hash_key migrator_password superuser_password reply_key; do
 	f=/srv/waqf/secrets/$name
 	if [[ ! -e $f ]]; then

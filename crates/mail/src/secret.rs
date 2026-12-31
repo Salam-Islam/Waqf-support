@@ -30,7 +30,7 @@ pub enum SecretRefError {
 #[derive(Debug)]
 pub struct SecretRef {
     name: SecretName,
-    path: PathBuf,
+    dir: PathBuf,
 }
 
 /// La valeur d'un secret. Ni `Clone`, ni `Display`, ni `Serialize` ; `Debug` la masque.
@@ -53,7 +53,7 @@ impl SecretRef {
     /// Au démarrage : le secret nommé existe, est un fichier ordinaire, n'est pas accessible aux « autres » et a une
     /// taille admise. Un démarrage avec un secret manquant échoue tout de suite, pas à la première relève.
     pub fn check(name: SecretName, credentials_dir: &Path) -> Result<Self, SecretRefError> {
-        let secret = Self { path: credentials_dir.join(name.as_str()), name };
+        let secret = Self { dir: credentials_dir.to_owned(), name };
         secret.read().map(|_| secret)
     }
 
@@ -65,7 +65,12 @@ impl SecretRef {
     /// Lit le secret sans course : le fichier **ouvert** (fstat) doit être celui contrôlé par son chemin (même `dev` et
     /// même `ino`), un fichier ordinaire aux droits admis, et la lecture s'arrête à la limite + 1 octet.
     pub fn read(&self) -> Result<Secret, SecretRefError> {
-        read_file(&self.path, self.name.as_str())
+        // Celui que pose `mailbox-secret.sh` (P2-T38c) passe avant celui monté seul, parfois vide. Cherché à chaque lecture : posé
+        // pendant que la boîte est relevée, il sert à la connexion suivante.
+        let name = self.name.as_str();
+        let placed = self.dir.join("mailboxes").join(name);
+        let path = if fs::symlink_metadata(&placed).is_ok() { placed } else { self.dir.join(name) };
+        read_file(&path, name)
     }
 }
 
