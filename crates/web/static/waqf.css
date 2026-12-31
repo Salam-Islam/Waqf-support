@@ -434,6 +434,8 @@ bdi { overflow-wrap: anywhere; }
 .conv-contact { font-weight: var(--gras-titre); }
 .conv-number { color: var(--encre-3); font-weight: var(--gras-texte); font-variant-numeric: tabular-nums; }
 .badge-alerte { display: inline-flex; padding: 2px var(--u2); border-radius: var(--angle-signe); background: var(--alerte-fond); color: var(--alerte); font-size: var(--t-12); font-weight: var(--gras-nom); }
+/* À vérifier, sans danger immédiat : le rouge reste à l'urgent, au refus et au danger. */
+.badge-alerte.prudence { background: var(--prudence-fond); color: var(--prudence); }
 .statut { color: var(--encre-2); }
 .statut .pri { color: var(--alerte); font-weight: var(--gras-nom); }
 .conv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-inline-start: auto; }
@@ -457,6 +459,20 @@ bdi { overflow-wrap: anywhere; }
 .menu-choix button { inline-size: 100%; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-texte); text-align: start; }
 .menu-choix .menu-fin { margin-block-start: var(--u1); }
 .menu-choix button:hover { background: var(--lettre); }
+/* Dans un menu, un lien a l'allure d'un choix ; le geste risqué vient en dernier, après un trait (P1-T26). */
+.menu-choix a { display: flex; align-items: center; box-sizing: border-box; min-block-size: var(--bouton); padding: 0 10px; border-radius: var(--angle); color: var(--encre); font-size: var(--t-13); text-decoration: none; }
+.menu-choix a:hover { background: var(--lettre); }
+.menu-choix .risque { margin-block-start: 5px; border-block-start: 1px solid var(--trait-doux); padding-block-start: 5px; }
+/* Ce qui sert à peu de monde, rangé sous une ligne nommée (P1-T26) : un chevron, pas de cadre ; un seul niveau. */
+.plus > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--u2); min-block-size: var(--bouton); padding: 0; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); list-style: none; cursor: pointer; }
+.plus > summary::-webkit-details-marker { display: none; }
+.plus > summary:hover { color: var(--encre); }
+.plus > summary > .icon { transition: transform var(--vite) var(--courbe); }
+.plus[open] > summary > .icon { transform: rotate(180deg); }
+/* Liste de choix au repos (P1-T26) : la valeur se lit comme du texte, le cadre vient au survol et au clavier. Son libellé reste. */
+select.calme { border-color: transparent; background-color: transparent; }
+select.calme:hover { border-color: var(--trait); }
+select.calme:focus-visible { border-color: var(--action); background-color: var(--papier); }
 .thread { display: flex; flex-direction: column; gap: var(--u4); }
 .thread-note, .day, .change, .changes { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
 /* Jours et événements au milieu : ils ne parlent pour personne (P1-T23). */
