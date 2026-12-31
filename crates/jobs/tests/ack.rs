@@ -1,6 +1,8 @@
 //! P1-T16a : accusé de réception automatique de bout en bout (EMAIL §4.2) : un email reçu, traité, puis l'accusé remis à un
 //! faux serveur. Emails synthétiques, domaines `example.*`.
 
+#[path = "support/sending.rs"]
+mod sending;
 mod support;
 
 use std::path::Path;
@@ -891,5 +893,28 @@ async fn ac_p1_t22_ack_written_in_the_set_language() -> R<()> {
         let text = parsed(&mail)?.text.ok_or("pas de texte")?;
         assert!(text.contains(said), "{lang} : {text}");
     }
+    Ok(())
+}
+
+/// P2-T19e : un accusé écrit la même ligne « envoi » qu'une réponse, à chaque tentative.
+#[tokio::test]
+async fn ac_p2_t19_every_ack_attempt_writes_its_line() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "journal").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM outbox WHERE kind = 'ack_email'").fetch_one(&f.pool).await?;
+    let fake = Fake::failing(SendFailure::Network);
+    let (capture, _guard) = support::Capture::install();
+    f.send(&fake, T0).await?;
+    f.send(&fake, T0 + 60 * MINUTE).await?;
+    let lines = capture.all();
+    let expected = [
+        sending::sending_line("WARN", "accuse", &id, 1, Some("network")),
+        sending::sending_line("INFO", "accuse", &id, 2, None),
+    ];
+    assert_eq!(sending::sendings(&lines), expected);
+    let logged = format!("{lines:?}").to_lowercase();
+    assert!(!logged.contains("nadia") && !logged.contains("example."), "{logged}");
     Ok(())
 }

@@ -516,7 +516,7 @@ async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
     let (cap, now) = (testkit::send_worker_capability(), Timestamp::from_unix_micros(at)?);
     send::hold(app, &cap, now).await?;
     for lost in send::lost(app, &cap, now).await? {
-        send::finish_lost(app, testkit::send_worker_capability(), &lost, now).await?;
+        assert!(send::finish_lost(app, testkit::send_worker_capability(), &lost, now).await?, "ligne classée");
     }
     Ok(send::claim(app, &cap, now).await?)
 }
@@ -576,7 +576,7 @@ async fn ac_p1_t9_lost_send_keeps_an_outcome_written_meanwhile() -> TestResult {
     assert_eq!(lost, std::slice::from_ref(&claimed));
     let retry = Some(std::time::Duration::from_secs(60));
     send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "network", retry, late).await?;
-    send::finish_lost(&app, testkit::send_worker_capability(), &claimed, late).await?;
+    assert!(!send::finish_lost(&app, testkit::send_worker_capability(), &claimed, late).await?, "rien de classé");
     assert_eq!(outcome(&pool).await?, (Some("network".to_owned()), "queued".to_owned(), false, false));
     assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events WHERE type = 'PublicReplyFailed'").await?, 0);
     Ok(())
