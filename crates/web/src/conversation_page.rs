@@ -909,6 +909,7 @@ pub(crate) async fn page(
         (true, "[", "shortcut-volet"),
         (true, "/", "go-search"),
         (true, "Ctrl K", "shortcut-palette"),
+        (true, "Ctrl J", "parole-label"),
         (true, "?", "shortcut-help"),
     ];
     let shortcuts = shortcuts.into_iter().filter(|(on, ..)| *on).map(|(_, key, label)| (key, label)).collect();
@@ -930,7 +931,7 @@ pub(crate) async fn page(
         (can_tag, "tag", "palette-tag", "focus", "#triage-tag", Some("t")),
         (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
         (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
-        (true, "parole", "parole-label", "focus", "#parole-texte", None),
+        (true, "parole", "parole-label", "focus", "#parole-texte", Some("Ctrl J")),
     ];
     let actions: Vec<_> = actions
         .into_iter()

@@ -869,8 +869,8 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
         uses: uses.length,
         missing: uses.filter((href) => !href.startsWith("/static/waqf-icons.svg#") || !text.includes(`id="${href.split("#")[1]}"`)),
         decorative: [...document.querySelectorAll("svg.icon")].every((s) => s.getAttribute("aria-hidden") === "true"),
-        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b).
-        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
+        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b) ; « Demander » est fermé tant qu'on ne l'ouvre pas (P1-T25).
+        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu, #parole")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
       };
     });
     expect(found.buttons.length, language).toBeGreaterThanOrEqual(2);

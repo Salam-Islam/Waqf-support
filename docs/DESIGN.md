@@ -75,12 +75,13 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Essayer l'IA (`/admin/ai/sandbox`, P6-T7) : la question et la langue, puis le dernier essai, dans l'ordre où l'on juge : la réponse encadrée d'un trait pointillé (texte de l'IA, comme dans une demande), la vérification, les fiches, ce que l'IA a lu, le coût en une ligne. Pendant l'attente le formulaire disparaît et la page se relit seule.
 - Réglages de l'IA (`/admin/ai`, P6-T5b2d) : une case, deux nombres avec leurs bornes, puis « Ce que l'IA connaît » en phrases comptées, chacune avec
   le geste qui la corrige. Aucun bouton plein : rien n'est enregistré avant la page de confirmation (avant, après, ce qui change pour les personnes).
-- Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que
-  la voix n'existe pas ; la commande « Dire un ordre » de la palette le montre, Échap le cache. Entrée envoie la
-  phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change
-  la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule) ;
-  aller se fait tout de suite (« Fait : … »), un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en proposition, sur sa propre ligne ; envoyer
-  est refusé en mots. 
+- « Demander » (P1-T25a, à la place du champ d'ordre de P1-T21d2) : première entrée de la navigation, sur tous les écrans. Le panneau
+  s'ouvre à côté de son bouton, par-dessus la liste, à côté de la demande ouverte ; liste repliée ou page sans liste, il couvre le début du contenu ; au téléphone, il
+  est sous la navigation, sur toute la largeur. Sous 62 rem, il se retire dès que l'ordre est fait. Fermé, il rend le focus là où il était. Ce n'est pas une fenêtre : la page reste lisible et utilisable. Un titre, un champ à trait, puis des exemples, que la réponse
+  remplace. Entrée envoie la phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état (`role="status"`) l'annonce. Un geste qui
+  change la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule, puis
+  ferme) ; aller se fait tout de suite (« Fait : … »), un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en
+  proposition, sur sa propre ligne ; envoyer est refusé en mots.
 - Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
   période, et « Échap retour à ma file » ; le champ à trait avec la loupe ; « Regrouper par » en segments (le choisi
   souligné de lapis, `aria-current`) et, au bout, l'élargissement à toute la période. À gauche les groupes (titre, nombre,

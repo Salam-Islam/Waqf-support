@@ -159,7 +159,8 @@ async fn ac_p5_t11_example_never_passes_for_the_bot() -> R {
     let (_, viewer) = signed_in(&pool, "viewer").await?;
     let (status, html) = get(&app, "/bot?version=example", &viewer, "fr").await?;
     assert!(status == StatusCode::OK && html.contains("Aucune version n’a encore été mise en ligne."), "{html}");
-    assert!(!html.contains("exemple"), "{html}");
+    let main = html.split("<main").nth(1).ok_or("pas de page")?;
+    assert!(!main.contains("exemple"), "{main}");
     Ok(())
 }
 

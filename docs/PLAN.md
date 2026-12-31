@@ -578,6 +578,12 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 
 **[x] P1-T24 — Demandes d'un collègue absent, et suite d'une demande fermée** (ajoutée le 31 déc. 2026, issues 56 point 4 et 60 point 3) : l'absence d'un collègue se voit dans la liste, sur la demande et dans « Passer à » ; filtre « Un collègue absent » et ligne en tête de liste ; la suite d'une demande fermée revient à qui la suivait, au choix de l'organisation. Aucune demande ne change de main toute seule. Tests : AC-COLLAB-7, AC-INBOX-19.
 
+**[~] P1-T25 — Dire à l'outil quoi faire, depuis chaque écran** (ajoutée le 31 déc. 2026, demande du propriétaire : un bouton pour parler à l'IA dans les différentes interfaces, et lui dire quoi faire). Une personne tape, l'outil montre ce qu'il a compris, la personne déclenche ; aucun outil n'est donné à un modèle. Lots :
+**[x] a** : « Demander » dans la navigation de chaque écran, sans IA : vues, pages, réglages, demande par numéro, recherche, gestes de la demande, passage à un collègue. Tests : AC-INBOX-7, AC-INBOX-20.
+**[ ] b** : une phrase libre que les tables ne reconnaissent pas est lue par le modèle de la fonction « ordres » (P6-T11, éteinte au départ). Il ne rend qu'un numéro d'une liste fermée de gestes ; tout ce qu'il comprend attend Valider, même ouvrir une page.
+**[ ] c** : dire ce qu'il faut répondre (« dis-lui que c'est réparé ») : l'IA écrit une proposition dans la langue de la demande, à relire et envoyer par la personne.
+**[ ] d** : la voix, une fois l'ADR 0021 accepté.
+
 ---
 
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)

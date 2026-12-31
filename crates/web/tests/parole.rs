@@ -163,7 +163,7 @@ async fn ac_p1_t21_parole_bar_points_at_palette_commands() -> R<()> {
     let n = conversation(&pool).await?;
     let (status, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert_eq!(status, StatusCode::OK);
-    let barre = html.split("<form class=\"parole\" id=\"parole\" hx-morph-skip hidden").nth(1).ok_or("pas de barre")?;
+    let barre = html.split("<form class=\"parole\" id=\"parole\" hidden").nth(1).ok_or("pas de barre")?;
     for needed in [
         "<label class=\"visually-hidden\" for=\"parole-texte\">Dire un ordre</label>",
         "id=\"parole-etat\" class=\"parole-etat\" role=\"status\"",
@@ -176,6 +176,75 @@ async fn ac_p1_t21_parole_bar_points_at_palette_commands() -> R<()> {
     {
         let target = understood(&app, &agent, text).await?["target"].as_str().ok_or("pas de cible")?.to_owned();
         assert!(html.contains(&format!("id=\"{target}\"")), "{text} : {target} absent de la page");
+    }
+    Ok(())
+}
+
+/// P1-T25a : ouvrir une page, un réglage ou une demande, chercher, passer à un collègue ; une page que la navigation ne
+/// propose pas à cette personne n'est pas offerte.
+#[tokio::test]
+async fn ac_p1_t25_order_goes_where_the_role_may_go() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "ad@example.org", "admin").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let go = |href: &str| json!({ "kind": "go", "href": href });
+    let everyone = [
+        ("ouvre WS-1010", "/c/WS-1010"),
+        ("cherche horaires & Lyon", "/search?q=horaires+%26+Lyon"),
+        ("cherche", "/search"),
+        ("mon compte", "/passkeys"),
+    ];
+    for (text, href) in everyone {
+        assert_eq!(understood(&app, &admin, text).await?, go(href), "{text}");
+        assert_eq!(understood(&app, &viewer, text).await?, go(href), "{text}");
+    }
+    // Un préfixe qui n'est pas celui de l'organisation n'est pas une demande d'ici.
+    assert_eq!(understood(&app, &admin, "ouvre ws-1010").await?, go("/c/WS-1010"));
+    assert_eq!(understood(&app, &admin, "AB-1010").await?, json!({ "kind": "unknown" }));
+    let some = [
+        ("équipe", "/admin/team"),
+        ("réglages", "/admin"),
+        ("réglages étiquettes", "/admin?q=etiquettes"),
+        ("ouvre le centre d'aide", "/kb"),
+        ("réponses types", "/responses"),
+    ];
+    for (text, href) in some {
+        assert_eq!(understood(&app, &admin, text).await?, go(href), "{text}");
+        assert_eq!(understood(&app, &viewer, text).await?, json!({ "kind": "absent" }), "{text}");
+        let (status, _) = get(&app, href, &admin).await?;
+        assert_eq!(status, StatusCode::OK, "{href}");
+    }
+    let pass = |words: &str| json!({ "kind": "pass", "words": words });
+    assert_eq!(understood(&app, &admin, "passe à Sarah").await?, pass("sarah"));
+    assert_eq!(understood(&app, &admin, "passe à l'équipe").await?, pass(""));
+    Ok(())
+}
+
+/// P1-T25a : « Demander » est sur chaque écran, une fois, avec son bouton ; ses exemples suivent l'écran et le rôle.
+#[tokio::test]
+async fn ac_p1_t25_order_is_offered_on_every_screen() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "ad@example.org", "admin").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let request = format!("/c/WS-{n}");
+    let pages = ["/inbox", "/search", "/responses", "/kb", "/bot", "/admin", "/admin/ai", "/passkeys", &request];
+    for page in pages {
+        let (status, html) = get(&app, page, &admin).await?;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        for once in ["id=\"parole-ouvrir\"", "id=\"parole\"", "id=\"parole-texte\"", "id=\"parole-etat\""] {
+            assert_eq!(html.matches(once).count(), 1, "{page} : {once}");
+        }
+        assert_eq!(html.contains(">passe à Sarah<"), page == request, "{page}");
+        assert_eq!(html.contains(">résoudre<"), page == request, "{page}");
+        assert!(html.contains(">réglages étiquettes<") && html.contains(">cherche horaires Lyon<"), "{page}");
+    }
+    let (_, html) = get(&app, &request, &viewer).await?;
+    assert!(html.contains("id=\"parole-ouvrir\"") && html.contains(">cherche horaires Lyon<"), "observateur");
+    for missing in [">passe à Sarah<", ">résoudre<", ">réglages étiquettes<"] {
+        assert!(!html.contains(missing), "{missing}");
     }
     Ok(())
 }

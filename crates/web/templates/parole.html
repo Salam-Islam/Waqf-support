@@ -1,0 +1,17 @@
+{#- « Demander » (P1-T25a), sur tous les écrans : un ordre tapé, compris par le serveur (`domain::parole`), puis fait par un geste que
+la page offre déjà. Le bouton de la navigation ou Ctrl J l'ouvre ; il deviendra « Parler » avec la voix (DIRECTION §6). #}
+<form class="parole" id="parole" hidden aria-labelledby="parole-titre" data-url="/parole" data-understood='{{ tr.msg("parole-understood") }}' data-done='{{ tr.msg("parole-done") }}' data-asked='{{ tr.msg("parole-asked") }}' data-prepared='{{ tr.msg("parole-prepared") }}' data-unknown='{{ tr.msg("parole-unknown") }}' data-absent='{{ tr.msg("parole-absent") }}' data-changed='{{ tr.msg("parole-changed") }}' data-refused='{{ tr.msg("parole-refused") }}' data-failed='{{ tr.msg("parole-failed") }}' data-pass='{{ tr.msg("pass-to") }}' data-nobody='{{ tr.msg("parole-nobody") }}' data-several='{{ tr.msg("parole-several") }}'>
+<div class="parole-tete"><h2 id="parole-titre">{{ tr.msg("parole-title") }}</h2><button type="button" class="icon-button" id="parole-fermer" aria-label='{{ tr.msg("shortcuts-close") }}' title='{{ tr.msg("shortcuts-close") }}'><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button></div>
+<div class="parole-champ"><label class="visually-hidden" for="parole-texte">{{ tr.msg("parole-label") }}</label><input id="parole-texte" name="texte" type="text" maxlength="{{ domain::limits::PAROLE_MAX_CHARS }}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder='{{ tr.msg("parole-placeholder") }}'></div>
+<p id="parole-etat" class="parole-etat" role="status"></p>
+<p id="parole-gestes" class="parole-gestes" hidden><button type="button" class="btn-2" id="parole-valider" aria-describedby="parole-etat">{{ tr.msg("parole-validate") }}</button> <button type="button" class="btn-2" id="parole-annuler">{{ tr.msg("parole-cancel") }}</button></p>
+<div class="parole-exemples" id="parole-exemples">
+<p id="parole-exemples-titre">{{ tr.msg("parole-examples") }}</p>
+<ul role="list" aria-labelledby="parole-exemples-titre">
+{%- for key in nav.examples() %}
+<li><button type="button" class="button-link" data-exemple>{{ tr.msg(key) }}</button></li>
+{%- endfor %}
+</ul>
+<p class="hint">{{ tr.msg("parole-promise") }}</p>
+</div>
+</form>

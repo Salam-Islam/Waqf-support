@@ -339,7 +339,7 @@ bdi { overflow-wrap: anywhere; }
 .mark-mention { background: var(--action-fond); color: var(--action-fort); }
 :is(.mark-ready, .mark-plain) { padding-inline: 0; background: none; }
 .plie .liste { display: none; }
-@media (max-height: 49rem) {
+@media (max-height: 56rem) {
   .rail { gap: 2px; padding-block: var(--u1); }
   .rail-lien { min-block-size: 36px; gap: 1px; padding-block: 2px; line-height: 1.1; }
   .rail-lien .icon { inline-size: 17px; block-size: 17px; }
@@ -349,6 +349,11 @@ bdi { overflow-wrap: anywhere; }
   .rail-lien { min-block-size: 28px; gap: 0; padding-block: 0; }
   .rail-lien .icon { inline-size: 16px; block-size: 16px; }
   .rail-clavier { display: none; }
+}
+/* Trop bas pour une ligne de plus : « Demander » partage celle du volet, son nom reste lu. */
+@media (max-height: 43rem) and (min-width: 48rem) {
+  .rail > :is(#volet-fold, .sans-volet) { align-self: flex-start; inline-size: 36px; margin-block-end: 0; }
+  .rail > #parole-ouvrir { align-self: flex-end; inline-size: 40px; min-block-size: 34px; margin-block-start: -36px; font-size: 0; }
 }
 /* Fenêtre basse ou téléphone : le guide (P2-T42a) laisse sa place aux entrées de tous les jours ; « Réglages » y mène, en premier. */
 @media (max-height: 38rem), (max-width: 47.9375rem) { #rail-plus .rail-guide { display: none; } }
@@ -393,7 +398,19 @@ bdi { overflow-wrap: anywhere; }
   .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }
   .volet-js:not(.plie) .volet { position: fixed; inset: 0; z-index: var(--z-flotte); overflow-y: auto; }
 }
-@media (max-width: 22rem) { .rail > nav, #rail-menu { font-size: var(--t-11); } }
+/* Jusqu'à sept entrées sur un téléphone : le volet et « Demander » ne montrent que leur icône, leur nom reste lu. */
+@media (max-width: 27rem) {
+  .rail { gap: 0; padding-inline: 2px; }
+  .rail #volet-fold, .rail #parole-ouvrir { flex: none; inline-size: 40px; min-inline-size: 40px; padding-inline: 0; font-size: 0; }
+}
+@media (max-width: 22rem) {
+  .rail > nav, #rail-menu { font-size: var(--t-11); }
+  .rail .rail-vues { gap: 0; }
+  .rail > nav .rail-lien { min-inline-size: 40px; padding-inline: 0; }
+  .rail > nav .rail-lien:has(.count) { min-inline-size: 41px; }
+  .rail > nav .count { inset-inline-start: calc(50% + 4px); }
+  .rail #rail-menu { min-inline-size: 40px; padding-inline: 0; }
+}
 /* Aucune demande choisie : une étoile et la phrase, au milieu. */
 .empty-hint { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--u4); margin: 0; padding: var(--u6); color: var(--encre-2); text-align: center; }
 .empty-hint .icon { pointer-events: none; inline-size: var(--u12); block-size: var(--u12); color: var(--trait); stroke-width: 0.6; }
@@ -723,8 +740,20 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 /* Envoi en attente (10 s) : ce qui part et de quoi l'annuler, au-dessus du champ. */
 .saisie > .inline-form { display: flex; margin-block: 0 var(--u2); padding: var(--u1) var(--u4); border-radius: var(--angle-bloc); background: var(--fait-fond); }
 .saisie > .inline-form button { padding: 0; border: 0; background: none; color: var(--fait); font-weight: var(--gras-nom); text-decoration: underline; text-underline-offset: 4px; }
-/* Ordre écrit (P1-T21d2), montré par la palette. « Compris », puis Valider et Annuler juste dessous. */
-.parole { display: flex; flex-direction: column; gap: var(--u2); margin-block-end: var(--u3); }
+/* « Demander » (P1-T25a) : à côté de son bouton, sur la liste ; la demande ouverte reste lisible. « Compris », puis Valider et
+   Annuler juste dessous. */
+.parole { position: fixed; inset-block-start: var(--u2); inset-inline-start: calc(var(--rail) + var(--u2)); z-index: var(--z-flotte); display: flex; flex-direction: column; gap: var(--u3); box-sizing: border-box; inline-size: calc(var(--liste) - 2 * var(--u2)); max-block-size: calc(100dvh - 2 * var(--u2)); overflow-y: auto; padding: var(--u3) var(--u4) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle-bloc); background: var(--papier); box-shadow: var(--ombre); }
+.parole-tete { display: flex; align-items: center; justify-content: space-between; gap: var(--u2); }
+.parole-tete h2 { margin: 0; font-size: var(--t-15); font-weight: var(--gras-titre); }
+.parole-exemples > p { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
+.parole-exemples ul { display: flex; flex-direction: column; align-items: flex-start; margin: var(--u1) 0 var(--u3); padding: 0; list-style: none; }
+.parole-exemples .button-link { min-block-size: 34px; }
+/* Une réponse à lire prend la place des exemples. */
+.parole-etat:not(:empty) ~ .parole-exemples { display: none; }
+.parole-etat:empty { position: absolute; }
+#parole-ouvrir { flex: none; border: 0; background: none; color: inherit; font: inherit; }
+#parole-ouvrir[aria-expanded="true"] { background: var(--nuit-2); color: var(--sur-nuit); }
+@media (max-width: 47.9375rem) { .parole { inset-block-start: 60px; inset-inline: var(--u2); inline-size: auto; max-block-size: calc(100dvh - 60px - var(--u2)); } }
 .parole[hidden], .parole-gestes[hidden] { display: none; }
 .parole-champ { border: 1px solid var(--trait); border-radius: var(--angle-bloc); }
 .parole-champ:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
