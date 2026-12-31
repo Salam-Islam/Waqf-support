@@ -386,6 +386,9 @@ async fn ac_p5_t14_lockout_after_grant_and_role_change() -> R {
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::Conflict);
     team::grant(&mut conn, &manager, agent, &give, at(NOW)?).await?;
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);
+    let spared = "SELECT count(*) FROM agents WHERE security_changed_at > to_timestamp(0) AND id <> $1::uuid";
+    let others: i64 = sqlx::query_scalar(spared).bind(KB).fetch_one(&pool).await?;
+    assert_eq!(others, 0, "les collègues ne sont pas bloqués");
     lift(&pool).await?;
     team::set_role(&mut conn, &manager, agent, Role::Admin, at(NOW)?).await?;
     assert_eq!(probe(&pool, KB, NOW).await?, BotStoreError::KeyLocked);

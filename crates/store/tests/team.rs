@@ -555,3 +555,61 @@ async fn ac_p2_t21b_team_gesture_holds_both_accounts() -> R {
     assert!(is(team::hold(&mut tx, &manager(ADMIN, Role::Owner)?, id(AGENT)?, now()?).await, &TeamError::Stale));
     Ok(())
 }
+
+/// Les droits en plus d'un collègue ne comptent pas pour un autre et ne tombent pas avec les siens ; ses sessions
+/// non plus : fermer un compte sans session n'annonce rien, même si un collègue est connecté.
+#[tokio::test]
+async fn ac_p5_t14_team_gesture_spares_colleagues() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    team::set_role(&mut conn, &admin, id(VIEWER)?, Role::Agent, now()?).await?;
+    let publish = [(Extra::PublishBot, GrantLength::days(30)?)];
+    let requires = TeamError::Grants(GrantError::Requires(Extra::EditBot));
+    let refused = team::grant(&mut conn, &admin, id(VIEWER)?, &publish, now()?).await;
+    assert!(is(refused, &requires), "« modifier le bot » est à un collègue");
+    let edit = [(Extra::EditBot, GrantLength::FOREVER)];
+    team::grant(&mut conn, &admin, id(VIEWER)?, &edit, now()?).await?;
+    team::revoke(&mut conn, &admin, id(VIEWER)?, Extra::EditBot, now()?).await?;
+    assert_eq!(grants_of(&pool, AGENT).await?, ["bot_edit", "tag_catalog"]);
+    open_session(&pool, AGENT, "collègue").await?;
+    // `open_session` date du jour réel : la session vaut à `NOW`.
+    sqlx::query("UPDATE sessions SET created_at = to_timestamp($1 / 1000000), last_seen_at = to_timestamp($1 / 1000000), expires_at = to_timestamp($1 / 1000000) + interval '1 day'")
+        .bind(NOW)
+        .execute(&pool)
+        .await?;
+    team::close_sessions(&mut conn, &admin, id(VIEWER)?, now()?).await?;
+    assert!(announced(&pool, "team_sessions_closed").await?.is_empty(), "aucune session fermée");
+    assert_eq!(open_sessions(&pool, AGENT).await?, 1);
+    Ok(())
+}
+
+/// Une invitation expirée ou déjà utilisée n'est plus « ouverte » : ni montrée ni retirable, et elle ne bloque pas une
+/// nouvelle invitation à la même adresse. À l'instant exact de l'expiration, elle est déjà finie.
+#[tokio::test]
+async fn ac_p5_t14_finished_invitation_blocks_nobody() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let mut conn = pool.acquire().await?;
+    let (late, used) = (EmailAddress::parse("tard@example.org")?, EmailAddress::parse("venue@example.org")?);
+    team::invite(&mut conn, &admin, &TokenHash::of_token(&[1; 32]), &late, Role::Agent, now()?).await?;
+    team::invite(&mut conn, &admin, &TokenHash::of_token(&[2; 32]), &used, Role::Agent, now()?).await?;
+    sqlx::query(
+        "UPDATE agent_invitations SET expires_at = CASE WHEN email = 'tard@example.org'
+           THEN to_timestamp($1 / 1000000) ELSE expires_at END,
+           used_at = CASE WHEN email = 'venue@example.org' THEN to_timestamp($1 / 1000000) END",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    assert!(team::open_invitations(&mut conn, &admin, 10, now()?).await?.0.is_empty());
+    for (n, email) in [(3, &late), (4, &used)] {
+        assert!(is(team::revoke_invitation(&mut conn, &admin, email, now()?).await, &TeamError::NotFound), "{n}");
+        team::invite(&mut conn, &admin, &TokenHash::of_token(&[n; 32]), email, Role::Agent, now()?).await?;
+    }
+    assert_eq!(invitations_of(&pool).await?.len(), 4, "les anciennes restent, pour la purge");
+    Ok(())
+}
