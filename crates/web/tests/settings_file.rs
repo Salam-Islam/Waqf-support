@@ -148,16 +148,16 @@ async fn ac_p2_t42_settings_file_taken_by_admins_given_by_owners() -> R {
     }
     let owner = account(&pool, "owner", 4).await?;
     let all = file(
-        r#""tool_name":"Autre","languages":{"offered":["fr","ar","en"],"default":"en"},"time_zone":"Africa/Tunis","routing":"off",
+        r##""tool_name":"Autre","accent":"#7a1f5c","languages":{"offered":["fr","ar","en"],"default":"en"},"time_zone":"Africa/Tunis","routing":"off",
            "signatures":{"fr":"a","ar":"b","en":"c"},"everyday":{"reply_cancel_secs":0},"bot_review_days":0,
            "lasting":{"raw_days":90},"sessions":{"signed_in_max_days":1},"organisation":{"name":"N","address":"A",
-           "contact":"c@example.org","host":"H","mail_host":"M","backup_days":3,"outside_eu":true}"#,
+           "contact":"c@example.org","host":"H","mail_host":"M","backup_days":3,"outside_eu":true}"##,
     );
     for lang in ["fr", "en", "ar"] {
         let who = format!("{owner}; __Host-waqf-lang={lang}");
         let (_, _, html) = get(&app, PAGE, &who).await?;
         let (_, shown) = review(&app, &who, &all).await?;
-        assert_eq!(rows(&shown).len(), 18, "{shown}");
+        assert_eq!(rows(&shown).len(), 19, "{shown}");
         for key in [">file-", "> file-", ">org-", ">setting", ">hub-", ">sessions-", ">tool-name"] {
             assert!(!html.contains(key) && !shown.contains(key), "{key} non traduite, {lang} : {shown}");
         }

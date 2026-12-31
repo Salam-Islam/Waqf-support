@@ -1,5 +1,6 @@
 //! Cœur pur du produit : règles, états et décisions. Aucune I/O, aucune horloge, aucun aléa.
 
+pub mod accent;
 pub mod ack;
 pub mod ai_run;
 pub mod ai_service;

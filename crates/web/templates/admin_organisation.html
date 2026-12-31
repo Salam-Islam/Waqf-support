@@ -29,6 +29,24 @@
 <p><button class="button-neutral">{{ tr.msg("tool-name-save") }}</button></p>
 </form>
 </section>
+<section id="couleur">
+<h2>{{ tr.msg("org-accent") }}</h2>
+{% call said(self.said(Part::Accent), "reglage-erreur-couleur") %}{% endcall %}
+<p class="hint" id="aide-couleur">{{ tr.msg("org-accent-help") }}</p>
+<form class="reglages-form" hx-post="/admin/organisation/accent" hx-sync="this:drop" hx-target="#couleur" hx-select="#couleur" hx-swap="outerHTML">
+<input type="hidden" name="accent_version" value="{{ accent_version }}">
+<label>{{ tr.msg("org-accent") }}
+<input type="color" name="accent" value="{{ accent }}"{% if self.wrong("accent") %} aria-invalid="true"{% endif %} aria-describedby="aide-couleur{% if self.wrong("accent") %} reglage-erreur-couleur{% endif %}"></label>
+{%- if let Some([light, dark]) = shades %}
+<p class="teintes">
+<span><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="{{ light.action.hex() }}"/></svg> {{ tr.msg("org-accent-light") }} <code dir="ltr">{{ light.action.hex() }}</code></span>
+<span><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="{{ dark.action.hex() }}"/></svg> {{ tr.msg("org-accent-dark") }} <code dir="ltr">{{ dark.action.hex() }}</code></span>
+</p>
+{%- endif %}
+<p><button class="button-neutral">{{ tr.msg("org-accent-save") }}</button>
+{%- if shades.is_some() %} <button class="button-link" name="original" value="1">{{ tr.msg("org-accent-back") }}</button>{% endif %}</p>
+</form>
+</section>
 <section id="langues">
 <h2>{{ tr.msg("org-languages") }}</h2>
 {% call said(self.said(Part::Languages), "reglage-erreur-langues") %}{% endcall %}

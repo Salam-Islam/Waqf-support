@@ -43,6 +43,9 @@ Source unique : `jetons.json`. Chaque teinte a un rôle, et n'est jamais le seul
 | `--lettre` | #F5F2EA | #161A27 | la liste, les messages du contact |
 | `--papier` | #FFFFFF | #1C2130 | la page |
 
+L'organisation peut choisir sa couleur (P2-T35b) : `domain::accent` en tire `--action`, `--action-fort`, `--action-fond` et `--sur-action`, en clair et en
+sombre, toujours à 4,5:1 au moins. Les autres jetons ne bougent pas : une couleur neuve dans l'interface reprend ces quatre noms, jamais leur valeur.
+
 ## 4. Caractères
 
 Une seule famille, Readex Pro (latin et arabe) ; IBM Plex Mono pour les touches du clavier. Tailles : 20 titre, 15 message, 14 interface, 13 détail, 12 étiquette.

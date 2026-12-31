@@ -20,7 +20,7 @@ const SESSION: [u8; 32] = [7; 32];
 const TOKEN: [u8; 32] = [8; 32];
 
 /// Une installation réglée : chaque réglage repris y est changé, et tout le reste porte un repère qu'aucun fichier ne doit montrer.
-const SET: &str = "UPDATE service_settings SET tool_name = 'Aide Exemple', languages = '{fr,ar}', default_language = 'ar',
+const SET: &str = "UPDATE service_settings SET tool_name = 'Aide Exemple', accent = '#7a1f5c', languages = '{fr,ar}', default_language = 'ar',
   time_zone = 'Europe/Paris', org_name = 'Association', org_address = 'Rue', org_contact = 'donnees@example.org', org_host = 'H',
   org_mail_host = 'M', org_backup_days = 30, org_outside_eu = false, privacy_updated_at = '2026-01-01', signature_fr = 'Équipe', routing_on = false,
   everyday_version = 1, auto_resolve_hours = 200, reply_cancel_secs = 5, sla_low_first_hours = 1, sla_low_resolution_hours = 2,
@@ -89,7 +89,7 @@ async fn ac_p2_t42_settings_file_has_no_secret() -> R {
     let text = file(&pool).await?;
     let json: serde_json::Value = serde_json::from_str(&text)?;
     let keys: BTreeSet<&str> = json.as_object().ok_or("objet")?.keys().map(String::as_str).collect();
-    let expected = "kind format tool_name languages time_zone organisation signatures routing everyday reminders pauses \
+    let expected = "kind format tool_name accent languages time_zone organisation signatures routing everyday reminders pauses \
                     bot_review_days lasting sessions";
     assert_eq!(keys, expected.split_whitespace().collect());
     for hidden in ["repere", "mail_sending", "help_center", "ai_", "second_person", "lockout", "form_mailbox", "secret"]
@@ -148,6 +148,7 @@ async fn ac_p2_t42_settings_file_taken_by_another_installation() -> R {
     let said = journal(&to).await?;
     for name in [
         "tool_name",
+        "accent",
         "languages",
         "time_zone",
         "organisation",

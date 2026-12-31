@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, PoisonError, RwLock};
 
+use domain::accent::Accent;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::bot::review::ReviewEvery;
@@ -131,6 +132,8 @@ pub struct Live {
     current: Arc<RwLock<Loaded>>,
     /// Le nom de l'outil et sa version.
     tool: Arc<RwLock<(ToolName, i64)>>,
+    /// La couleur de l'organisation et sa version.
+    accent: Arc<RwLock<(Option<Accent>, i64)>>,
     /// Les langues proposées et leur version.
     languages: Arc<RwLock<(Arc<Languages>, i64)>>,
     site: Arc<RwLock<PublicSite>>,
@@ -151,6 +154,7 @@ impl Live {
                 pauses_version: 0,
             })),
             tool: Arc::default(),
+            accent: Arc::default(),
             languages: Arc::default(),
             site: Arc::default(),
             ground: None,
@@ -228,6 +232,20 @@ impl Live {
         }
     }
 
+    /// La couleur de l'organisation ; `None` : celle d'origine.
+    #[must_use]
+    pub fn accent(&self) -> Option<Accent> {
+        self.accent.read().unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// Comme `publish`, pour la couleur.
+    fn publish_accent(&self, new: Option<Accent>, version: i64) {
+        let mut current = self.accent.write().unwrap_or_else(PoisonError::into_inner);
+        if version >= current.1 {
+            *current = (new, version);
+        }
+    }
+
     /// Les langues proposées au public et à l'équipe.
     #[must_use]
     pub fn languages(&self) -> Arc<Languages> {
@@ -279,6 +297,8 @@ impl Live {
         self.publish_site(public_site(&mut *pool.acquire().await?).await?);
         let (name, version) = tool_name(pool).await?;
         self.publish_tool(name, version);
+        let (colour, version) = accent(pool).await?;
+        self.publish_accent(colour, version);
         let (spoken, version) = languages(pool).await?;
         self.publish_languages(spoken, version);
         let loaded = load(pool, &self.server).await?;
@@ -702,6 +722,56 @@ async fn write_tool_name(tx: &mut Transaction<'_, Postgres>, agent: AgentId, new
     .await?;
     let mut details = AuditDetails::new();
     details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("tool_name")?))?;
+    append_change(tx, agent, details).await?;
+    Ok(version)
+}
+
+/// La couleur de l'organisation (P2-T35b) et la version de ce groupe.
+pub async fn accent(db: impl PgExecutor<'_>) -> Result<(Option<Accent>, i64), RepoError> {
+    let (colour, version): (Option<String>, i64) =
+        sqlx::query_as("SELECT accent, accent_version FROM service_settings").fetch_one(db).await?;
+    // Une version suivante peut demander plus de contraste : la couleur d'origine plutôt qu'un outil arrêté.
+    Ok((colour.and_then(|colour| Accent::parse(&colour).ok()), version))
+}
+
+/// Enregistre la couleur (quotidien, D17), comme `save_tool_name` ; `None` : celle d'origine revient.
+pub async fn save_accent(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    live: &Live,
+    new: Option<Accent>,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = accent(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    // Une couleur gardée mais devenue illisible se lit `None` : revenir à celle d'origine l'efface vraiment.
+    let kept: bool = sqlx::query_scalar("SELECT accent IS NOT NULL FROM service_settings").fetch_one(&mut *tx).await?;
+    if old == new && kept == new.is_some() {
+        return Ok(Saved::Unchanged);
+    }
+    let version = write_accent(&mut tx, cap.agent(), new).await?;
+    tx.commit().await?;
+    live.publish_accent(new, version);
+    Ok(Saved::Changed)
+}
+
+async fn write_accent(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    new: Option<Accent>,
+) -> Result<i64, SaveError> {
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE service_settings SET accent_version = accent_version + 1, accent = $1 RETURNING accent_version",
+    )
+    .bind(new.map(Accent::hex))
+    .fetch_one(&mut **tx)
+    .await?;
+    let mut details = AuditDetails::new();
+    details.insert(AuditCode::from_static("setting")?, AuditValue::Code(AuditCode::from_static("accent")?))?;
     append_change(tx, agent, details).await?;
     Ok(version)
 }

@@ -11,6 +11,7 @@ use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use domain::accent::Accent;
 use domain::catalogue::CatalogueKind;
 use domain::inbox::neutralize_bidi;
 use domain::languages::Languages;
@@ -256,9 +257,12 @@ pub(crate) fn language_codes(uri: &Uri) -> impl Iterator<Item = Cow<'_, str>> {
 /// Script du bouton à poser sur un site (P3-T2b).
 const BUTTON: &str = include_str!("../static/waqf-bouton.js");
 
+/// Ses couleurs d'origine : l'action, la même au survol, l'action en sombre.
+const BUTTON_COLOURS: [&str; 3] = ["#2743B8", "#1B308C", "#A9B8FF"];
+
 /// Le bouton ne dit la page visitée que si un bot peut s'en servir pour choisir son parcours (P5-T4c), et ne parle que les
-/// langues proposées (P2-T41), celle par défaut en premier.
-fn button_script(says_page: bool, languages: &Languages) -> String {
+/// langues proposées (P2-T41), celle par défaut en premier. Il prend la couleur de l'organisation (P2-T35b).
+fn button_script(says_page: bool, languages: &Languages, accent: Option<Accent>) -> String {
     let default = languages.default_code();
     let others = languages.codes().into_iter().filter(|code| *code != default);
     let offered: Vec<_> = std::iter::once(default).chain(others).map(|code| format!("\"{code}\"")).collect();
@@ -267,6 +271,13 @@ fn button_script(says_page: bool, languages: &Languages) -> String {
         &format!("const offered = [{}];", offered.join(", ")),
         1,
     );
+    let script = accent.map_or(script.clone(), |accent| {
+        let (light, dark) = (accent.light(), accent.dark());
+        BUTTON_COLOURS
+            .into_iter()
+            .zip([light.action, light.strong, dark.action])
+            .fold(script, |script, (original, chosen)| script.replace(original, &chosen.hex()))
+    });
     if says_page { script.replacen("const saysPage = false;", "const saysPage = true;", 1) } else { script }
 }
 
@@ -281,7 +292,9 @@ pub(crate) async fn button(State(state): State<AppState>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     let headers = [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "public, max-age=300")];
-    let mut response = (headers, button_script(state.bot.is_some(), &state.service.languages())).into_response();
+    let mut response =
+        (headers, button_script(state.bot.is_some(), &state.service.languages(), state.service.accent()))
+            .into_response();
     response.extensions_mut().insert(ForOtherSites);
     response
 }

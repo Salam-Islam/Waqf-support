@@ -5,6 +5,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
+use domain::accent::Accent;
 use domain::bot::review::ReviewEvery;
 use domain::languages::Languages;
 use domain::limits;
@@ -104,6 +105,7 @@ struct File {
     kind: String,
     format: u32,
     tool_name: Option<String>,
+    accent: Option<String>,
     languages: Option<LanguagesFile>,
     time_zone: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -191,6 +193,7 @@ pub fn write(copy: &SettingsCopy) -> Result<String, FileError> {
         kind: KIND.to_owned(),
         format: FORMAT,
         tool_name: Some(copy.tool.chosen().unwrap_or_default().to_owned()),
+        accent: Some(copy.accent.map(Accent::hex).unwrap_or_default()),
         languages: Some(LanguagesFile {
             offered: copy.languages.codes().into_iter().map(str::to_owned).collect(),
             default: copy.languages.default_code().to_owned(),
@@ -247,6 +250,11 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
         Some(name) => ToolName::parse(&name).ok().ok_or_else(refused("tool_name"))?,
         None => now.tool.clone(),
     };
+    let accent = match file.accent.as_deref() {
+        Some("") => None,
+        Some(colour) => Some(Accent::parse(colour).ok().ok_or_else(refused("accent"))?),
+        None => now.accent,
+    };
     let languages = match file.languages {
         Some(new) => Languages::new(&new.offered, &new.default).ok().ok_or_else(refused("languages"))?,
         None => now.languages.clone(),
@@ -266,6 +274,7 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
     let sessions = counts("sessions", &SessionRule::FIELDS, now.sessions.values(), file.sessions)?;
     Ok(SettingsCopy {
         tool,
+        accent,
         languages,
         zone,
         organisation: file.organisation.map(organisation).transpose()?.or_else(|| now.organisation.clone()),

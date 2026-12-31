@@ -982,6 +982,8 @@ erDiagram
     timestamptz bot_next_at
     bigint tool_version
     organisation_line tool_name
+    bigint accent_version
+    text accent
     bigint help_version
     text help_center
     bigint form_version

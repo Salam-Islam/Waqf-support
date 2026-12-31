@@ -995,6 +995,11 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 /* `relative` : un texte caché dans une cellule défile avec le tableau, il n'élargit pas la page. */
 .reglages-form input[type="number"] { inline-size: min(8rem, 100%); }
 .reglages-form :is(select, input[type="file"]) { max-inline-size: 100%; }
+.reglages-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
+/* Couleur de l'organisation (P2-T35b) : ses deux teintes, montrées sans style en ligne. */
+.teintes { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u6); }
+.teintes span { display: inline-flex; align-items: center; gap: var(--u2); }
+.teintes svg { inline-size: var(--u6); block-size: var(--u6); border: 1px solid var(--trait); border-radius: var(--angle-signe); }
 /* Fichier des réglages (P2-T42b) : la clé n'est demandée qu'une fois ce qui change montré. */
 #revue:not(:has([form="settings-file"])) ~ #revue-cle { display: none; }
 .tableau { position: relative; overflow-x: auto; }
