@@ -304,3 +304,33 @@ proptest! {
         prop_assert_eq!(detect("", &body, Some(&lang)), Locale::parse(&lang).ok());
     }
 }
+
+/// P6-T3 : un texte de l'IA dans une autre langue, ou l'écriture d'une autre, ne passe pas ; trop court pour le savoir, il passe.
+#[test]
+fn ac_p6_t3_plausible_language() -> Result<(), Box<dyn std::error::Error>> {
+    let french = "Bonjour, l'écran est noir depuis hier et je ne sais pas quoi faire.";
+    let arabic = "السلام عليكم، الشاشة سوداء منذ أمس ولا أدري ماذا أفعل";
+    let urdu = "السلام علیکم، میری اسکرین کل سے کالی ہے، کیا کروں؟";
+    let russian = "Экран чёрный со вчерашнего дня, что мне делать?";
+    for (lang, text, expected) in [
+        ("fr", french, true),
+        ("en", french, false),
+        ("ar", french, false),
+        ("ru", "ok ok", false),
+        ("ar", arabic, true),
+        ("fr", arabic, false),
+        ("ur", urdu, true),
+        ("ar", urdu, false),
+        ("fr", urdu, false),
+        ("fr", russian, false),
+        ("ru", russian, true),
+        ("ar", russian, false),
+        ("fr", "Merci", true),
+        ("ar", "Merci", false),
+        ("fr", "12:30", true),
+        ("ar", "نعم، شبكة WiFi", true),
+    ] {
+        assert_eq!(domain::language::plausible(Locale::parse(lang)?, text), expected, "{lang} : {text}");
+    }
+    Ok(())
+}

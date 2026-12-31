@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use domain::limits;
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SecretRngError, SendFailure};
 use domain::reply_token::ReplySigner;
+use domain::team_hours::TeamHours;
+use domain::time_zone::TimeZone;
 use domain::timestamp::Timestamp;
 use domain::tool_name::ToolName;
 use domain::tracking::TrackingToken;
@@ -107,6 +109,7 @@ where
 {
     let (cap, now) = (send_capability(), clock.now());
     let (tool, _) = store::service_settings::tool_name(pool).await?;
+    let (hours, _) = store::service_settings::team_hours::team_hours(pool).await?;
     let Some(mut claimed) = ack::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     // Le jeton ne vit que le temps de cet essai, dans cet email ; sans aléa, l'accusé est abandonné comme s'il ne se
     // composait pas.
@@ -115,7 +118,7 @@ where
     let composed = if claimed.form && link.is_none() {
         None
     } else {
-        prepare(&claimed, link.as_deref(), signer, prefix, &tool, now)
+        prepare(&claimed, link.as_deref(), signer, prefix, (&tool, &hours), now)
     };
     let Some(mail) = composed else {
         tracing::warn!(outbox_id = %claimed.claimed.outbox_id, "accusé de réception abandonné : composition impossible");
@@ -164,7 +167,7 @@ fn prepare(
     tracking_link: Option<&str>,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
-    tool: &ToolName,
+    (tool, hours): (&ToolName, &(TeamHours, TimeZone)),
     now: Timestamp,
 ) -> Option<OutgoingMail> {
     let from = EmailAddress::parse(&ack.mailbox.address).ok()?;
@@ -183,6 +186,7 @@ fn prepare(
         locale: &Locale::parse(ack.language.as_deref().unwrap_or(DEFAULT_LOCALE)).ok()?,
         now,
         tool,
+        hours,
     };
     let raw = compose(&outgoing, signer).ok()?.raw;
     Some(OutgoingMail { from, to, raw })

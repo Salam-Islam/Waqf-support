@@ -118,6 +118,10 @@ async fn ac_p6_t10_page_saves_and_explains() -> R {
     for said in ["Dons : don, remboursement &#60;b&#62;</textarea>", r#"name="version" value="1""#, r#"class="fait""#] {
         assert!(html.contains(said), "{said} : {html}");
     }
+    // Un mot par case : une ligne mal coupée se voit.
+    for said in ["<bdi>Dons</bdi></th>", "<li><bdi>don</bdi></li>\n<li><bdi>remboursement &#60;b&#62;</bdi></li>"] {
+        assert!(html.split("sujets-lus").nth(1).is_some_and(|table| table.contains(said)), "{said} : {html}");
+    }
     let (_, html) = save(&app, &admin, "Dons : don, remboursement <b>", Some("1")).await?;
     assert!(html.contains(r#"class="fait""#) && html.contains(r#"name="version" value="1""#), "{html}");
     for (typed, said) in [
@@ -130,6 +134,7 @@ async fn ac_p6_t10_page_saves_and_explains() -> R {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{typed}");
         let kept = typed.lines().last().ok_or("vide")?;
         assert!(html.contains(said) && html.contains("reglage-erreur") && html.contains(kept), "{typed} : {html}");
+        assert!(html.contains("<li><bdi>don</bdi></li>"), "la liste en vigueur reste : {html}");
     }
     let (status, html) =
         save(&app, &admin, &(0..21).map(|n| format!("mot{n}\n")).collect::<String>(), Some("1")).await?;
@@ -141,10 +146,12 @@ async fn ac_p6_t10_page_saves_and_explains() -> R {
     }
     let (_, html) = save(&app, &admin, "", Some("1")).await?;
     assert!(html.contains(r#"name="version" value="2""#) && html.contains("\n</textarea>"), "vidée : {html}");
+    assert!(!html.contains("sujets-lus"), "vidée : {html}");
     // Une liste que le code n'accepte plus se lit et se remplace.
     sqlx::query("UPDATE service_settings SET ai_topics = '{Dons : x}'").execute(&pool).await?;
     let (status, html) = get(&app, PAGE, &admin).await?;
     assert!(status == StatusCode::OK && html.contains("Dons : x") && html.contains("Ligne 1"), "{html}");
+    assert!(!html.contains("sujets-lus"), "illisible : {html}");
     let (status, html) = save(&app, &admin, "Dons : don", Some("2")).await?;
     assert!(status == StatusCode::OK && html.contains(r#"class="fait""#), "{html}");
     for lang in ["en", "ar"] {

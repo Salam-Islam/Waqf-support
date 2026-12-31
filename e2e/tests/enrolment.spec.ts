@@ -2163,6 +2163,90 @@ test("ac_p1_t22_emptied_field_erases_the_saved_draft", async ({ browser }, info)
   await context.close();
 });
 
+test("ac_p1_t22_reload_while_writing_keeps_the_last_text_e2e", async ({ browser }, info) => {
+  // Deuxième essai du 31 déc. 2026 (lot 1) : recharger pendant qu'on écrit ramenait un texte plus ancien, dit « écrit
+  // ailleurs ». Un enregistrement est écrit par le serveur mais sa réponse n'est jamais lue ; le suivant part, est refusé, et
+  // sa réponse se perd aussi.
+  test.setTimeout(90_000); // Plusieurs tours de 5 s entre deux enregistrements.
+  const number = replyableConversation("Rechargée en écrivant");
+  const saved = () => sql(`SELECT coalesce(max(body), 'aucun') FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  const status = tab.locator("#reply-status");
+  await field.fill("Premier");
+  await expect.poll(saved, { timeout: 15000 }).toBe("Premier");
+  const answers: [string, number][] = [];
+  await tab.route(`**/c/WS-${number}/draft`, async (route) => {
+    const body = new URLSearchParams(route.request().postData() ?? "").get("body") ?? "";
+    const answer = await route.fetch();
+    answers.push([body, answer.status()]);
+    await route.abort();
+  });
+  await field.fill("Premier, la suite");
+  await expect.poll(saved, { timeout: 15000 }).toBe("Premier, la suite");
+  await field.fill("Premier, la suite et la fin");
+  await expect.poll(() => answers.some(([body, code]) => body.endsWith("la fin") && code === 409), { timeout: 15000 }).toBe(true);
+  await tab.unroute(`**/c/WS-${number}/draft`);
+  await tab.reload();
+  await expect(field).toHaveValue("Premier, la suite et la fin");
+  await expect(status).toHaveText("");
+  await expect.poll(saved, { timeout: 15000 }).toBe("Premier, la suite et la fin");
+  // Le même geste, à la vitesse d'une personne : l'enregistrement fait en quittant croise la page relue.
+  for (let turn = 1; turn <= 5; turn++) {
+    for (const text of [`Tour ${turn}`, `Tour ${turn}, puis la fin`]) {
+      await field.fill(text);
+      await tab.reload();
+      await expect(field).toHaveValue(text);
+      await expect(status).toHaveText("");
+    }
+  }
+  await expect.poll(saved, { timeout: 15000 }).toBe("Tour 5, puis la fin");
+  // Un texte vraiment écrit ailleurs reste annoncé, et l'autre proposé.
+  sql(`UPDATE drafts d SET body = 'Écrit ailleurs', updated_at = d.updated_at + interval '1 minute' FROM conversations c WHERE c.id = d.conversation_id AND c.number = ${number}`);
+  await field.fill("Ici");
+  await tab.reload();
+  await expect(field).toHaveValue("Écrit ailleurs");
+  await expect(status).toContainText("écrit ailleurs");
+  await context.close();
+});
+
+test("ac_p1_t22_long_cut_keeps_the_last_text_e2e", async ({ browser }, info) => {
+  // Réseau coupé longtemps (deuxième essai du 31 déc. 2026, lot 1) : le premier texte est arrivé, sa réponse non, et bien
+  // d'autres partent en vain. Le premier reste reconnu. L'onglet « caché » envoie tout de suite.
+  const number = replyableConversation("Coupée longtemps");
+  const saved = () => sql(`SELECT coalesce(max(body), 'aucun') FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  const status = tab.locator("#reply-status");
+  const accepted = tab.waitForResponse((res) => res.url().endsWith("/draft") && res.status() === 204);
+  await field.fill("Avant la coupure");
+  await accepted;
+  const sent: string[] = [];
+  await tab.route(`**/c/WS-${number}/draft`, async (route) => {
+    const body = new URLSearchParams(route.request().postData() ?? "").get("body") ?? "";
+    if (body === "Coupure 1") await route.fetch();
+    sent.push(body);
+    await route.abort();
+  });
+  await tab.evaluate(() => Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }));
+  for (let n = 1; n <= 7; n++) {
+    await field.fill(`Coupure ${n}`);
+    await expect.poll(async () => {
+      await tab.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      return sent.includes(`Coupure ${n}`);
+    }).toBe(true);
+  }
+  await tab.unroute(`**/c/WS-${number}/draft`);
+  expect(saved()).toBe("Coupure 1");
+  await tab.reload();
+  await expect(field).toHaveValue("Coupure 7");
+  await expect(status).toHaveText("");
+  await expect.poll(saved, { timeout: 15000 }).toBe("Coupure 7");
+  await context.close();
+});
+
 /** Zone lue par un agent voyant : présente, visible et d'une taille réelle (jamais un texte masqué visuellement). */
 async function readable(zone: Locator) {
   await expect(zone).toBeVisible();

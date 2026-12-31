@@ -216,6 +216,7 @@ async fn ac_p6_t5_erasure_takes_the_ai_drafts() -> TestResult {
     let (pool, _db) = seeded_and_erased().await?;
     assert_eq!(texts(&pool, "SELECT body FROM ai_drafts").await?, ["karim-ia"]);
     assert_eq!(texts(&pool, "SELECT right(id::text, 3) FROM ai_runs").await?, ["503"], "la trace part aussi");
+    assert_eq!(texts(&pool, "SELECT body FROM ai_texts").await?, ["karim-traduite"]);
     let mut conn = pool.acquire().await?;
     let hers = "INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang)
                 SELECT conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'fr' FROM messages

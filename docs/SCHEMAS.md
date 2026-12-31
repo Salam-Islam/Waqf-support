@@ -65,7 +65,7 @@ chaque membre concerné, par la même file d'envoi.
 
 Sources : `deploy/stack/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `offsite.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
-Dans un cluster (P2-T53), les mêmes services sont réunis dans un seul pod par le chart `deploy/helm/waqf`, sauf la copie hors du cluster, chaque nuit dans un pod à part : [`KUBERNETES.md`](KUBERNETES.md).
+Dans un cluster (P2-T53), les mêmes services sont réunis dans un seul pod par le chart `deploy/helm/waqf`, sauf la copie hors du cluster et la recherche d'une nouvelle version, chacune une fois par jour dans un pod à part : [`KUBERNETES.md`](KUBERNETES.md).
 
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](schemas/deploiement-vm.svg)
 
@@ -74,7 +74,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | Service | Réseaux | Secrets lus | Stockage | Limites |
 |---|---|---|---|---|
 | `caddy` | `edge` (Internet), `internal` | aucun | certificats (volume) | 256 Mio ; seule capacité : écouter sur 80 et 443 |
-| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support`, dossier `mailboxes` (lecture) | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
+| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `db_ro_password`, `ip_hash_key`, `reply_key`, `mailbox-support`, dossier `mailboxes` (lecture) | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
 | `postgres` | aucun | `superuser_password`, `migrator_password`, `db_password` | données (volume), socket Unix en mémoire (0770) | 1 Gio ; utilisateur 999 ; aucune capacité |
 | `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
 | `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
@@ -82,6 +82,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | `relay` (option) | `relay` (sans sortie, avec `app` seul), `ai` (sortie filtrée) | aucun | aucun | 128 Mio, 0,5 processeur ; utilisateur 65532 ; aucune capacité |
 | `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
 | `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
+| `read-only-role` | aucun | `superuser_password`, `db_ro_password` | socket de la base | lancé par `deploy.sh` après `migrate` : donne au rôle de lecture seule son mot de passe, puis s'arrête |
 
 Points à retenir :
 
@@ -161,7 +162,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et vingt-trois tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et vingt-quatre tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -169,7 +170,7 @@ Le conteneur `app` est **un seul processus** : le serveur web et vingt-trois tâ
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Vingt-trois tâches de fond, surveillées et relancées"]
+    subgraph tasks["Vingt-quatre tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
@@ -184,6 +185,7 @@ flowchart TB
         temps_reel["temps_reel"]
         copie_complete["copie_complete"]
         brouillons_ia["brouillons_ia"]
+        versions["versions"]
       end
       subgraph outbound["Courrier envoyé"]
         direction TB
@@ -237,6 +239,7 @@ flowchart TB
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 | `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
 | `brouillons_ia` | si `[ai]` est configurée ; n'appelle pas le modèle tant que l'IA est éteinte (`service_settings.ai_on`, éteinte au départ) | prend un par un les brouillons demandés, masque le message, appelle le modèle local et note la proposition ou la raison de son absence (AI §4, P6-T5b2b) ; n'écrit à personne |
+| `versions` | si `updates_file` est configuré (dans un cluster) | toutes les 10 minutes, relit la liste des versions déposée par un pod à part, garde la plus récente et prévient les propriétaires une fois ; n'installe rien, ne sort pas vers le Web (P2-T53e) |
 
 À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
 `envoi`, 10 s pour les autres tâches, 30 s pour les requêtes web (OPERATIONS, « Arrêt de `app` »).
@@ -253,7 +256,7 @@ Surveillance, en trois étages :
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
-monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`. Sans ce secret, les chiffres de l'équipe ne sont pas servis (503, P2-T6b1) et la page du journal d'audit ne lit rien (P2-T24). De même, `compose.send.yaml` (ajoutée si `waqf.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
+déclare la commande ponctuelle `audit-check`. De même, `compose.send.yaml` (ajoutée si `waqf.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
 
 ## 5. Réception d'un email
 
@@ -936,6 +939,8 @@ erDiagram
     int notice_keep_hours
     bigint zone_version
     text time_zone
+    bigint hours_version
+    text[] team_hours
     bigint languages_version
     text[] languages
     text default_language
@@ -1080,6 +1085,9 @@ erDiagram
   ai_runs ||--o{ ai_run_sources : "fiches citées"
   agents |o--o| ai_service : "déclare contrat et registre"
   agents ||--o{ ai_sandbox : "essaie l'IA"
+  conversations ||--o{ ai_texts : "textes de l'IA"
+  messages ||--o{ ai_texts : "message traduit"
+  agents ||--o{ ai_texts : "demande une traduction"
   bot_versions |o--o{ bot_reports : "version lue"
   bot_versions ||--o{ bot_stats_daily : "écrans vus"
   bot_lists ||--o{ bot_list_entries : "range"
@@ -1181,6 +1189,16 @@ erDiagram
   ai_drafts {
     uuid run_id PK
     text body
+  }
+  ai_texts {
+    uuid id PK
+    uuid conversation_id FK
+    uuid message_id FK
+    uuid requested_by FK
+    text kind
+    text lang
+    text body
+    text reason
   }
   ai_sandbox {
     uuid id PK
@@ -1444,8 +1462,8 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), traduction et
-résumé par l'IA (P6-T3), réponse de l'IA au public (P7).
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), traduction d'une réponse et
+résumé par l'IA (P6-T3b, c), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :
 
