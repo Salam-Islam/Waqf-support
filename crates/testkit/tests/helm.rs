@@ -393,7 +393,7 @@ impl Drop for Sandbox {
 
 const POSTGRES: [(&str, &str); 4] = [
     ("pg_dump", "[ -z \"${DUMP_FAIL:-}\" ] || exit 1; echo PGDMP"),
-    ("pg_dumpall", "echo 'CREATE ROLE app_rw;'"),
+    ("pg_dumpall", "[ -n \"${ROLES_EMPTY:-}\" ] || echo 'CREATE ROLE app_rw;'; [ -z \"${ROLES_FAIL:-}\" ]"),
     ("pg_restore", "[ -z \"${RESTORE_FAIL:-}\" ] && grep -q PGDMP \"$2\""),
     (
         "psql",
@@ -410,10 +410,22 @@ fn ac_p2_t53_backup_kept_only_when_readable() -> TestResult {
     let file = sandbox.0.join("backups").join(kept.first().ok_or("absente")?);
     assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
     assert!(file.with_extension("roles.sql").exists());
-    for failure in ["DUMP_FAIL", "RESTORE_FAIL"] {
-        assert!(!sandbox.backup(&["now"], &[(failure, "1")])?.status.success(), "{failure}");
-        assert_eq!(sandbox.dumps("waqf-")?, kept, "{failure} : rien d'ajouté, rien d'effacé");
+    // De quoi effacer : 15 nuits de plus et une sauvegarde d'avant un changement, toutes plus vieilles que l'âge annoncé.
+    for day in 10..25 {
+        sandbox.old(&format!("waqf-202001{day}T030000Z"))?;
     }
+    sandbox.old("avant-changement-20200101T000000Z")?;
+    let all = || -> Result<_, Box<dyn Error>> { Ok((sandbox.dumps("waqf-")?, sandbox.dumps("avant-")?)) };
+    let before = all()?;
+    for failure in ["DUMP_FAIL", "RESTORE_FAIL", "ROLES_FAIL", "ROLES_EMPTY"] {
+        for kind in ["now", "before-change", "before-restore"] {
+            let env = [(failure, "1"), ("DAYS", "30"), ("WAQF_IMAGE", "nouvelle")];
+            assert!(!sandbox.backup(&[kind], &env)?.status.success(), "{failure} {kind}");
+            assert_eq!(all()?, before, "{failure} {kind} : rien d'ajouté, rien d'effacé");
+        }
+    }
+    assert!(sandbox.backup(&["now"], &[("DAYS", "30")])?.status.success());
+    assert!(sandbox.dumps("")?.iter().all(|name| !name.contains("-2020")), "réussie, elle efface les trop vieilles");
     assert!(!sandbox.backup(&["autre"], &[])?.status.success());
     Ok(())
 }
@@ -534,6 +546,8 @@ fn ac_p2_t53_daily_backup_retries_without_stopping() -> TestResult {
         .arg(early.0.join("backups"))
         .args(["-name", "*.dump", "-exec", "touch", "-d", "2 days ago", "{}", "+"])
         .status()?;
+    // Une sauvegarde d'avant un changement, toute fraîche, ne remplace pas celle de la nuit.
+    early.old("avant-changement-20200102T030000Z")?;
     assert!(!early.backup(&["check"], &[])?.status.success(), "sauvegarde trop vieille signalée");
     Ok(())
 }
