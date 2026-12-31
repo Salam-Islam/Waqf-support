@@ -20,7 +20,7 @@ test.describe.configure({ mode: "serial" });
 
 test.beforeAll(() => {
   sql(`UPDATE bot_live SET version = NULL, state = 'stopped';` + people.map(({ id, name, token }) => `
-    INSERT INTO agents (id, email, display_name, role) VALUES ('${id}', '${name}@example.org', '${name}', 'admin') ON CONFLICT DO NOTHING;
+    INSERT INTO agents (id, email, display_name, role) VALUES ('${id}', '${name.toLowerCase()}.t12b@example.org', '${name}', 'admin') ON CONFLICT (id) DO NOTHING;
     INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (decode('${createHash("sha256").update(token).digest("hex")}', 'hex'), '${id}', now() + interval '1 day');`).join(""));
 });
 
@@ -205,6 +205,8 @@ test("ac_p5_t12_right_withdrawn_seen_on_the_page_e2e", async ({ browser }) => {
 });
 
 test("ac_p5_t12_followed_without_the_live_stream_e2e", async ({ browser }) => {
+  // Deux attentes réelles : un battement (10 s), puis l'oubli de sa place (environ 20 s en tout, 30 s permises d'office).
+  test.setTimeout(60_000);
   const mine = await open(browser, 0, { to: "/bot?version=example" });
   await mine.page.route("**/events", (route) => route.abort());
   await mine.page.goto("/bot");
