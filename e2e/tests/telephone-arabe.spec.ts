@@ -90,7 +90,8 @@ test("ac_p1_t22_refusal_reads_beside_the_reply_e2e", async ({ context, page }) =
   sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery) SELECT id, 'public_reply', '${id}', 'Salam', 'failed' FROM conversations WHERE number = ${number}`);
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(context, page, "fr", `/c/WS-${number}`);
-  const why = (await page.locator(".message-outbound .echec").boundingBox())!;
-  const bubble = (await page.locator(".message-outbound .bubble").boundingBox())!;
-  expect(Math.abs(why.x + why.width - (bubble.x + bubble.width))).toBeLessThanOrEqual(16);
+  // La raison, longue, prenait toute la largeur et se lisait à gauche, loin de la bulle.
+  const why = page.locator(".message-outbound .echec");
+  await expect(why).toHaveCSS("text-align", "end");
+  expect((await why.boundingBox())!.width).toBeLessThanOrEqual(560);
 });
