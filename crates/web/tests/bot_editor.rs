@@ -862,6 +862,12 @@ async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
     let (_, unread) = get(&app, "/bot?layer=changes&side=before&flow=1", &cookie, "fr").await?;
     let panel = sheet(&unread, 3)?;
     assert!(panel.contains("Introuvable") && panel.contains("Ouvrez"), "{panel}");
+    let (_, held) = get(&app, "/bot?version=1", &cookie, "fr").await?;
+    let panel = sheet(&held, 3)?;
+    assert!(panel.contains("Introuvable") && panel.contains("Ouvrez"), "sans comparaison : {panel}");
+    // Deux versions demandées : la version en ligne l'emporte, avec ses couches.
+    let (_, live) = get(&app, "/bot?version=1&version=live", &cookie, "fr").await?;
+    assert!(live.contains("version=live&#38;layer=") && !live.contains("version=1"), "{live}");
     let (_, texts) = get(&app, "/bot?side=before", &cookie, "fr").await?;
     assert!(texts.contains("data-deplace") && !texts.contains("side=before"), "{texts}");
     Ok(())
