@@ -36,7 +36,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 - La navigation est sur fond de nuit (`--nuit`), la liste sur ivoire (`--lettre`), la demande sur `--papier` ; un trait fin sépare le panneau.
 - En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse non confirmée » sur fond safran (prudence, pas erreur) s'il y a
-  lieu, l'état, sans ce que la vue dit déjà (dans « À moi », « Ouverte » et « à moi » restent pour les lecteurs d'écran seulement), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
+  lieu, l'état, sans ce qui va de soi (« Ouverte », et « à moi » dans la vue « À moi », restent pour les lecteurs d'écran seulement), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
   « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
   agit tout de suite. Échap ou un clic à côté ferme ; Échap et un choix refusé rendent le focus au bouton. Un seul menu
