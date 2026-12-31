@@ -41,7 +41,7 @@
 {%- if m.has_html %}
 <details><summary>{{ tr.msg("conversation-show-text") }}</summary>
 {%- endif %}
-<pre dir="auto">{{ rest }}</pre>
+<pre dir="auto">{% call rich::isole(rest) %}{% endcall %}</pre>
 {%- if m.has_html %}
 </details>
 {%- endif %}

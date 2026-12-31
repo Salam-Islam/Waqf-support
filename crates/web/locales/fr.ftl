@@ -54,6 +54,7 @@ codes-renew-intro = Une nouvelle série remplace tous vos anciens codes, qui ne 
 codes-renew-button = Générer de nouveaux codes
 codes-renew-error = La génération a échoué. Réessayez, ou reconnectez-vous.
 passkeys-title = Mes passkeys
+passkeys-default-name = Passkey { $n }
 passkeys-created = ajoutée le
 passkeys-last-used = dernier usage :
 passkeys-remove = Retirer
@@ -3286,9 +3287,9 @@ sending-waiting-notices = { $v ->
    *[other] Au plus { $v } annonces à l'équipe en attente : elles partent dès l'enregistrement par un propriétaire.
  }
 sending-gaps = Ce qui manque
-sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (« authserv_id »).
-sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (« sent_folder »).
-sending-gaps-hint = Cela se règle sur le serveur, boîte par boîte.
+sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (réglage « Serveur qui vérifie les expéditeurs »).
+sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (réglage « Dossier des emails envoyés »).
+sending-gaps-hint = Cela se règle dans la page de chaque boîte.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = Copie de toutes les données

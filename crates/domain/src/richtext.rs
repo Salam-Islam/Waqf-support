@@ -46,6 +46,44 @@ pub fn has_direction(lines: &[Line], linked: bool) -> bool {
     })
 }
 
+/// Découpe un texte en morceaux `(numéro, texte)`, sans rien ajouter ni perdre : un numéro de téléphone écrit avec des
+/// espaces (« +33 6 12 34 56 78 ») se lit à l'envers dans un texte arabe, et l'affichage l'isole de gauche à droite
+/// (P1-T22w). Un numéro commence par `+` ou `0`, hors d'un mot ou d'une adresse, et compte 8 à 18 chiffres.
+#[must_use]
+pub fn phones(text: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let (mut done, mut previous) = (0, None);
+    for (start, c) in text.char_indices() {
+        let free = previous.is_none_or(|p: char| !p.is_alphanumeric() && !"+/.-_=#".contains(p));
+        previous = Some(c);
+        if start < done || !free || !matches!(c, '+' | '0') {
+            continue;
+        }
+        let (mut end, mut digits) = (start, 0_usize);
+        for (at, next) in text.get(start..).unwrap_or_default().char_indices().skip(1) {
+            if next.is_ascii_digit() {
+                digits += 1;
+                end = start + at + 1;
+            } else if !" .-()\u{a0}\u{202f}".contains(next) {
+                break;
+            }
+        }
+        digits += usize::from(c == '0');
+        if !(8..=18).contains(&digits) {
+            continue;
+        }
+        if start > done {
+            out.push((false, text.get(done..start).unwrap_or_default()));
+        }
+        out.push((true, text.get(start..end).unwrap_or_default()));
+        done = end;
+    }
+    if done < text.len() {
+        out.push((false, text.get(done..).unwrap_or_default()));
+    }
+    out
+}
+
 /// Découpe un texte en blocs. Une ligne vide sépare deux paragraphes ; aucun caractère visible n'est perdu, sauf les
 /// marques de liste (une liste numérotée s'affiche avec les numéros écrits : 1, 2, 3…).
 #[must_use]

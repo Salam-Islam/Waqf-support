@@ -23,7 +23,7 @@ pub struct KnownService {
 pub const KNOWN_SERVICES: [KnownService; 4] = [
     KnownService {
         code: "mistral",
-        name: "Mistral (UE)",
+        name: "Mistral (EU)",
         host: "api.eu.mistral.ai",
         path: "/v1",
         completion_tokens: false,

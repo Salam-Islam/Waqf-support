@@ -35,7 +35,7 @@
 <p>{{ tr.msg("admin-tags-none") }}</p>
 {%- else %}
 <div class="tableau" role="region" aria-label='{{ tr.msg("admin-tags-title") }}' tabindex="0">
-<table class="tags" aria-describedby="tags-intro">
+<table class="tags etiquettes" aria-describedby="tags-intro">
 <thead>
 <tr>
 <th scope="col">{{ tr.msg("admin-tags-slug") }}</th>
@@ -51,13 +51,13 @@
 <tbody>
 {%- for r in rows %}
 <tr>
-<td id="tag-{{ r.slug }}"><bdi>{{ r.slug }}</bdi></td>
-<td><bdi>{{ r.fr }}</bdi></td>
-<td><bdi>{{ r.ar }}</bdi></td>
-<td><bdi>{{ r.en }}</bdi></td>
-<td><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ r.color }}"/></svg><span class="visually-hidden">{{ r.color }}</span></td>
-<td dir="auto">{{ r.description }}</td>
-<td>{% if let Some(into) = r.merged_into %}{{ tr.msg("admin-tags-merged-into") }} <bdi>{{ into }}</bdi>{% elif r.archived %}{{ tr.msg("admin-tags-archived") }}{% else %}{{ tr.msg("admin-tags-active") }}{% endif %}</td>
+<td data-label='{{ tr.msg("admin-tags-slug") }}' id="tag-{{ r.slug }}"><bdi>{{ r.slug }}</bdi></td>
+<td data-label='{{ tr.msg("admin-tags-label-fr") }}'><bdi>{{ r.fr }}</bdi></td>
+<td data-label='{{ tr.msg("admin-tags-label-ar") }}'><bdi>{{ r.ar }}</bdi></td>
+<td data-label='{{ tr.msg("admin-tags-label-en") }}'><bdi>{{ r.en }}</bdi></td>
+<td data-label='{{ tr.msg("admin-tags-color") }}'><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ r.color }}"/></svg><span class="visually-hidden">{{ r.color }}</span></td>
+<td data-label='{{ tr.msg("admin-tags-description") }}' dir="auto">{{ r.description }}</td>
+<td data-label='{{ tr.msg("admin-tags-state") }}'>{% if let Some(into) = r.merged_into %}{{ tr.msg("admin-tags-merged-into") }} <bdi>{{ into }}</bdi>{% elif r.archived %}{{ tr.msg("admin-tags-archived") }}{% else %}{{ tr.msg("admin-tags-active") }}{% endif %}</td>
 <td>
 {%- if r.merged_into.is_some() %}
 {%- elif r.archived %}

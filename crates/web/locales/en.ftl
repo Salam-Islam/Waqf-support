@@ -54,6 +54,7 @@ codes-renew-intro = A new set replaces all your old codes, which will stop worki
 codes-renew-button = Generate new codes
 codes-renew-error = Generating the codes failed. Try again, or sign in again.
 passkeys-title = My passkeys
+passkeys-default-name = Passkey { $n }
 passkeys-created = added on
 passkeys-last-used = last used:
 passkeys-remove = Remove
@@ -3295,9 +3296,9 @@ sending-waiting-notices = { $v ->
    *[other] At most { $v } announcements to the team waiting: they go out once an owner saves.
  }
 sending-gaps = What is missing
-sending-gap-acks = no acknowledgement, because the sender cannot be verified (“authserv_id”).
-sending-gap-check = an email with an unknown outcome is not looked up in sent messages (“sent_folder”).
-sending-gaps-hint = This is set on the server, mailbox by mailbox.
+sending-gap-acks = no acknowledgement, because the sender cannot be verified (setting “Server that checks senders”).
+sending-gap-check = an email with an unknown outcome is not looked up in sent messages (setting “Sent folder”).
+sending-gaps-hint = This is set on each mailbox’s page.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = Copy of all data

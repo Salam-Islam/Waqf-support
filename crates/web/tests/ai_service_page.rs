@@ -163,7 +163,7 @@ async fn ac_p6_t11_service_chosen_saved_and_tested_on_screen() -> R {
     assert_eq!(save(&app, &pool, &owner, MISTRAL, SECRET).await?.0, StatusCode::NO_CONTENT);
     let (_, html) = get(&app, PAGE, &owner).await?;
     for said in [
-        "<bdi>Mistral (UE)</bdi>",
+        "<bdi>Mistral (EU)</bdi>",
         r#"value="mistral" selected"#,
         "modele-1",
         "Clé enregistrée le 2026-11-30",

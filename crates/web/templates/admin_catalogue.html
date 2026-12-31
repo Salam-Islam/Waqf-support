@@ -17,7 +17,8 @@
 <p class="hint">{{ tr.msg("catalogue-empty") }}</p>
 {%- endif %}
 {%- for i in s.items %}
-<form class="tag-form" role="group" aria-labelledby="item-{{ i.id }}" hx-post="/admin/catalogue/{{ i.id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<div role="group" aria-labelledby="item-{{ i.id }}">
+<form class="tag-form" hx-post="/admin/catalogue/{{ i.id }}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <p id="item-{{ i.id }}"><bdi dir="ltr">{{ i.code }}</bdi>{% if i.retired %} · {{ tr.msg("catalogue-retired") }}{% endif %}</p>
 <input type="hidden" name="version" value="{{ i.version }}">
 <label>{{ tr.msg("admin-tags-label-fr") }}
@@ -33,6 +34,7 @@
 <form hx-post="/admin/catalogue/{{ i.id }}/{% if i.retired %}restore{% else %}retire{% endif %}" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <button class="button-neutral" aria-describedby="item-{{ i.id }}">{% if i.retired %}{{ tr.msg("admin-tags-restore") }}{% else %}{{ tr.msg("catalogue-retire") }}{% endif %}</button>
 </form>
+</div>
 {%- endfor %}
 {%- endfor %}
 <h2>{{ tr.msg("catalogue-new") }}</h2>
