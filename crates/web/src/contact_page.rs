@@ -60,8 +60,6 @@ pub(crate) type Products = Arc<[(String, String)]>;
 pub(crate) struct Form<'a> {
     pub(crate) contact: &'a str,
     pub(crate) privacy: String,
-    /// Quand l'équipe répond (P2-T32c) ; `None` : elle ne le dit pas.
-    pub(crate) hours: Option<String>,
     /// Vide : pas de champ.
     pub(crate) products: Products,
     /// Où écrire une autre demande.
@@ -84,7 +82,6 @@ impl<'a> Form<'a> {
         Self {
             contact: desk.contact(),
             privacy: desk.privacy(lang),
-            hours: state.service.hours_said(lang),
             products,
             again: format!("?lang={lang}"),
             leaving: "form-leaving",

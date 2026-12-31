@@ -2,8 +2,6 @@
 
 use domain::parsed::{ParseOutcome, ParsedEmail};
 use domain::reply_token::{RecipientToken, ReplySigner, recipients_token};
-use domain::team_hours::TeamHours;
-use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use domain::{ConversationId, EmailAddress, Locale, Timestamp};
 use mail::ack::{OutgoingAck, compose};
@@ -48,20 +46,8 @@ fn compose_with(
     address: ReplyAddress,
     link: Option<&str>,
 ) -> R<Sent> {
-    compose_at(&Default::default(), locale, (to, id, references), address, link)
-}
-
-/// Comme `compose_with`, avec ces horaires de l'équipe.
-fn compose_at(
-    hours: &(TeamHours, TimeZone),
-    locale: &str,
-    (to, id, references): (&str, Option<&str>, &[String]),
-    address: ReplyAddress,
-    link: Option<&str>,
-) -> R<Sent> {
     let ack = OutgoingAck {
         tool: &ToolName::default(),
-        hours,
         mailbox: &EmailAddress::parse("support@example.org")?,
         reply_domain: "reply.example.org",
         reply_address: address,
@@ -163,7 +149,6 @@ fn ac_p1_t16_ack_refuses_a_row_id_that_is_not_a_uuid() -> R<()> {
     let (conversation, locale) = (ConversationId::parse(CONVERSATION)?, Locale::parse("fr")?);
     let ack = OutgoingAck {
         tool: &ToolName::default(),
-        hours: &Default::default(),
         mailbox: &mailbox,
         reply_domain: "reply.example.org",
         reply_address: ReplyAddress::Signed,
@@ -279,32 +264,6 @@ fn ac_p2_t32_every_ack_says_what_the_data_is_for() -> R<()> {
         }
         assert!(!email.contains("http"), "{locale} : {email}");
         assert_eq!(form.matches("http").count(), 1, "{locale} : {form}");
-    }
-    Ok(())
-}
-
-/// P2-T32c : des horaires réglés s'ajoutent après le numéro, dans la langue de l'accusé, email ou formulaire ; rien d'autre ne
-/// change.
-#[test]
-fn ac_p2_t32_ack_says_the_team_hours() -> R<()> {
-    let days = [const { String::new() }; 7].map(|_| "09:00-18:00".to_owned());
-    let hours = TeamHours::from_texts(&days).map_err(|rank| format!("jour {rank}"))?;
-    let (hours, none) = ((hours, TimeZone::parse("Europe/Paris")?), Default::default());
-    for (locale, number, said) in [
-        ("fr", "WS-12.", "Notre équipe répond tous les jours, de 09:00 à 18:00 (fuseau horaire : Europe/Paris)."),
-        ("ar", "WS-12.", "يجيب فريقنا كل يوم، من الساعة 09:00 إلى الساعة 18:00 (المنطقة الزمنية: Europe/Paris)."),
-        ("tr", "WS-12.", "Our team replies every day, 09:00 to 18:00 (time zone: Europe/Paris)."),
-    ] {
-        for link in [None, Some("https://support.example.org/w/v1/track/01")] {
-            let text = |hours| -> R<String> {
-                let sent = compose_at(hours, locale, ("nadia@example.net", None, &[]), ReplyAddress::Signed, link)?;
-                Ok(sent.email.text.unwrap_or_default())
-            };
-            let (with, without) = (text(&hours)?, text(&none)?);
-            assert!(with.contains(&format!("{number}\r\n\r\n{said}\r\n\r\n")), "{with}");
-            assert_eq!(with.replacen(&format!("{said}\r\n\r\n"), "", 1), without);
-            assert!(!without.contains("{h}"));
-        }
     }
     Ok(())
 }

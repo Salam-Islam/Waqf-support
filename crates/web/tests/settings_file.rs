@@ -148,7 +148,7 @@ async fn ac_p2_t42_settings_file_taken_by_admins_given_by_owners() -> R {
     }
     let owner = account(&pool, "owner", 4).await?;
     let all = file(
-        r##""tool_name":"Autre","accent":"#7a1f5c","languages":{"offered":["fr","ar","en"],"default":"en"},"time_zone":"Africa/Tunis","team_hours":{"friday":"09:00-12:00"},"routing":"off","follow_ups":"as_new",
+        r##""tool_name":"Autre","accent":"#7a1f5c","languages":{"offered":["fr","ar","en"],"default":"en"},"time_zone":"Africa/Tunis","routing":"off","follow_ups":"as_new",
            "signatures":{"fr":"a","ar":"b","en":"c"},"everyday":{"reply_cancel_secs":0},"bot_review_days":0,
            "lasting":{"raw_days":90},"sessions":{"signed_in_max_days":1},"organisation":{"name":"N","address":"A",
            "contact":"c@example.org","host":"H","mail_host":"M","backup_days":3,"outside_eu":true}"##,
@@ -157,7 +157,7 @@ async fn ac_p2_t42_settings_file_taken_by_admins_given_by_owners() -> R {
         let who = format!("{owner}; __Host-waqf-lang={lang}");
         let (_, _, html) = get(&app, PAGE, &who).await?;
         let (_, shown) = review(&app, &who, &all).await?;
-        assert_eq!(rows(&shown).len(), 21, "{shown}");
+        assert_eq!(rows(&shown).len(), 20, "{shown}");
         for key in [">file-", "> file-", ">org-", ">setting", ">hub-", ">sessions-", ">tool-name"] {
             assert!(!html.contains(key) && !shown.contains(key), "{key} non traduite, {lang} : {shown}");
         }
@@ -171,9 +171,6 @@ async fn ac_p2_t42_settings_file_taken_by_admins_given_by_owners() -> R {
         "{table:?}"
     );
     assert_eq!(said("Répartition des nouvelles demandes"), Some(["Allumée".into(), "Coupée".into()]), "{table:?}");
-    // P2-T32c : une phrase lue par le public ne change pas sans être montrée.
-    let hours = Some(["vide".into(), "le vendredi, de 09:00 à 12:00".into()]);
-    assert_eq!(said("Horaires de l&#39;équipe"), hours, "{table:?}");
     // P1-T24
     let follow = [
         "Elle revient à la personne qui suivait la demande, si elle est présente.",
@@ -319,7 +316,6 @@ async fn ac_p2_t42_settings_file_refusal_explained() -> R {
         (file(r#""everyday":{"reply_cancel_secs":99}"#), "Délai pour annuler une réponse envoyée"),
         (file(r#""everyday":{"repere":1}"#), "dans le fichier : Au quotidien."),
         (file(r#""time_zone":"Europe/Repere""#), "dans le fichier : Fuseau horaire."),
-        (file(r#""team_hours":{"monday":"repere"}"#), "dans le fichier : Horaires de l&#39;équipe."),
         (file(r#""languages":{"offered":[],"default":"fr"}"#), "dans le fichier : Langues proposées."),
         (file(r#""routing":"repere""#), "dans le fichier : Répartition des nouvelles demandes."),
         (file(r#""signatures":{"repere":""}"#), "dans le fichier : Signature des réponses."),

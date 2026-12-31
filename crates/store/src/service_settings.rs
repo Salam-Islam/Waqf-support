@@ -18,7 +18,6 @@ use domain::service_settings::{
     AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
 };
 use domain::signature::Signatures;
-use domain::team_hours::TeamHours;
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Timestamp, limits};
@@ -30,7 +29,6 @@ use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
 pub mod copy;
 pub mod logo;
-pub mod team_hours;
 pub mod updates;
 
 #[derive(Debug, thiserror::Error)]
@@ -143,8 +141,6 @@ pub struct Live {
     logo: Arc<RwLock<(bool, i64)>>,
     /// Les langues proposées et leur version.
     languages: Arc<RwLock<(Arc<Languages>, i64)>>,
-    /// Les horaires de l'équipe et le fuseau, et leurs versions.
-    hours: Arc<RwLock<((TeamHours, TimeZone), team_hours::Versions)>>,
     site: Arc<RwLock<PublicSite>>,
     /// Ce que le serveur dit de l'envoi (P2-T37b) ; `None` : ce processus n'envoie rien.
     ground: Option<Arc<Ground>>,
@@ -166,7 +162,6 @@ impl Live {
             accent: Arc::default(),
             logo: Arc::default(),
             languages: Arc::default(),
-            hours: Arc::default(),
             site: Arc::default(),
             ground: None,
             mail: Arc::default(),
@@ -332,8 +327,6 @@ impl Live {
         self.publish_logo(shown, version);
         let (spoken, version) = languages(pool).await?;
         self.publish_languages(spoken, version);
-        let (hours, versions) = team_hours::team_hours(pool).await?;
-        self.publish_hours(hours, versions);
         let loaded = load(pool, &self.server).await?;
         self.publish(loaded);
         Ok(loaded)
@@ -873,7 +866,6 @@ pub async fn time_zone(db: impl PgExecutor<'_>) -> Result<(TimeZone, i64), RepoE
 pub async fn save_time_zone(
     conn: &mut PgConnection,
     cap: &CanChangeSettings,
-    live: &Live,
     new: &TimeZone,
     seen: i64,
 ) -> Result<Saved, SaveError> {
@@ -887,9 +879,7 @@ pub async fn save_time_zone(
         return Ok(Saved::Unchanged);
     }
     write_time_zone(&mut tx, cap.agent(), new).await?;
-    let (hours, versions) = team_hours::team_hours(&mut *tx).await?;
     tx.commit().await?;
-    live.publish_hours(hours, versions);
     Ok(Saved::Changed)
 }
 

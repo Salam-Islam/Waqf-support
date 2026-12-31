@@ -4,7 +4,6 @@
 use kb::settings_file::{self, FileError};
 use sha2::{Digest, Sha256};
 
-use super::team_hours::{team_hours, write_team_hours};
 use super::{
     CanChangeSensitiveSettings, Live, Loaded, PgConnection, RepoError, SaveError, Saved, SettingsReauth, Timestamp,
     accent, languages, load, load_locked, organisation, owner_confirmed, session_rule, signatures, time_zone,
@@ -44,7 +43,6 @@ async fn beside(conn: &mut PgConnection, loaded: &Loaded) -> Result<SettingsCopy
         accent: accent(&mut *conn).await?.0,
         languages: languages(&mut *conn).await?.0,
         zone: time_zone(&mut *conn).await?.0,
-        hours: team_hours(&mut *conn).await?.0.0,
         organisation: organisation(conn).await?.organisation,
         signatures: signatures(conn).await?.0,
         routing: crate::routing::state(conn).await?,
@@ -99,9 +97,6 @@ pub async fn apply(
     }
     if new.zone != old.zone {
         write_time_zone(&mut tx, agent, &new.zone).await?;
-    }
-    if new.hours != old.hours {
-        write_team_hours(&mut tx, agent, &new.hours).await?;
     }
     if new.organisation != old.organisation {
         write_organisation(&mut tx, agent, new.organisation.as_ref(), now).await?;

@@ -64,9 +64,6 @@
 <textarea id="message" name="message" dir="auto" rows="6" required maxlength="5000"{% if self.refused() %} aria-invalid="true" aria-describedby="issue"{% endif %}>{{ draft }}</textarea>
 <div class="gestes"><button name="do" value="reply">{{ tr.msg("track-send") }}</button></div>
 </form>
-{%- if let Some(hours) = hours %}
-<p class="mention">{{ hours }}</p>
-{%- endif %}
 {%- endif %}
 {%- when View::Disowned %}
 <h1>{{ tr.msg("track-disowned-title") }}</h1>

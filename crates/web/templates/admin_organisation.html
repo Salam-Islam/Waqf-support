@@ -103,7 +103,7 @@
 <h2>{{ tr.msg("org-zone") }}</h2>
 {% call said(self.said(Part::Zone), "reglage-erreur-fuseau") %}{% endcall %}
 <p class="hint" id="aide-fuseau">{{ tr.msg("org-zone-help") }}</p>
-<form class="reglages-form" hx-post="/admin/organisation/time-zone" hx-sync="this:drop" hx-target="#fuseau" hx-select="#fuseau" hx-select-oob="#horaires-dits" hx-swap="outerHTML">
+<form class="reglages-form" hx-post="/admin/organisation/time-zone" hx-sync="this:drop" hx-target="#fuseau" hx-select="#fuseau" hx-swap="outerHTML">
 <input type="hidden" name="zone_version" value="{{ zone_version }}">
 <label>{{ tr.msg("org-zone") }}
 <select name="time_zone" dir="ltr"{% if self.wrong("time_zone") %} aria-invalid="true"{% endif %} aria-describedby="aide-fuseau{% if self.wrong("time_zone") %} reglage-erreur-fuseau{% endif %}">
@@ -112,27 +112,6 @@
 {%- endfor %}
 </select></label>
 <p><button class="button-neutral">{{ tr.msg("org-zone-save") }}</button></p>
-</form>
-</section>
-<section id="horaires">
-<h2>{{ tr.msg("org-hours") }}</h2>
-{% call said(self.said(Part::Hours), "reglage-erreur-horaires") %}{% endcall %}
-<p class="hint" id="aide-horaires">{{ tr.msg("org-hours-help") }}</p>
-{%- if let Some(text) = hours_said %}
-<p id="horaires-dits">{{ tr.msg("org-hours-said") }} <q>{{ text }}</q></p>
-{%- else %}
-<p id="horaires-dits">{{ tr.msg("org-hours-none-said") }}</p>
-{%- endif %}
-<form class="reglages-form" hx-post="/admin/organisation/team-hours" hx-sync="this:drop" hx-target="#horaires" hx-select="#horaires" hx-swap="outerHTML">
-<input type="hidden" name="hours_version" value="{{ hours_version }}">
-<ul class="semaine" role="list">
-{%- for day in days %}
-{%- let rank = loop.index0 %}
-{%- let name = tr.msg(format!("reports-day-{rank}").as_str()) %}
-<li><div role="group" aria-label="{{ name }}"><label><input type="checkbox" name="day" value="{{ rank }}"{% if day.open %} checked{% endif %}> {{ name }}</label> <label>{{ tr.msg("quiet-from") }} <input type="time" name="from_{{ rank }}" value="{{ day.from }}"{% if day.refused %} aria-invalid="true" aria-describedby="reglage-erreur-horaires"{% endif %}></label> <label>{{ tr.msg("quiet-until") }} <input type="time" name="until_{{ rank }}" value="{{ day.until }}"{% if day.refused %} aria-invalid="true" aria-describedby="reglage-erreur-horaires"{% endif %}></label></div></li>
-{%- endfor %}
-</ul>
-<p><button class="button-neutral">{{ tr.msg("org-hours-save") }}</button></p>
 </form>
 </section>
 <section id="confidentialite">

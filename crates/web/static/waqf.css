@@ -1009,13 +1009,6 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .teintes { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u6); }
 .teintes span { display: inline-flex; align-items: center; gap: var(--u2); }
 .teintes svg { inline-size: var(--u6); block-size: var(--u6); border: 1px solid var(--trait); border-radius: var(--angle-signe); }
-/* Horaires de l'équipe (P2-T32c) : un jour par ligne, ses heures à la suite, dessous si la place manque. */
-.semaine { display: grid; gap: var(--u2); margin: var(--u3) 0 0; padding: 0; list-style: none; }
-.semaine li > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u1) var(--u4); }
-.semaine label { display: inline-flex; align-items: center; gap: var(--u2); margin: 0; }
-.semaine label:first-child { min-inline-size: 9rem; }
-.semaine input[type="time"] { inline-size: auto; margin: 0; }
-@media (max-width: 40rem) { .semaine label:first-child { flex-basis: 100%; } }
 .fonds { display: flex; flex-wrap: wrap; gap: var(--u4) var(--u6); margin: var(--u3) 0 0; padding: 0; list-style: none; }
 .fond { display: grid; place-content: center; margin-block-start: var(--u1); padding: var(--u4); min-inline-size: 10rem; min-block-size: 4.5rem; border: 1px solid var(--trait); border-radius: var(--angle); background: Canvas; }
 .fond.clair { color-scheme: light; }

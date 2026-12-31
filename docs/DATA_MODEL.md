@@ -820,10 +820,6 @@ CREATE TABLE service_settings (
   languages_version  bigint NOT NULL DEFAULT 0,
   languages          text[] NOT NULL DEFAULT '{fr,ar,en}',  -- parmi celles-là
   default_language   text NOT NULL DEFAULT 'fr',     -- une de `languages`, donc une au moins
-  -- Horaires de l'équipe (migration 0206, P2-T32c), avec leur propre version : du lundi au dimanche, « HH:MM-HH:MM » ou vide (pas
-  -- de réponse ce jour-là), la fin après le début ; à l'heure de `time_zone`. Au journal : le nom du réglage, sans les heures.
-  hours_version      bigint NOT NULL DEFAULT 0,
-  team_hours         text[] NOT NULL DEFAULT '{"","","","","","",""}',  -- sept éléments, toujours
   -- Première mise en route (migration 0178, P2-T42a, `store::first_setup`), sans version ni journal : étapes passées par le
   -- propriétaire (name, profile, languages, mailbox, form), et guide fermé (d'office si l'outil avait déjà des demandes).
   setup_passed       text[] NOT NULL DEFAULT '{}',

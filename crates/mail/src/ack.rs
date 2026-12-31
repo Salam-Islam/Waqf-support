@@ -5,8 +5,6 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use domain::reply_token::ReplySigner;
-use domain::team_hours::TeamHours;
-use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use domain::{ConversationId, EmailAddress, Locale, Timestamp, limits};
 use lettre::Message;
@@ -37,8 +35,6 @@ pub struct OutgoingAck<'a> {
     pub now: Timestamp,
     /// Nom de l'outil au moment de l'envoi.
     pub tool: &'a ToolName,
-    /// Horaires de l'équipe et leur fuseau, au moment de l'envoi (P2-T32c) ; aucun jour : rien n'en est dit.
-    pub hours: &'a (TeamHours, TimeZone),
 }
 
 /// La mention sur les données (P2-T32a, SECURITY §7), dans tout accusé : à quoi elles servent, comment en demander une
@@ -59,23 +55,23 @@ fn data_notice(locale: &Locale) -> &'static str {
 }
 
 /// Sujet et corps fixes, où `{n}` est le numéro de la demande et `{d}` la mention sur les données. Une langue sans traduction reçoit l'anglais, comme une réponse
-/// (`compose`). `{h}` : les horaires de l'équipe, s'ils sont réglés. Aucun délai n'est promis, et aucun lien n'est donné (pas encore de centre d'aide).
+/// (`compose`). Aucun délai n'est promis, et aucun lien n'est donné (pas encore de centre d'aide).
 /// Demande du formulaire : `form_texts`.
 fn texts(locale: &Locale) -> (&'static str, &'static str) {
     match locale.as_str() {
         "fr" => (
             "Nous avons bien reçu votre message [{n}]",
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n{h}\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n\
              Pour ajouter une précision, répondez simplement à cet email.\r\n\r\n{d}\r\n\r\nCeci est un message automatique.",
         ),
         "ar" => (
             "لقد وصلتنا رسالتكم [{n}]",
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n{h}\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n\
              لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\n{d}\r\n\r\nهذه رسالة آلية.",
         ),
         _ => (
             "We have received your message [{n}]",
-            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n{h}\
+            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n\
              To add anything, simply reply to this email.\r\n\r\n{d}\r\n\r\nThis is an automatic message.",
         ),
     }
@@ -87,17 +83,17 @@ fn form_texts(locale: &Locale) -> (&'static str, &'static str) {
     let (subject, _) = texts(locale);
     let body = match locale.as_str() {
         "fr" => {
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n{h}\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n\
              Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
              {d}\r\n\r\nSi vous n'avez rien demandé, ignorez cet email.\r\n\r\nCeci est un message automatique."
         }
         "ar" => {
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n{h}\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n\
              لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
              {d}\r\n\r\nإذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية."
         }
         _ => {
-            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n{h}\
+            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n\
              To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
              {d}\r\n\r\nIf you did not ask for anything, ignore this email.\r\n\r\nThis is an automatic message."
         }
@@ -138,10 +134,7 @@ pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<Compos
     if !references.is_empty() {
         builder = builder.references(references.join(" "));
     }
-    let (hours, zone) = ack.hours;
-    let hours = hours.sentence(zone, ack.locale.as_str()).map(|said| said + "\r\n\r\n").unwrap_or_default();
     let body = body
-        .replace("{h}", &hours)
         .replace("{d}", data_notice(ack.locale))
         .replace("{n}", &number)
         .replace("{l}", ack.tracking_link.unwrap_or_default());

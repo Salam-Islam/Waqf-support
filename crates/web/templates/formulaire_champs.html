@@ -36,9 +36,6 @@
 </div>
 <div class="piege" aria-hidden="true"><input name="website" tabindex="-1" autocomplete="off"></div>
 <p class="mention">{{ tr.msg("form-notice") }}{% if form.after_bot %} {{ tr.msg("bot-notice") }}{% endif %} <a href="{{ form.privacy }}" target="_blank" rel="noopener">{{ tr.msg("form-privacy") }}</a></p>
-{%- if let Some(hours) = &form.hours %}
-<p class="mention">{{ hours }}</p>
-{%- endif %}
 <div class="gestes"><button type="submit">{{ tr.msg("track-send") }}</button> <span id="etat" role="status"></span></div>
 <p class="mention">{{ tr.with("form-or-write", form.contact.to_owned()) }}</p>
 </form>
@@ -46,8 +43,5 @@
 <section id="fini" tabindex="-1" aria-labelledby="fini-titre" hidden>
 <h2 id="fini-titre">{{ tr.msg("form-done") }}</h2>
 <p id="recu"></p>
-{%- if let Some(hours) = &form.hours %}
-<p>{{ hours }}</p>
-{%- endif %}
 <p><a href="{{ form.again }}">{{ tr.msg("form-again") }}</a></p>
 </section>

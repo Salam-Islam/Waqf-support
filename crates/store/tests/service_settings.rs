@@ -14,13 +14,11 @@ use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::routing::Routing;
 use domain::service_settings::{Everyday, Lasting, ServiceSettings};
 use domain::signature::Signatures;
-use domain::team_hours::TeamHours;
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::PgPool;
 use store::routing;
-use store::service_settings::team_hours::{save_team_hours, team_hours};
 use store::service_settings::{self, Live, Overview, Privacy, SaveError, Saved, ServerForm, SettingsReauth};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
@@ -961,14 +959,13 @@ async fn ac_p2_t40_zone_saved_stale_and_audited() -> R {
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let cap = everyday_cap()?;
-    let live = Live::new(ServiceSettings::default());
     let (paris, nowhere) = (TimeZone::parse("Europe/Paris")?, TimeZone::parse("Mars/Olympus")?);
     assert_eq!(service_settings::time_zone(&mut *conn).await?, (TimeZone::default(), 0));
-    let unknown = service_settings::save_time_zone(&mut conn, &cap, &live, &nowhere, 0).await;
+    let unknown = service_settings::save_time_zone(&mut conn, &cap, &nowhere, 0).await;
     assert!(matches!(unknown, Err(SaveError::Zone)), "{unknown:?}");
-    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &live, &paris, 0).await?, Saved::Changed);
-    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &live, &paris, 1).await?, Saved::Unchanged);
-    let stale = service_settings::save_time_zone(&mut conn, &cap, &live, &TimeZone::default(), 0).await;
+    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &paris, 0).await?, Saved::Changed);
+    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &paris, 1).await?, Saved::Unchanged);
+    let stale = service_settings::save_time_zone(&mut conn, &cap, &TimeZone::default(), 0).await;
     assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
     assert_eq!(service_settings::time_zone(&mut *conn).await?, (paris, 1));
     let entries: Vec<(String, String)> =
@@ -1109,94 +1106,5 @@ async fn ac_p2_t41_languages_kept_by_the_database() -> R {
     .execute(&pool)
     .await?;
     assert_eq!(service_settings::languages(&pool).await?, (Languages::default(), 2));
-    Ok(())
-}
-
-/// Horaires écrits pour ce test : le même créneau du lundi au vendredi.
-fn week(day: &str) -> R<TeamHours> {
-    let days = std::array::from_fn(|rank| if rank < 5 { day.to_owned() } else { String::new() });
-    Ok(TeamHours::from_texts(&days).map_err(|rank| format!("jour {rank}"))?)
-}
-
-/// AC-ADMIN-1-14 : vides au départ ; leur propre version, une ligne de journal sans les heures, en service tout de suite, avec le
-/// fuseau ; une lecture ancienne ne remplace rien.
-#[tokio::test]
-async fn ac_p2_t32_hours_saved_stale_audited_and_live() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    owner(&pool).await?;
-    let mut conn = pool.acquire().await?;
-    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
-    let (cap, live, other) =
-        (everyday_cap()?, Live::new(ServiceSettings::default()), Live::new(ServiceSettings::default()));
-    let (day, late, zone) = (week("09:00-18:00")?, week("10:00-19:00")?, TimeZone::default());
-    assert_eq!(team_hours(&mut *conn).await?, ((TeamHours::default(), zone.clone()), [0, 0]));
-    assert_eq!(live.hours_said("fr"), None);
-    assert_eq!(save_team_hours(&mut conn, &cap, &live, day, 0).await?, Saved::Changed);
-    let said = "Our team replies Monday to Friday, 09:00 to 18:00 (time zone: UTC).";
-    assert_eq!(live.hours_said("en").as_deref(), Some(said));
-    assert_eq!(save_team_hours(&mut conn, &cap, &live, day, 1).await?, Saved::Unchanged);
-    for seen in [0, 2, -1] {
-        let stale = save_team_hours(&mut conn, &cap, &live, late, seen).await;
-        assert!(matches!(stale, Err(SaveError::Stale)), "{stale:?}");
-        sqlx::query("SELECT 1").execute(&mut *conn).await?;
-    }
-    assert_eq!(live.hours_said("en").as_deref(), Some(said));
-    // Un nouveau fuseau change la phrase sans toucher aux heures.
-    let paris = TimeZone::parse("Europe/Paris")?;
-    assert_eq!(service_settings::save_time_zone(&mut conn, &cap, &live, &paris, 0).await?, Saved::Changed);
-    assert_eq!(team_hours(&mut *conn).await?, ((day, paris), [1, 1]));
-    let moved = "Our team replies Monday to Friday, 09:00 to 18:00 (time zone: Europe/Paris).";
-    assert_eq!(live.hours_said("en").as_deref(), Some(moved));
-    // Une autre copie du service les lit à son passage, retour au vide compris.
-    other.reload(&pool).await?;
-    assert_eq!(other.hours_said("en").as_deref(), Some(moved));
-    assert_eq!(save_team_hours(&mut conn, &cap, &other, TeamHours::default(), 1).await?, Saved::Changed);
-    assert_eq!(other.hours_said("en"), None);
-    // `live` porte encore la version d'avant : sa relecture la remplace.
-    assert_eq!(live.hours_said("en").as_deref(), Some(moved));
-    live.reload(&pool).await?;
-    assert_eq!(live.hours_said("en"), None);
-    let entries: Vec<(String, String)> =
-        sqlx::query_as("SELECT action, details::text FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
-    let line = |name: &str| ("settings.changed".to_owned(), format!(r#"{{"setting": "{name}"}}"#));
-    assert_eq!(entries, [line("team_hours"), line("time_zone"), line("team_hours")]);
-    // Une base revenue en arrière (lecture commencée avant l'enregistrement) ne remet pas l'ancien.
-    sqlx::query("UPDATE service_settings SET hours_version = 1, team_hours[1] = '01:00-02:00'").execute(&pool).await?;
-    live.reload(&pool).await?;
-    assert_eq!(live.hours_said("en"), None);
-    Ok(())
-}
-
-/// La base tient les règles du domaine : sept jours, une plage par jour, la fin après le début.
-#[tokio::test]
-async fn ac_p2_t32_database_refuses_bad_hours() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    for bad in [
-        "'{}'",
-        "'{\"\",\"\",\"\",\"\",\"\",\"\"}'",
-        "'{\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"}'",
-        "'{\"\",\"\",\"\",\"\",\"\",\"\",NULL}'",
-        "NULL",
-        "'[0:6]={\"\",\"\",\"\",\"\",\"\",\"\",\"\"}'",
-    ] {
-        let sql = format!("UPDATE service_settings SET team_hours = {bad}");
-        assert!(sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.is_err(), "{bad}");
-    }
-    for rank in 1..=7 {
-        for (day, kept) in [
-            ("09:00-18:00", true),
-            ("18:00-09:00", false),
-            ("09:00-09:00", false),
-            ("9:00-18:00", false),
-            ("09:00-24:00", false),
-            ("09:00", false),
-            ("09:00-10:00,", false),
-            (" ", false),
-        ] {
-            let sql = format!("UPDATE service_settings SET team_hours[{rank}] = $1");
-            let done = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(day).execute(&pool).await;
-            assert_eq!(done.is_ok(), kept, "jour {rank}, {day}");
-        }
-    }
     Ok(())
 }

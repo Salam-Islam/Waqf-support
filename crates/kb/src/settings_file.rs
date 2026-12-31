@@ -15,7 +15,6 @@ use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{Everyday, Field, Lasting, Reminders, SessionRule, SettingError};
 use domain::settings_copy::SettingsCopy;
 use domain::signature::Signatures;
-use domain::team_hours::TeamHours;
 use domain::time_zone::TimeZone;
 use domain::tool_name::ToolName;
 use serde::de::{MapAccess, Visitor};
@@ -25,7 +24,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// Ce qui distingue ce fichier des autres fichiers JSON de l'outil.
 const KIND: &str = "waqf-settings";
 const FORMAT: u32 = 1;
-const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const SIGNATURES: [(&str, &str); 3] = [("fr", "signature_fr"), ("ar", "signature_ar"), ("en", "signature_en")];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -110,7 +108,6 @@ struct File {
     accent: Option<String>,
     languages: Option<LanguagesFile>,
     time_zone: Option<String>,
-    team_hours: Option<Pairs<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     organisation: Option<OrganisationFile>,
     signatures: Option<Pairs<String>>,
@@ -203,7 +200,6 @@ pub fn write(copy: &SettingsCopy) -> Result<String, FileError> {
             default: copy.languages.default_code().to_owned(),
         }),
         time_zone: Some(copy.zone.as_str().to_owned()),
-        team_hours: Some(Pairs(DAYS.map(str::to_owned).into_iter().zip(copy.hours.texts()).collect())),
         organisation,
         signatures: Some(Pairs(
             signatures.map(|((lang, _), text)| (lang.to_owned(), text.unwrap_or_default().to_owned())).collect(),
@@ -269,8 +265,6 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
         Some(name) => TimeZone::parse(&name).ok().ok_or_else(refused("time_zone"))?,
         None => now.zone.clone(),
     };
-    let hours = merged(("team_hours", DAYS), now.hours.texts(), file.team_hours)?;
-    let hours = TeamHours::from_texts(&hours).ok().ok_or_else(refused("team_hours"))?;
     let routing = match file.routing {
         Some(state) => Routing::parse(&state).ok_or_else(refused("routing"))?,
         None => now.routing,
@@ -289,7 +283,6 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
         accent,
         languages,
         zone,
-        hours,
         organisation: file.organisation.map(organisation).transpose()?.or_else(|| now.organisation.clone()),
         signatures: signatures(&now.signatures, file.signatures)?,
         routing,

@@ -21,7 +21,7 @@ const TOKEN: [u8; 32] = [8; 32];
 
 /// Une installation réglée : chaque réglage repris y est changé, et tout le reste porte un repère qu'aucun fichier ne doit montrer.
 const SET: &str = "UPDATE service_settings SET tool_name = 'Aide Exemple', accent = '#7a1f5c', languages = '{fr,ar}', default_language = 'ar',
-  time_zone = 'Europe/Paris', team_hours = array_fill(''::text, '{6}') || '10:00-12:00'::text, org_name = 'Association', org_address = 'Rue', org_contact = 'donnees@example.org', org_host = 'H',
+  time_zone = 'Europe/Paris', org_name = 'Association', org_address = 'Rue', org_contact = 'donnees@example.org', org_host = 'H',
   org_mail_host = 'M', org_backup_days = 30, org_outside_eu = false, privacy_updated_at = '2026-01-01', signature_fr = 'Équipe', routing_on = false, follow_up_same_person = false,
   everyday_version = 1, auto_resolve_hours = 200, reply_cancel_secs = 5, sla_low_first_hours = 1, sla_low_resolution_hours = 2,
   sla_normal_first_hours = 3, sla_normal_resolution_hours = 4, sla_high_first_hours = 5, sla_high_resolution_hours = 6,
@@ -89,7 +89,7 @@ async fn ac_p2_t42_settings_file_has_no_secret() -> R {
     let text = file(&pool).await?;
     let json: serde_json::Value = serde_json::from_str(&text)?;
     let keys: BTreeSet<&str> = json.as_object().ok_or("objet")?.keys().map(String::as_str).collect();
-    let expected = "kind format tool_name accent languages time_zone team_hours organisation signatures routing everyday reminders pauses \
+    let expected = "kind format tool_name accent languages time_zone organisation signatures routing everyday reminders pauses \
                     bot_review_days lasting sessions follow_ups";
     assert_eq!(keys, expected.split_whitespace().collect());
     for hidden in [
@@ -160,7 +160,6 @@ async fn ac_p2_t42_settings_file_taken_by_another_installation() -> R {
         "accent",
         "languages",
         "time_zone",
-        "team_hours",
         "organisation",
         "signature_fr",
         "routing",
@@ -193,7 +192,6 @@ async fn ac_p2_t42_settings_file_writes_only_changes() -> R {
         (r#""tool_name":"Autre""#, vec!["tool_name"], "tool_version"),
         (r#""languages":{"offered":["ar"],"default":"ar"}"#, vec!["languages"], "languages_version"),
         (r#""time_zone":"Africa/Tunis""#, vec!["time_zone"], "zone_version"),
-        (r#""team_hours":{"sunday":"09:00-12:00"}"#, vec!["team_hours"], "hours_version"),
         (r#""signatures":{"en":"Team"}"#, vec!["signature_en"], "signature_version"),
         (r#""routing":"off""#, vec!["routing"], "0"),
         (r#""follow_ups":"as_new""#, vec!["follow_ups"], "0"),
