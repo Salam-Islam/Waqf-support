@@ -1262,7 +1262,12 @@ CREATE TABLE tracking_tokens (
 --           chemin : masked (question lue par le modèle), failed_check (1 à 12, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON).
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
--- Une autre fonction de l'IA (résumé, traduction) ajoutera sa colonne `task` avec son code.
+-- ai_texts : (migration 0205, P6-T3, `store::ai_texts`) un texte que l'IA écrit pour un agent, et sa file d'attente. id, kind (message : traduction d'un
+--           message reçu, seul écrit pour l'instant ; reply et summary : lots b et c), conversation_id, message_id, requested_by → agents,
+--           requested_at, lang (langue demandée), source (la réponse à traduire, lot b), puis comme `ai_runs` (started_at, finished_at, calls,
+--           input_used, output_used, dans le même budget du jour, model, rules_version) ; à la fin body ou reason, source_cut, numbers_differ.
+--           [DB] une seule demande pas finie par message, sorte et langue. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
+--           fini : un jour (`purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
                           by_agent uuid REFERENCES agents(id), by_contact boolean NOT NULL DEFAULT false,
@@ -1437,6 +1442,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
 | `bot_list_entries`, `bot_list_answers` | **Fait (0145)** : toute entrée dont une réponse « email » est une adresse du contact, y compris celle qu'annonçaient ses emails sans être sur sa fiche, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste) ; et l'entrée dont une demande du contact est née (0147), même si son email a déjà été purgé. Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, ni l'effacement ni l'export d'une fiche ne la trouvent : une entrée se cherche par son email et se supprime à la main (P5-T16c) ; restaurer une sauvegarde d'avant la ferait revenir |
 | `ai_runs`, `ai_drafts`, `ai_run_sources` | **Fait (0161)** : passages de ses demandes, et ceux qui répondent à un de ses messages dans la demande d'un autre, supprimés avec leur texte dans la transaction qui marque le contact effacé ; aucun neuf ensuite |
+| `ai_texts` | **Fait (0205)** : comme `ai_runs`, texte compris |
 | `ai_sandbox` | non concerné : question inventée par une personne de l'équipe, sans lien avec un contact ; oubliée en deux jours |
 | `ai_feedback` | `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |

@@ -1219,9 +1219,11 @@ pub struct Privacy {
 
 pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<Privacy, RepoError> {
     let organisation = organisation(conn).await?;
-    let (ai_on, ai_kept) = sqlx::query_as("SELECT ai_on, EXISTS (SELECT 1 FROM ai_drafts) FROM service_settings")
-        .fetch_one(&mut *conn)
-        .await?;
+    let (ai_on, ai_kept) = sqlx::query_as(
+        "SELECT ai_on, EXISTS (SELECT 1 FROM ai_drafts) OR EXISTS (SELECT 1 FROM ai_texts) FROM service_settings",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
     Ok(Privacy { organisation, settings: load(conn, &live.server).await?.settings, ai_on, ai_kept })
 }
 

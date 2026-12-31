@@ -835,7 +835,9 @@ test("ac_p5_t7_several_blocks_refused_e2e", async ({ page }) => {
   await page.locator("#double-groupe").click();
   await expect(at(201)).toBeVisible();
   expect(kept(201).text).toEqual({ fr: "Un autre texte." });
-  // Changé par une autre personne : la raison est sous le bouton, « Voir » y mène ; un autre choix l'efface.
+  // Changé par une autre personne : la raison est sous le bouton, « Voir » y mène ; un autre choix l'efface. Le battement de présence se
+  // tait : il apprendrait parfois le changement avant le geste, et la page se mettrait à jour toute seule, sans rien refuser.
+  await page.route("**/bot/presence", (route) => route.fulfill({ status: 204 }));
   await both();
   sql(`UPDATE bot_draft SET revision = revision + 1, plan = replace(plan, 'Quel souci', 'Quel sujet');`);
   await page.locator("#double-groupe").click();

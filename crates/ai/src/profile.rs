@@ -122,6 +122,11 @@ impl Profile {
         self.request_max_chars() / 4 * 3
     }
 
+    /// Texte à traduire : deux octets par jeton de sortie, pour que la traduction y tienne dans toutes nos écritures.
+    pub fn translation_max_bytes(&self) -> usize {
+        (self.output_tokens() as usize * 2).min(self.request_max_chars() / (2 * limits::AI_TOKEN_WEIGHT))
+    }
+
     pub fn redact_max_chars(&self) -> usize {
         (self.question_max_bytes() * 4).min(limits::AI_REDACT_CHARS_CEILING)
     }
