@@ -110,7 +110,12 @@ async fn ac_p6_t11_relay_only_opens_listed_names() -> R {
         client.write_all(b"suite").await?;
         assert_eq!((&back, seen.recv().await), (b"vu", Some(b"suite".to_vec())), "{host}");
     }
+    // Une demande tout juste au plafond est encore lue : c'est son nom qui la fait refuser.
+    let mut longest = "CONNECT autre.example.org:443 HTTP/1.1\r\nx: ".to_owned();
+    longest.push_str(&"a".repeat(limits::AI_RELAY_HEAD_MAX_BYTES - longest.len() - 4));
+    longest.push_str("\r\n\r\n");
     for (request, status) in [
+        (longest, "403"),
         (connect("autre.example.org"), "403"),
         (connect("ia.example.org.pirate.example"), "403"),
         (connect("127.0.0.1"), "400"),
@@ -139,7 +144,10 @@ async fn ac_p6_t11_relay_checks_the_name_inside_tls() -> R {
     let piece = |first: &[u8]| [&[22, 3, 1, 0x10, 0][..], first, &vec![0; 4_096 - first.len()]].concat();
     let endless = [piece(&[1, 0, 0xff, 0]), piece(&[]), piece(&[]), piece(&[]), piece(&[])].concat();
     assert_eq!(read_hello(&endless), Hello::Partial);
-    for start in [hello("autre.example.org")?, hello("9.9.9.9")?, b"GET / HTTP/1.1\r\n\r\n".to_vec(), endless] {
+    // Tout juste au plafond, puis plus rien : refusé tout de suite, sans attendre la suite.
+    let full = endless.iter().copied().take(limits::AI_RELAY_HELLO_MAX_BYTES).collect();
+    let page = b"GET / HTTP/1.1\r\n\r\n".to_vec();
+    for start in [hello("autre.example.org")?, hello("9.9.9.9")?, page, endless, full] {
         let (mut client, answer) = ask(relay, &connect("api.openai.com")).await?;
         assert_eq!(answer, OPENED);
         let _ = client.write_all(&start).await;
@@ -238,4 +246,19 @@ fn ac_p6_t11_relay_list_is_closed() {
     for refused in ["*", "*.example.org", "interne", "10.0.0.5", "https://ia.example.org", ""] {
         assert_eq!(Allowed::with(&[refused.to_owned()]), Err(ListError::Name), "{refused}");
     }
+}
+
+/// Le programme s'arrête en échec, avec la raison, quand il ne peut pas démarrer.
+#[test]
+fn ac_p6_t11_relay_program_refuses_to_start_wrongly() -> Result<(), Box<dyn std::error::Error>> {
+    for (args, said) in [
+        (&[][..], "adresse d'écoute absente"),
+        (&["127.0.0.1:0", "127.0.0.1"][..], "un nom ajouté est invalide"),
+        (&["pas une adresse"][..], "démarrage impossible"),
+    ] {
+        let done = std::process::Command::new(env!("CARGO_BIN_EXE_relay")).args(args).output()?;
+        let error = String::from_utf8(done.stderr)?;
+        assert!(done.status.code() == Some(1) && error.contains(said), "{args:?} : {:?}, {error}", done.status);
+    }
+    Ok(())
 }

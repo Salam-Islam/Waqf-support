@@ -237,3 +237,12 @@ fn ac_p1_t7_pdf_without_a_usable_page_is_corrupt() {
         assert_eq!(copy(&content), Err(RenderError::Corrupt), "{name}");
     }
 }
+
+/// La taille est bornée avant toute lecture ; un fichier juste à la limite est lu (ici illisible, donc refusé pour cela).
+#[test]
+fn ac_p1_t7_copy_size_limit_is_exact() {
+    let mut content = vec![0_u8; limits::MAX_RAW_EMAIL_BYTES];
+    assert_eq!(render_image(&content, FileKind::Png).err(), Some(RenderError::Corrupt));
+    content.push(0);
+    assert_eq!(render_image(&content, FileKind::Png).err(), Some(RenderError::TooLarge));
+}

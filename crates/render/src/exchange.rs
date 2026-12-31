@@ -107,10 +107,25 @@ fn answered(dir: &Path, id: &str) -> bool {
     ["png", "err"].iter().any(|e| dir.join(format!("{id}.{e}")).exists())
 }
 
-/// Au démarrage : toute requête restée en cours est une image illisible. Les fichiers temporaires sont supprimés
-/// d'abord (ils libèrent la place). Une entrée qui résiste (dossier plein, nom piégé) est supprimée et journalisée
+/// Demande d'arrêt (P2-T53). Premier processus de son conteneur, le service ne reçoit pas SIGTERM : sans elle, un cluster
+/// attendrait le délai d'arrêt entier (5 min) à chaque mise à jour, site coupé.
+const STOP: &str = "stop";
+
+/// Demande au service qui lit ce dossier de s'arrêter après la requête en cours.
+pub fn ask_stop(dir: &Path) -> Result<(), ExchangeError> {
+    fs::File::create(dir.join(STOP))?;
+    Ok(())
+}
+
+pub fn stop_asked(dir: &Path) -> bool {
+    dir.join(STOP).exists()
+}
+
+/// Au démarrage : une demande d'arrêt déjà servie est oubliée ; toute requête restée en cours est une image illisible.
+/// Les fichiers temporaires sont supprimés d'abord (ils libèrent la place). Une entrée qui résiste (dossier plein, nom piégé) est supprimée et journalisée
 /// sans arrêter le service : un redémarrage ne doit jamais boucler sur le même état.
 pub fn recover(dir: &Path) -> Result<(), ExchangeError> {
+    discard(&dir.join(STOP));
     for id in entries(dir, "tmp")? {
         discard(&dir.join(format!("{id}.tmp")));
     }
