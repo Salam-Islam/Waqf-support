@@ -318,6 +318,49 @@ async fn ac_p2_t53_restore_failure_keeps_the_service() -> TestResult {
     service("journal rompu")
 }
 
+/// Une sauvegarde chargée puis abandonnée garde même les personnes effacées depuis : elle ne reste pas (audit du 31 déc.).
+#[tokio::test]
+async fn ac_p2_t53_restore_abandoned_load_is_removed() -> TestResult {
+    let db = Database::start("abandon")?;
+    db.migrate().await?;
+    let night = db.night()?;
+    let late = ["env", "WAQF_LOADED_SECONDS=0", "bash", "/etc/waqf/restore.sh"];
+    for step in ["apply", "expire"] {
+        db.restore(&["load", &night])?;
+        db.restore(&[step])?;
+        assert_eq!(db.state()?, "chargee", "{step} : le temps de répondre");
+        db.ok(&["sleep", "1.1"])?;
+        db.ok(&[&late[..], &[step]].concat())?;
+        assert_eq!((db.state()?.as_str(), db.bases()?.as_str()), ("aucune", "waqf"), "{step}");
+    }
+    // Sans attendre un redémarrage : le conteneur des sauvegardes la retire.
+    db.restore(&["load", &night])?;
+    db.ok(&["sleep", "1.1"])?;
+    let watch = "WAQF_LOADED_SECONDS=0 WAQF_APP_PORT=1 timeout 5 bash /etc/waqf/backup.sh watch || true";
+    db.ok(&["bash", "-c", watch])?;
+    assert_eq!((db.state()?.as_str(), db.bases()?.as_str()), ("aucune", "waqf"));
+    Ok(())
+}
+
+/// Après une annulation, la dernière sauvegarde est celle de la base remise, même si une autre a été faite pendant l'essai.
+#[tokio::test]
+async fn ac_p2_t53_restore_undo_leaves_the_right_latest_backup() -> TestResult {
+    let db = Database::start("annule")?;
+    db.migrate().await?;
+    let night = db.night()?;
+    db.audit()?;
+    for step in [&["load", night.as_str()][..], &["want", &night], &["apply"]] {
+        db.restore(step)?;
+    }
+    db.audit()?;
+    db.ok(&["sh", "-c", "sleep 1.1; bash /etc/waqf/backup.sh now"])?;
+    db.restore(&["undo", &night])?;
+    db.ok(&["sleep", "1.1"])?;
+    db.restore(&["apply"])?;
+    db.restore(&["check"])?;
+    Ok(())
+}
+
 /// Disque de la base perdu : la base est neuve, sans aucun rôle des migrations, et l'application attend.
 #[tokio::test]
 async fn ac_p2_t53_restore_on_a_new_disk() -> TestResult {
@@ -521,7 +564,7 @@ case "$*" in
   undo\ *) if [ "$state" = essai ]; then echo annulee; else echo aucune; fi > "$BOX/state" ;;
   confirm) echo retenue > "$BOX/state"; [ -z "${CUT_CONFIRM:-}" ] || exit 1 ;;
   held) printf '%s' "${HELD:-}" ;;
-  passwords) printf '%s\n' ${NEEDED:-} ;;
+  passwords) [ -z "${CUT_PASSWORDS:-}" ] || exit 1; printf '%s\n' ${NEEDED:-} ;;
   esac ;;
 'exec waqf-0 -c backup -- bash /etc/waqf/backup.sh kept waqf_restauration') printf '%s' "${KEPT:-}" ;;
 'exec -i waqf-0 -c backup -- bash /etc/waqf/restore.sh receive '* | 'exec -i waqf-0 -c files -- bash /etc/waqf/files.sh '*)
@@ -612,6 +655,16 @@ impl Drop for Cluster {
 
 const NIGHT: &str = "waqf-20270102T031700Z.dump";
 const YES: &str = "support.example.org\n";
+
+/// Coupée entre le chargement et la demande d'échange, la commande oublie la sauvegarde chargée.
+#[test]
+fn ac_p2_t53_restore_command_forgets_an_interrupted_load() -> TestResult {
+    let cluster = Cluster::new("coupure", "aucune")?;
+    let said = cluster.run(&["support", NIGHT], "", &[("CUT_PASSWORDS", "1")])?;
+    assert!(said.code != Some(0) && said.text.contains("mots de passe des boîtes illisibles"), "{}", said.text);
+    assert_eq!(cluster.state()?, "aucune", "{}", said.calls);
+    Ok(())
+}
 
 #[test]
 fn ac_p2_t53_restore_command_asks_then_restores() -> TestResult {
