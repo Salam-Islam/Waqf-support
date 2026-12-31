@@ -35,6 +35,44 @@ impl fmt::Display for Release {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("liste des versions illisible, ou sans la version publiée")]
+pub struct ListError;
+
+/// Ce que dit la vérification d'un cluster (P2-T53e) : « publiee 1.2.3 », puis la liste des versions (`docs/VERSIONS.md`). Rend la version
+/// publiée si elle est plus récente que celle en service, et dit si l'une de celles qui les séparent corrige une faille ; même lecture
+/// que `update.sh` sur une machine. Rien ne s'installe seul dans un cluster : toujours à la main.
+pub fn read_list(text: &str, running: Option<Release>) -> Result<Option<Waiting>, ListError> {
+    let (first, list) = text.split_once('\n').ok_or(ListError)?;
+    let published = first.strip_prefix("publiee ").ok_or(ListError)?;
+    let published = Release::parse(published).map_err(|_| ListError)?;
+    let (mut listed, mut between, mut content) = (false, false, Content::Ordinary);
+    for line in list.lines() {
+        if let Some(release) = title(line) {
+            listed |= release == published;
+            between = release <= published && running.is_none_or(|running| release > running);
+        } else if between && fixes_a_flaw(line) {
+            content = Content::Security;
+        }
+    }
+    if !listed {
+        return Err(ListError);
+    }
+    let newer = running.is_none_or(|running| published > running);
+    Ok(newer.then_some(Waiting { release: published, content, install: Install::ByHand }))
+}
+
+/// « ## 1.2.3 (30 décembre 2026) ».
+fn title(line: &str) -> Option<Release> {
+    let (number, date) = line.strip_prefix("## ")?.split_once(" (")?;
+    date.strip_suffix(')').filter(|date| !date.is_empty())?;
+    Release::parse(number).ok()
+}
+
+fn fixes_a_flaw(line: &str) -> bool {
+    line.strip_prefix("- **Sécurité** : oui").is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+}
+
 /// Ce que le serveur fait d'une version plus récente.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum UpdateMode {
@@ -59,6 +97,15 @@ impl UpdateMode {
             Self::Tell => "tell",
             Self::Security => "security",
             Self::Every => "every",
+        }
+    }
+
+    /// Ce choix là où rien ne s'installe seul (un cluster, P2-T53e) : une copie venue d'une machine peut en porter un autre.
+    #[must_use]
+    pub fn without_install(self) -> Self {
+        match self {
+            Self::Frozen => Self::Frozen,
+            Self::Tell | Self::Security | Self::Every => Self::Tell,
         }
     }
 

@@ -47,6 +47,18 @@ fn app(pool: &PgPool, running: &str) -> R<Router> {
     Ok(web::router_with_options(settings()?, pool.clone(), clock, options)?)
 }
 
+/// La même, dans un cluster, avec les versions d'une copie du dépôt.
+fn in_cluster(pool: &PgPool, running: &str) -> R<Router> {
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let options = web::Options {
+        version: Version::parse(running)?,
+        cluster: Some(web::Cluster::new("support", "waqf-secrets")?),
+        source: web::Source::parse("ghcr.io/autre-asso/support")?,
+        ..web::Options::default()
+    };
+    Ok(web::router_with_options(settings()?, pool.clone(), clock, options)?)
+}
+
 /// Session complète d'un compte de ce rôle, ouverte à NOW.
 async fn account(pool: &PgPool, role: &str, seed: u8) -> R<String> {
     sqlx::query(
@@ -240,5 +252,55 @@ async fn ac_p2_t52_waiting_version_shown() -> R {
         let (_, html) = get(&app(&pool, running)?, PAGE, &owner).await?;
         assert_eq!(html.contains(r#"id="en-attente""#), waits, "{running} : {html}");
     }
+    Ok(())
+}
+
+/// P2-T53e : dans un cluster, la page prévient et mène au guide ; elle ne propose ni commande de machine, ni installation automatique.
+#[tokio::test]
+async fn ac_p2_t53_updates_page_in_a_cluster() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let owner = account(&pool, "owner", 1).await?;
+    let app = in_cluster(&pool, "0.9.0")?;
+    // Choix venu d'une machine, par une copie : il vaut « prévenir ».
+    sqlx::query("UPDATE service_settings SET updates_mode = 'every', updates_hour = 5").execute(&pool).await?;
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    assert!(
+        html.contains("Rien ne s’y installe seul") && html.contains("éteinte dans les réglages du chart"),
+        "{html}"
+    );
+    assert!(html.contains(r#"value="tell" required checked"#) && html.contains(r#"value="frozen" required"#), "{html}");
+    assert!(!html.contains(r#"value="every""#) && !html.contains(r#"value="security""#), "{html}");
+    assert!(html.contains(r#"<input type="hidden" name="updates_hour" value="5">"#), "{html}");
+    assert_eq!(html.matches(r#"name="updates_hour""#).count(), 1, "{html}");
+    let (_, home) = get(&app, "/admin?q=mises", &owner).await?;
+    assert!(home.contains("Prévenir seulement"), "{home}");
+    sqlx::query(
+        "UPDATE service_settings SET updates_checked_at = to_timestamp($1::bigint / 1000000), updates_found = '0.10.0',
+           updates_security = true, updates_by_hand = true",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    for lang in ["fr", "en", "ar"] {
+        let (_, html) = get(&app, PAGE, &format!("{owner}; __Host-waqf-lang={lang}")).await?;
+        for link in ["releases/tag/v0.10.0", "blob/v0.10.0/docs/KUBERNETES.md"] {
+            assert!(html.contains(&format!(r#"href="https://github.com/autre-asso/support/{link}""#)), "{html}");
+        }
+        assert!(!html.contains("update.sh") && !html.contains(">updates-") && !html.contains("salam-islam"), "{html}");
+    }
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    assert!(html.contains("Elle corrige une faille") && !html.contains("Elle ne s’installera pas seule"), "{html}");
+
+    let confirm = |mode: &str| format!("{CONFIRM}?updates_mode={mode}&updates_hour=5");
+    for mode in ["every", "security"] {
+        assert_eq!(get(&app, &confirm(mode), &owner).await?.0, StatusCode::UNPROCESSABLE_ENTITY, "{mode}");
+        key(&pool).await?;
+        assert_eq!(save(&app, &owner, (0, mode, "5"), true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{mode}");
+    }
+    assert!(get(&app, &confirm("tell"), &owner).await?.1.contains("Aucun changement"));
+    let (_, html) = get(&app, &confirm("frozen"), &owner).await?;
+    assert!(html.contains("<td>Garder la version actuelle</td>") && !html.contains("<td>05:00</td>"), "{html}");
+    assert_eq!(save(&app, &owner, (0, "frozen", "5"), true).await?, StatusCode::NO_CONTENT);
+    assert_eq!(stored(&pool).await?, (1, "frozen".to_owned(), 5));
     Ok(())
 }

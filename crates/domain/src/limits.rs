@@ -1316,6 +1316,10 @@ pub const TIME_ZONE_MAX_BYTES: usize = 64;
 pub const RELEASE_PART_MAX_DIGITS: usize = 6;
 /// Une vérification des mises à jour a lieu chaque jour : plus ancienne, l'écran dit que la minuterie du serveur s'est arrêtée (P2-T52b).
 pub const UPDATE_CHECK_LATE_AFTER: Duration = Duration::from_hours(50);
+/// Dans un cluster (P2-T53e), regard au fichier que dépose la vérification quotidienne, et sa taille : la liste (1 Mio, comme
+/// `update.sh`) et sa première ligne.
+pub const UPDATE_LIST_INTERVAL: Duration = Duration::from_mins(10);
+pub const UPDATE_LIST_MAX_BYTES: u64 = 1024 * 1024 + 64;
 /// Rappel de relecture des articles (P4-T5, F-KB-3) : tant qu'il en reste à relire (délai réglé,
 /// `service_settings::Reminders`), chaque administrateur est prévenu au plus une fois par période de 30 jours.
 pub const KB_REVIEW_REMINDER_EVERY: Duration = Duration::from_hours(30 * 24);
