@@ -7,6 +7,7 @@ pub mod agents;
 pub mod ai_runs;
 pub mod ai_sandbox;
 pub mod ai_service;
+pub mod ai_topics;
 pub mod anonymise;
 pub mod antivirus;
 pub mod article_feedback;

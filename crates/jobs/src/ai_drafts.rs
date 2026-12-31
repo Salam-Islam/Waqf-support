@@ -61,8 +61,8 @@ enum Failed {
     Handoff(HandoffReason),
     #[error("fiches illisibles : {0}")]
     Sources(#[from] SourcesError),
-    #[error("liens permis illisibles : {0}")]
-    Links(#[from] store::bot::BotStoreError),
+    #[error("réglages de l'IA illisibles : {0}")]
+    Settings(#[from] store::bot::BotStoreError),
     #[error("lecture des fiches interrompue")]
     Reading(#[from] tokio::task::JoinError),
     #[error(transparent)]
@@ -264,8 +264,10 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let question = draft::screen(profile, message, known)?;
         let summary = self.summary(profile, now, since).await?;
         let allowed = store::links::in_force(&mut *self.pool.acquire().await?, &self.allowed).await?;
+        let (topics, _) = store::ai_topics::load(&mut *self.pool.acquire().await?).await?;
         let client = Watched(&self.client, trail);
-        let material = Material { profile, summary: &summary, lang, allowed: &allowed, reasoning: Reasoning::Off };
+        let (allowed, topics) = (&allowed, &topics);
+        let material = Material { profile, summary: &summary, lang, allowed, topics, reasoning: Reasoning::Off };
         trail.note(|seen| {
             seen.masked = Some(question.masked().text().to_owned());
             seen.question_cut = question.cut_short();
@@ -380,6 +382,7 @@ fn reason(failed: &Failed) -> Reason {
         | Failed::Handoff(HandoffReason::Religious) => Reason::Religious,
         Failed::NoDraft(NoDraft::Reserved(Reserved::MosqueAccount) | NoDraft::Blocked(Blocked::MosqueAccount))
         | Failed::Handoff(HandoffReason::Sensitive) => Reason::MosqueAccount,
+        Failed::NoDraft(NoDraft::Reserved(Reserved::Topic) | NoDraft::Blocked(Blocked::Topic)) => Reason::Topic,
         Failed::NoDraft(NoDraft::Context(ContextError::NoSource)) | Failed::Handoff(HandoffReason::NotCovered) => {
             Reason::NotCovered
         }
@@ -393,7 +396,7 @@ fn reason(failed: &Failed) -> Reason {
         ) => Reason::Refused,
         Failed::NoDraft(NoDraft::Model(_))
         | Failed::Sources(_)
-        | Failed::Links(_)
+        | Failed::Settings(_)
         | Failed::Reading(_)
         | Failed::Rng(_) => Reason::Unavailable,
     }
@@ -426,13 +429,15 @@ mod tests {
     /// Chaque façon de ne pas donner de brouillon dit à l'agent la raison qui l'aide.
     #[test]
     fn ac_p6_t5_every_failure_has_a_reason() {
-        let cases: [(Failed, Reason); 21] = [
+        let cases: [(Failed, Reason); 23] = [
             (NoDraft::Reserved(Reserved::PrayerTime).into(), Reason::PrayerTime),
             (NoDraft::Reserved(Reserved::Religious).into(), Reason::Religious),
             (NoDraft::Blocked(Blocked::Religious).into(), Reason::Religious),
             (Failed::Handoff(HandoffReason::Religious), Reason::Religious),
             (NoDraft::Reserved(Reserved::MosqueAccount).into(), Reason::MosqueAccount),
             (NoDraft::Blocked(Blocked::MosqueAccount).into(), Reason::MosqueAccount),
+            (NoDraft::Reserved(Reserved::Topic).into(), Reason::Topic),
+            (NoDraft::Blocked(Blocked::Topic).into(), Reason::Topic),
             (Failed::Handoff(HandoffReason::Sensitive), Reason::MosqueAccount),
             (NoDraft::Context(ContextError::NoSource).into(), Reason::NotCovered),
             (Failed::Handoff(HandoffReason::NotCovered), Reason::NotCovered),

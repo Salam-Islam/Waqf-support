@@ -1,4 +1,4 @@
-//! Contrat de sortie du modèle et ses vérifications V1 à V12 (AI §4, P6-T5). Pur : ni réseau, ni base, ni horloge.
+//! Contrat de sortie du modèle et ses vérifications V1 à V13 (AI §4, P6-T5). Pur : ni réseau, ni base, ni horloge.
 //!
 //! Le modèle rend un JSON strict ; ce module en fait une [`Outcome`] seulement si toutes les vérifications passent, sinon
 //! un [`Blocked`] qui dit laquelle a échoué, sans contenu. Un brouillon accepté reste une proposition à l'agent.
@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use domain::ai_topics::Topics;
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::richtext::{Inline, authored_line};
 use domain::search::normalize;
@@ -46,6 +47,8 @@ pub enum Blocked {
     UnknownTag,
     #[error("V12 : action annoncée au nom de l'équipe")]
     Promise,
+    #[error("V13 : sujet réservé par l'organisation")]
+    Topic,
 }
 
 impl Blocked {
@@ -65,6 +68,7 @@ impl Blocked {
             Self::LowConfidence => 10,
             Self::UnknownTag => 11,
             Self::Promise => 12,
+            Self::Topic => 13,
         }
     }
 }
@@ -137,6 +141,7 @@ pub struct Asked<'a> {
     pub question: &'a Redacted,
     pub sources: &'a [SentSource],
     pub allowed: &'a AllowedLinks,
+    pub topics: &'a Topics,
 }
 
 struct Citation {
@@ -241,7 +246,7 @@ fn cited(citations: &[Citation], sources: &[SentSource]) -> Result<(Vec<SourceId
     Ok((ids, times))
 }
 
-/// V4 à V9, V11 et V12, sur le texte encore masqué ; rend le texte avec les valeurs du contact.
+/// V4 à V9 et V11 à V13, sur le texte encore masqué ; rend le texte avec les valeurs du contact.
 fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) -> Result<String, Blocked> {
     // V4 : les règles d'une réponse écrite par l'équipe (liens nommés vers la liste blanche seulement, aucun signe
     // invisible, ni adresse ni long numéro). Un repère d'adresse web remettrait celle du contact : refusé aussi.
@@ -264,6 +269,10 @@ fn checked(asked: &Asked<'_>, language: Locale, text: &str, times: &[String]) ->
     }
     if guard::mosque_account(text) || guard::mosque_account(shown) {
         return Err(Blocked::MosqueAccount);
+    }
+    // Sans les repères : `[FEMME_1]` n'est pas un mot de la réponse.
+    if guard::on_topic(&guard::words(shown), asked.topics) {
+        return Err(Blocked::Topic);
     }
     if guard::promises(shown) {
         return Err(Blocked::Promise);

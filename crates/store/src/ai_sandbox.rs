@@ -87,7 +87,7 @@ pub struct Card {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tried {
     pub outcome: Result<(Proposal, String), Reason>,
-    /// Numéro de la vérification qui a refusé la réponse (V1 à V12, AI §4).
+    /// Numéro de la vérification qui a refusé la réponse (V1 à V13, AI §4).
     pub failed_check: Option<u8>,
     /// La question telle que le modèle la lit, une fois préparée : il peut ne pas avoir été appelé (aucune fiche).
     pub masked: Option<String>,

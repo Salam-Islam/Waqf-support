@@ -1,9 +1,10 @@
-//! Gardes de l'IA (AI §4, V5 à V7 et V12) : heures, avis religieux, compte de mosquée, action promise. Pures, à base de
+//! Gardes de l'IA (AI §4, V5 à V7, V12 et V13) : heures, avis religieux, compte de mosquée, action promise, sujets de l'organisation. Pures, à base de
 //! listes, en français, anglais et arabe. Dans le doute elles bloquent : un humain répond, rien n'est perdu.
 //!
 //! Elles servent deux fois : sur la question masquée, avant tout appel au modèle ([`question`]), puis sur le texte rendu
 //! ([`crate::verify`]).
 
+use domain::ai_topics::{Topic, Topics};
 use domain::response::fold;
 use domain::search::normalize;
 
@@ -17,6 +18,9 @@ pub enum Reserved {
     /// Compte ou propriété d'une mosquée (F-SENSITIVE-3).
     #[error("compte de mosquée")]
     MosqueAccount,
+    /// Ajouté par l'organisation (P6-T10) : s'ajoute aux autres, qui ne s'éteignent pas.
+    #[error("sujet réservé par l'organisation")]
+    Topic,
 }
 
 const PRAYERS: &str = "fajr fadjr sobh subh shuruq chourouk dhuhr dohr duhr zuhr dhohr asr maghrib icha isha jumua joumoua jumuah \
@@ -250,6 +254,52 @@ fn promise_at(list: &[&str], at: usize) -> bool {
         "سوف" => next.starts_with(['ن', 'ا']),
         _ => listed(ARABIC_DEEDS, word) || listed(ARABIC_DEEDS, bare),
     }
+}
+
+/// Mots en « s » qui ne sont le pluriel de rien : « une fois » ne parle pas de « foi ».
+const NOT_PLURALS: &str = "fois mais sans dans nous vous plus tous puis moins vers cours this has was";
+
+/// Le mot, et son singulier s'il a l'air d'un pluriel (français, anglais, arabe).
+fn singulars(word: &str) -> Vec<&str> {
+    let mut forms = vec![word];
+    if listed(NOT_PLURALS, word) {
+        return forms;
+    }
+    let kept = |end: &str, least: usize| word.strip_suffix(end).filter(|rest| rest.chars().count() >= least);
+    forms.extend(kept("s", 3));
+    // « taxes », « branches » ; « cadeaux ».
+    forms.extend(kept("es", 3).filter(|rest| ["x", "z", "ch", "sh", "ss"].iter().any(|end| rest.ends_with(end))));
+    forms.extend(kept("x", 4).filter(|rest| rest.ends_with('u')));
+    forms.extend(["ات", "ه"].iter().filter_map(|end| kept(end, 3)));
+    forms
+}
+
+/// Un mot du texte, avec ou sans particule arabe.
+fn heard_as(word: &str) -> Vec<&str> {
+    let bare = |prefix: &&str| word.strip_prefix(*prefix).filter(|rest| rest.chars().count() >= 3);
+    let forms = ["وبال", "فبال"].iter().chain(&ARABIC_PREFIXES).filter_map(bare);
+    std::iter::once(word).chain(forms).flat_map(singulars).collect()
+}
+
+/// V13 : le texte (rendu par [`words`]) touche un sujet réservé par l'organisation. Mot à mot, une expression aussi, au singulier
+/// comme au pluriel.
+pub(crate) fn on_topic(words: &str, topics: &Topics) -> bool {
+    if topics.all().is_empty() {
+        return false;
+    }
+    // « I don't » : le « don » anglais n'en est pas un.
+    let words = words.replace(" don t ", " ");
+    let heard: Vec<Vec<&str>> = words.split_whitespace().map(heard_as).collect();
+    topics.all().iter().flat_map(Topic::words).any(|one| {
+        let one = self::words(one);
+        // « الزكاة » réserve aussi « زكاة » ; « إلغاء » garde son « ال », qui n'est pas un article.
+        let article =
+            |word| Some(word).into_iter().chain(str::strip_prefix(word, "ال").filter(|w| w.chars().count() >= 3));
+        let asked: Vec<Vec<&str>> =
+            one.split_whitespace().map(|word| article(word).flat_map(singulars).collect()).collect();
+        let same = |(heard, asked): (&Vec<&str>, &Vec<&str>)| heard.iter().any(|form| asked.contains(form));
+        heard.windows(asked.len().max(1)).any(|near| near.iter().zip(&asked).all(same))
+    })
 }
 
 /// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Texte

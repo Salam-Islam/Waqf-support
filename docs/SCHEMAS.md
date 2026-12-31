@@ -874,6 +874,7 @@ erDiagram
     uuid id PK
     text scope
     boolean official
+    boolean after_action
     uuid owner_id FK
     text source_lang
     timestamptz archived_at
@@ -951,6 +952,8 @@ erDiagram
     boolean ai_on
     int ai_calls_a_day
     int ai_fresh_days
+    bigint ai_topics_version
+    text[] ai_topics
     bigint signed_in_version
     int signed_in_idle_hours
     int signed_in_max_days

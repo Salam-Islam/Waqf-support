@@ -250,6 +250,21 @@ async fn ac_p1_t12_response_manage_owner_and_scope() -> R<()> {
     assert_eq!((scope.as_str(), official), ("public", true));
     let html = get(&app, &page, &editor).await?.1;
     assert!(html.contains(r#"value="public" checked"#) && html.contains(r#"name="official" checked"#), "{html}");
+    // « Après action » : marquée, dite en tête de page, puis démarquée avec la portée suivante.
+    assert!(!html.contains(r#"name="after_action" checked"#), "{html}");
+    let after = form(&[("action", "scope"), ("scope", "public"), ("official", "on"), ("after_action", "on")]);
+    assert_eq!(post(&app, &target, &next, &after, true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, &target, &editor, &after, true).await?.0, StatusCode::OK);
+    let html = get(&app, &page, &editor).await?.1;
+    assert!(html.contains(r#"name="after_action" checked"#), "{html}");
+    assert!(html.contains(r#"<span class="mark mark-status">Après action</span>"#), "{html}");
+    // Une page ouverte avant la marque, renvoyée telle quelle, la laisse ; la décocher la retire.
+    assert_eq!(post(&app, &target, &editor, &public, true).await?.0, StatusCode::OK);
+    let html = get(&app, &page, &editor).await?.1;
+    assert!(html.contains(r#"name="after_action_seen" value="on""#), "{html}");
+    let off = form(&[("action", "scope"), ("scope", "public"), ("official", "on"), ("after_action_seen", "on")]);
+    assert_eq!(post(&app, &target, &editor, &off, true).await?.0, StatusCode::OK);
+    assert!(!get(&app, &page, &editor).await?.1.contains("after_action_seen"));
     // Devenue publique, le responsable lui-même ne l'archive plus ; décocher « officielle » repasse par le rédacteur.
     assert_eq!(post(&app, &target, &next, &manage("archive"), true).await?.0, StatusCode::FORBIDDEN);
     let agents = form(&[("action", "scope"), ("scope", "agents")]);
@@ -264,7 +279,15 @@ async fn ac_p1_t12_response_manage_owner_and_scope() -> R<()> {
     assert!(html.contains("restaurez-la"), "{html}");
     assert_eq!(
         actions(&pool, &id).await?,
-        ["response.owner_changed", "response.scope_changed", "response.scope_changed", "response.archived"]
+        [
+            "response.owner_changed",
+            "response.scope_changed",
+            "response.scope_changed",
+            "response.scope_changed",
+            "response.scope_changed",
+            "response.scope_changed",
+            "response.archived"
+        ]
     );
     Ok(())
 }
