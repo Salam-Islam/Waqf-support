@@ -5,6 +5,7 @@
 # Un pod ne sait pas arrêter un seul de ses conteneurs : l'échange se fait donc au démarrage du pod, avant l'application (`apply`).
 #   list                 une ligne par sauvegarde, de la plus récente à la plus ancienne
 #   state                où en est la restauration (aucune, chargee, voulue, essai, annulee ou retenue) et sa sauvegarde
+#   receive <nom> <empreinte>  range un fichier de sauvegarde venu d'ailleurs, lu sur l'entrée standard (restore.sh --from)
 #   load <nom>.dump      charge et vérifie, sans rien changer au service
 #   want <nom>.dump      demande l'échange, fait au prochain démarrage du pod s'il a lieu dans l'heure
 #   undo <nom>.dump      demande la remise de la base d'avant, de même ; rien à remettre : oublie la sauvegarde chargée
@@ -14,6 +15,7 @@
 #   check                exercice : dernière sauvegarde rejouée dans une base jetable (chaque semaine, par backup.sh watch)
 # L'état est écrit en commentaire de la base qu'il décrit : il change avec elle, dans la même transaction, et la suit si elle est remise.
 set -euo pipefail
+shopt -s extglob
 umask 077
 
 readonly DIR=${WAQF_BACKUPS:-/backups/waqf}
@@ -30,6 +32,10 @@ readonly WANTED_SECONDS=${WAQF_WANTED_SECONDS:-3600} # au-delà, une demande que
 readonly RESULT=$DIR/restore-check.last
 readonly HEADS=$DIR/audit-heads.log
 readonly KEEP_HEADS=60
+readonly DAMAGED=$DIR/files-damaged.log
+readonly DESK=${WAQF_DESK:-/desk} # échange avec le conteneur `files` (files.sh), qui seul lit les fichiers des emails
+readonly DESK_SECONDS=${WAQF_DESK_SECONDS:-1800}
+readonly RECHECK_SECONDS=${WAQF_RECHECK_SECONDS:-60}
 readonly HEAD_RE='^[0-9]+ [0-9a-f]{64}$'
 readonly CHAIN="SELECT coalesce(audit.verify_chain()::text, 'intact')"
 readonly HEAD="SELECT seq || ' ' || encode(hash, 'hex') FROM audit.audit_log ORDER BY seq DESC LIMIT 1"
@@ -98,6 +104,20 @@ hush() {
 one_at_a_time() {
 	exec 9>"$DIR/.restore.lock"
 	flock --nonblock 9 || die "une restauration ou un exercice est déjà en cours"
+}
+
+# receive <nom> <empreinte> : rangé seulement s'il est arrivé entier. Un nom déjà pris par un autre contenu n'est jamais remplacé.
+receive() {
+	local name=$1 part=$DIR/.recu sum
+	[[ $name =~ ^$NAME$ || ${name%.roles.sql}.dump =~ ^$NAME$ ]] || die "nom de sauvegarde inattendu : $name"
+	one_at_a_time
+	trap 'rm -f -- "$DIR/.recu"' EXIT
+	cat >"$part" || die "$name pas écrit : place libre sur le disque « backups » ? (persistence.backups.size)"
+	sum=$(sha256sum <"$part")
+	[[ ${sum%% *} == "$2" ]] || die "$name arrivé incomplet"
+	[[ ! -e $DIR/$name ]] || cmp -s "$part" "$DIR/$name" || die "une autre sauvegarde s'appelle déjà $name dans ce cluster ; rien n'a été changé"
+	sync "$part"
+	mv "$part" "$DIR/$name"
 }
 
 load() {
@@ -247,8 +267,28 @@ release() {
 	[[ $state != retenue ]] || sql postgres <<<"COMMENT ON DATABASE waqf IS NULL"
 }
 
-# Mêmes contrôles de la base que deploy/stack/restore-check.sh (comparés par un test). Pas les fichiers des emails : ce conteneur ne peut
-# pas les lire, et ils ne sont pas dans la sauvegarde (docs/KUBERNETES.md).
+# read_files <empreintes> : les fait relire par le conteneur `files`. Réponse dans `answer` ; sa dernière ligne dit que tout a été vu.
+read_files() {
+	local waited=0
+	rm -f "$DESK/answer" "$DESK/ask"
+	printf '%s\n' "$1" >"$DESK/.ask" && chmod 640 "$DESK/.ask" && mv "$DESK/.ask" "$DESK/ask" || die "dossier d'échange $DESK inutilisable"
+	until [[ -e $DESK/answer ]]; do
+		((waited < DESK_SECONDS)) || die "le conteneur « files » ne répond pas (voir son journal)"
+		sleep 1
+		waited=$((waited + 1))
+	done
+	answer=$(<"$DESK/answer")
+	[[ ${answer##*$'\n'} =~ ^fin\ ([0-9]+)\ ([0-9]+)$ && ${BASH_REMATCH[1]} == "$(wc -l <<<"$1")" ]] || die "lecture des fichiers interrompue"
+}
+# still_used <empreintes> : celles que la base en service garde encore.
+still_used() {
+	local now
+	now=$(bash "$HERE/backup.sh" kept waqf) || return 1
+	grep -xF -f <(printf '%s\n' "$1") <<<"$now" || [[ $? -eq 1 ]]
+}
+
+# Mêmes contrôles que deploy/stack/restore-check.sh (requêtes comparées par un test) : la base, puis les fichiers des emails sur leur
+# disque. Ils ne sont pas dans la sauvegarde : c'est leur présence et leur contenu qui sont vérifiés, pas leur copie hors du cluster.
 finish_check() {
 	local code=$?
 	drop "$SCRATCH" >/dev/null 2>&1 || true
@@ -260,6 +300,7 @@ finish_check() {
 }
 check() {
 	local latest taken size migrations chain head missing expected accounts passkeys lost line kept=()
+	local files total=0 readable=0 answer bad used="" damaged=""
 	one_at_a_time
 	read_state
 	# Le relevé des lignes d'audit est encore celui de la base d'avant : l'exercice crierait à tort.
@@ -319,6 +360,7 @@ UNION ALL SELECT 'p ' || encode(credential_id, 'hex') FROM public.agent_passkeys
 		} | sql "$SCRATCH") || die "comparaison des comptes en échec"
 		[[ $lost == 0 ]] || die "$lost compte(s) ou clé(s) d'accès en service absent(s) de la sauvegarde $latest"
 	fi
+	files=$(bash "$HERE/backup.sh" kept "$SCRATCH") || die "liste des fichiers attendus illisible"
 	drop "$SCRATCH" || die "base jetable impossible à supprimer"
 	head=$(sql waqf <<<"$HEAD") || die "tête de la chaîne en service illisible"
 	if [[ -n $head ]]; then
@@ -328,7 +370,32 @@ UNION ALL SELECT 'p ' || encode(credential_id, 'hex') FROM public.agent_passkeys
 		} >"$HEADS.tmp"
 		mv "$HEADS.tmp" "$HEADS"
 	fi
-	verdict="$latest migrations=$migrations têtes=${#kept[@]} comptes=$accounts clés=$passkeys"
+
+	# En dernier, et sans tenir le verrou : une lecture peut durer un quart d'heure, une restauration ne doit pas l'attendre.
+	exec 9>&-
+	if [[ -n $files ]]; then
+		total=$(wc -l <<<"$files")
+		# Tirés au hasard, sauf ceux déjà trouvés abîmés, relus d'abord : sinon le tirage suivant les raterait, et l'exercice redirait OK.
+		read_files "$({
+			[[ ! -s $DAMAGED ]] || grep -xF -f "$DAMAGED" <<<"$files" || true
+			grep -vxF -f <(cat "$DAMAGED" 2>/dev/null || true) <<<"$files" | shuf || true
+		})"
+		readable=${answer##* }
+		bad=$(sed '$d' <<<"$answer")
+		! grep -qvE '^((absent|altere) [0-9a-f]{64})?$' <<<"$bad" || die "lecture des fichiers : réponse illisible"
+		if [[ -n $bad ]]; then
+			# Demandé après la lecture, puis une seconde fois : un fichier purgé ou effacé entre-temps n'est pas une perte.
+			used=$(still_used "${bad//@(absent|altere) /}") || die "recherche des fichiers manquants en échec"
+			if [[ -n $used ]]; then
+				sleep "$RECHECK_SECONDS"
+				used=$(still_used "$used") || die "recherche des fichiers manquants en échec"
+			fi
+			[[ -z $used ]] || damaged=$(sed -n 's/^altere //p' <<<"$bad" | grep -xF -f <(printf '%s\n' "$used")) || true
+		fi
+	fi
+	printf '%s' "${damaged:+$damaged$'\n'}" >"$DAMAGED"
+	[[ -z $used ]] || die "$(wc -l <<<"$used") fichier(s) encore attendu(s) par la base, absent(s) du disque ou abîmé(s), dont : $(head -n 5 <<<"$used" | cut -c 1-12 | tr '\n' ' ')"
+	verdict="$latest migrations=$migrations têtes=${#kept[@]} comptes=$accounts clés=$passkeys fichiers=$total lus=$readable"
 	echo "exercice de restauration réussi : $verdict"
 }
 
@@ -350,6 +417,7 @@ state:1)
 	read_state
 	echo "$state $dump"
 	;;
+receive:3) receive "$2" "$3" ;;
 load:2 | want:2 | undo:2) "$1" "$2" ;;
 apply:1 | confirm:1 | release:1 | check:1) "$1" ;;
 held:1) held_boxes ;;

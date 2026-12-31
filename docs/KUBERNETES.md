@@ -3,7 +3,7 @@
 Pour une organisation qui a **déjà** un cluster et quelqu'un pour l'entretenir. Sinon, une simple machine ([`INSTALLER.md`](INSTALLER.md))
 est plus simple et tout aussi solide : l'outil tourne en un seul exemplaire, un cluster n'y ajoute aucune haute disponibilité.
 
-> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière, restauration, copie hors du cluster (vers un serveur S3 de test). **Pas encore essayé** sur
+> Essayé dans un cluster k3s 1.34 d'un seul nœud : installation, mise à jour, version cassée, retour arrière, restauration, copie hors du cluster (vers un serveur S3 de test), et sa remise en service dans un second cluster, vide. **Pas encore essayé** sur
 > AWS (EKS), Azure (AKS) ou Google (GKE), ni avec une vraie boîte mail, ni derrière une vraie entrée HTTPS.
 
 ## Ce que le chart installe
@@ -226,8 +226,8 @@ au plus : le chart l'évite de son mieux, le sûr est de supprimer d'abord le jo
 SELinux (Bottlerocket, RHEL), partager un disque entre deux pods n'a pas été essayé. L'outil de chiffrement (`age`) est téléchargé une fois
 chez GitHub et comparé à son empreinte avant chaque usage ; sans accès à GitHub, donner votre adresse dans `offsite.ageUrl`.
 
-**Restaurer depuis cette copie** : `offsite-open.sh` la rouvre sur votre ordinateur, et `waqf restore --from` la remet en service sur une
-**machine** ([`INSTALLER.md`](INSTALLER.md)) ; y vérifier ensuite l'envoi de chaque boîte, si une restauration le tenait coupé. La remettre dans un cluster neuf en une commande n'existe pas encore.
+**Restaurer depuis cette copie** : « Cluster perdu » ci-dessous. Elle se remet aussi en service sur une simple machine (`waqf restore --from`,
+[`INSTALLER.md`](INSTALLER.md)) ; y vérifier ensuite l'envoi de chaque boîte, si une restauration le tenait coupé.
 
 ### Restaurer
 
@@ -259,12 +259,38 @@ Les personnes effacées depuis la sauvegarde le sont de nouveau au démarrage. L
 
 **Disque de la base perdu** (« base vide alors que des sauvegardes existent ») : la même commande marche, même si l'application n'a jamais
 démarré sur le disque neuf. La version de la sauvegarde n'est alors pas comparée : installez d'abord la même version, ou une plus récente.
-**Disque des sauvegardes perdu aussi** : revenir d'abord à vos instantanés.
+**Disque des sauvegardes perdu aussi** : suivre « Cluster perdu », ou revenir à vos instantanés.
+
+### Cluster perdu : repartir de la copie, dans un cluster neuf
+
+Il faut la clé **privée** de la copie, une clé d'accès de **lecture** au stockage, et les secrets que vous aviez gardés à part. Au plus un jour de demandes est perdu.
+
+1. **Éteindre l'ancien cluster** s'il existe encore : deux applications relèveraient les mêmes boîtes.
+2. **Télécharger et ouvrir la copie** sur votre ordinateur : [`OPERATIONS.md`](OPERATIONS.md) §3, « Relire la copie », étapes 1 et 2. Le dossier
+   obtenu est en clair.
+3. **Remettre les secrets de l'ancien cluster** dans l'espace de noms du nouveau, à la place de `create-secrets.sh` :
+   `kubectl -n support apply -f <votre copie de waqf-secrets>`. S'ils sont perdus, ou si l'ancien serveur était une machine : lancer
+   `create-secrets.sh`, puis ranger ceux que vous avez (`reply_key`, `ip_hash_key`, `mailbox-support`, `mailbox-send`), un par fichier, dans
+   `secrets/` du dossier ouvert ; la commande de l'étape 5 les enregistre.
+4. **Installer** comme la première fois, avec le **même domaine** (sinon les clés d'accès de l'équipe ne marchent plus) et la même version ou une
+   plus récente. Sans le réglage `offsite` pour l'instant, et sans demander le lien du premier compte.
+5. **Restaurer**, en une commande :
+
+   ```sh
+   bash deploy/helm/restore.sh support --from <dossier ouvert>
+   ```
+
+   Elle demande si la copie vient de vous, l'envoie, la vérifie, puis demande l'adresse du site. Les fichiers des emails partent ensuite, chacun
+   comparé à son empreinte. Connexion coupée : relancer la même commande, seuls les fichiers qui manquent repartent. La suite est celle d'une
+   restauration ordinaire : base d'avant et secrets d'avant remis si l'application ne démarre pas, aucune réponse ne part avant `--resume`.
+6. **Supprimer le dossier ouvert**, puis remettre `offsite` (et sa clé : `create-secrets.sh support --offsite`) et relancer `helm upgrade`.
+
+Le disque `files` doit tenir tous les fichiers des emails, plus 2 Gio. Une personne effacée **après** la nuit choisie reviendrait : voir « Relire la copie », étape 3.
 
 ### Exercice de restauration
 
 Une fois par semaine, le conteneur `backup` rejoue la dernière sauvegarde de nuit dans une base jetable, sans toucher au service. Il contrôle
-le schéma, le journal d'audit, les comptes et les clés d'accès. Un échec se réessaie le lendemain. Le résultat (`OK …` ou `ECHEC …`), et
+le schéma, le journal d'audit, les comptes et les clés d'accès, puis les fichiers des emails : tous présents, et 2 000 relus en entier, tirés au hasard. Un échec se réessaie le lendemain. Le résultat (`OK …` ou `ECHEC …`), et
 l'exercice à la demande :
 
 ```sh
@@ -272,8 +298,8 @@ kubectl -n support exec waqf-0 -c backup -- cat /backups/waqf/restore-check.last
 bash deploy/helm/restore.sh support --check
 ```
 
-Rien ne prévient tout seul d'un échec : branchez la première commande sur votre surveillance. À la différence d'une machine, l'exercice ne
-relit **pas** les fichiers des emails. Il demande une place libre de trois fois la taille de la base sur son disque.
+Rien ne prévient tout seul d'un échec : branchez la première commande sur votre surveillance. Les fichiers relus sont ceux du disque en
+service, pas leur copie hors du cluster. L'exercice demande une place libre de trois fois la taille de la base sur son disque.
 
 `helm uninstall` garde les trois disques et les secrets. Pour tout effacer, il faut supprimer les `PersistentVolumeClaim` à la main.
 

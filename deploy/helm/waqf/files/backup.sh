@@ -7,6 +7,7 @@
 #   backup.sh before-restore   avant qu'une restauration remplace la base (restore.sh)
 #   backup.sh watch            une par jour, après $WAQF_BACKUP_HOUR (UTC) ; un échec se réessaie, sans jamais arrêter le pod. Une fois
 #                              par semaine, l'exercice de restauration (restore.sh check) ; en échec, réessayé chaque jour
+#   backup.sh kept <base>      empreintes des fichiers que cette base garde (restore.sh)
 #   backup.sh check            échoue si la dernière a plus de 36 h ; copie hors du cluster réglée : elle aussi
 # Attention : ces fichiers sont dans le même cluster, et les pièces jointes n'y sont pas (docs/KUBERNETES.md).
 # Copie hors du cluster (WAQF_OFFSITE=true, P2-T53b2) : le pod qui l'envoie ne joint pas la base. `watch` lui ouvre en lecture la dernière
@@ -103,6 +104,9 @@ due() {
 # L'application écoute : ses migrations sont finies, une sauvegarde ne les gêne pas (ce conteneur démarre avant elles).
 app_up() { (exec 3<>"/dev/tcp/127.0.0.1/${WAQF_APP_PORT:-8080}") 2>/dev/null; }
 
+# kept <base> : empreintes des fichiers qu'elle garde.
+kept() { psql -d "$1" -v ON_ERROR_STOP=1 -tAX <<<"SELECT encode(blob_sha256, 'hex') FROM ($KEPT) k ORDER BY 1"; }
+
 # answer : ce que la copie hors du cluster demande. Rien n'est écrit dans `offsite/`, le seul dossier où l'autre pod peut écrire.
 answer() {
 	local latest state
@@ -143,11 +147,16 @@ check)
 		die "aucune copie hors du cluster réussie depuis 36 h"
 	exit 0
 	;;
-now | before-change | before-restore | watch) ;;
-*) die "usage : backup.sh now | before-change | before-restore | watch | check" ;;
+now | before-change | before-restore | watch | kept) ;;
+*) die "usage : backup.sh now | before-change | before-restore | watch | kept <base> | check" ;;
 esac
 PGPASSWORD=$(<"$SECRET")
 export PGPASSWORD
+
+if [[ $1 == kept ]]; then
+	kept "${2:?base exigée}"
+	exit
+fi
 
 # Une à la fois : deux sauvegardes écriraient le même fichier.
 [[ $1 == watch ]] || exec 9>"$DIR/.lock"
