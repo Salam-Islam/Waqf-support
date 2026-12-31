@@ -259,6 +259,12 @@ held_boxes() {
 	sql waqf -v held="$held" <<<"SELECT address FROM public.mailboxes WHERE send_mode = 'parallel' AND address = ANY (string_to_array(:'held', E'\n')) ORDER BY address"
 }
 
+# needed_passwords : noms des mots de passe exigés par les boîtes en service de la base chargée. `to_jsonb` : une vieille sauvegarde peut ne
+# pas avoir la seconde colonne.
+needed_passwords() {
+	sql "$LOADED" <<<"SELECT DISTINCT ref FROM public.mailboxes m, unnest(ARRAY[m.secret_ref, to_jsonb(m) ->> 'smtp_secret_ref']) AS ref WHERE m.enabled AND ref IS NOT NULL ORDER BY ref"
+}
+
 release() {
 	local left
 	left=$(held_boxes) || die "boîtes illisibles"
@@ -428,5 +434,6 @@ receive:3) receive "$2" "$3" ;;
 load:2 | want:2 | undo:2) "$1" "$2" ;;
 apply:1 | confirm:1 | release:1 | check:1) "$1" ;;
 held:1) held_boxes ;;
+passwords:1) needed_passwords ;;
 *) die "usage : voir l'en-tête de ce fichier" ;;
 esac

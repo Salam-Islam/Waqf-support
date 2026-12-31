@@ -164,6 +164,17 @@ struct Config {
     /// Relais vers les services d'IA extérieurs (P6-T11, ADR 0031), `http://nom:port`. Absent : aucun n'est joignable, même pour un test.
     #[serde(default)]
     ai_relay: Option<String>,
+    /// Le cluster où tourne l'application (P2-T53d), écrit par le chart : `{ namespace = "…", secret = "…" }`. Change les commandes
+    /// montrées à l'écran ; absent, celles d'une simple machine.
+    #[serde(default)]
+    cluster: Option<ClusterConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClusterConfig {
+    namespace: String,
+    secret: String,
 }
 
 /// La table `[ai]` : sur cette machine ou dans la pile seulement, sans clé (un modèle externe : P6-T9c2).
@@ -1966,6 +1977,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         auto_close = config.auto_close,
         "délais d'auto-résolution et d'auto-clôture (valeurs de départ, sauf réglage dans l'application)"
     );
+    let cluster = config.cluster.as_ref().map(|c| web::Cluster::new(&c.namespace, &c.secret)).transpose();
+    let cluster = cluster.context("cluster")?;
     let retention = retention(&config)?;
     match retention {
         Some(set) => tracing::info!(
@@ -2198,6 +2211,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version: running_version(&std::env::var("WAQF_VERSION").unwrap_or_default()),
         mail_secrets: credentials_dir(),
+        cluster,
     };
     let app = web::router_with_tasks(settings, pool, clock, Arc::new(health), shared, options)?;
     let listen = config.listen;

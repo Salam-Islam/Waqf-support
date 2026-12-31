@@ -3,7 +3,7 @@
 #   restore.sh <espace de noms>                  montre les sauvegardes, demande laquelle ; reprend une restauration coupée
 #   restore.sh <espace de noms> <nom>.dump       celle-là
 #   restore.sh <espace de noms> --from <dossier> cluster neuf : copie ouverte par deploy/stack/offsite-open.sh (backups/ et blobs/), et dans
-#                                                secrets/, si on les a gardés à part, reply_key, ip_hash_key, mailbox-support, mailbox-send
+#                                                secrets/, si on les a gardés à part, reply_key, ip_hash_key et mailboxes/
 #   restore.sh <espace de noms> --resume         rallume l'envoi après une restauration, une fois les demandes relues
 #   restore.sh <espace de noms> --check          lance tout de suite l'exercice de restauration, sans toucher au service
 # La sauvegarde est chargée et vérifiée pendant que l'application tourne. Ensuite seulement le pod redémarre : la base en service est
@@ -23,7 +23,9 @@ readonly START_SECONDS=${WAQF_START_SECONDS:-120}      # l'application répond, 
 readonly MAX_RESTARTS=3
 readonly REACH_TRIES=20
 readonly SEND_TRIES=5
-readonly CARRIED=(reply_key ip_hash_key mailbox-support mailbox-send)
+readonly CARRIED=(reply_key ip_hash_key)
+# Mot de passe d'une boîte : même forme de nom que dans l'application (SecretName).
+readonly MAILBOX='^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'
 
 die() {
 	echo "restore.sh : $*" >&2
@@ -88,34 +90,70 @@ send_files() {
 	done
 }
 
-# Secrets d'un ancien serveur. Ceux d'ici sont gardés à côté (`<nom>-avant`) jusqu'à la fin : une restauration annulée les remet.
-# Aucune valeur n'est affichée ni passée en argument.
-value() { kube get secret "$secret" -o "jsonpath={.data.$1}"; }
-patch() { [[ -z $1 ]] || printf '{"data":{%s}}' "${1#,}" | kube patch secret "$secret" --type merge --patch-file /dev/stdin >/dev/null; }
+# Secrets d'un ancien serveur : deux clés dans $secret, les mots de passe des boîtes dans $secret-mailboxes. Ceux d'ici sont gardés à côté
+# (`avant.<nom>`) jusqu'à la fin : une restauration annulée les remet. Aucune valeur n'est affichée ni passée en argument.
+# value <Secret> <nom> : en base64 ; vide s'il n'existe pas.
+value() { kube get secret "$1" -o "go-template={{with .data}}{{with index . \"$2\"}}{{.}}{{end}}{{end}}"; }
+patch() { [[ -z $2 ]] || printf '{"data":{%s}}' "${2#,}" | kube patch secret "$1" --type merge --patch-file /dev/stdin >/dev/null; }
+# box_file <nom> : le fichier de ce mot de passe dans la copie. Sur une machine, deux boîtes peuvent l'avoir encore hors de mailboxes/.
+box_file() {
+	if [[ -s $from/secrets/mailboxes/$1 ]]; then echo "$from/secrets/mailboxes/$1"; elif [[ -s $from/secrets/$1 ]]; then echo "$from/secrets/$1"; fi
+}
 bring_secrets() {
-	local name new now change=""
+	local name file new now change="" found
 	for name in "${CARRIED[@]}"; do
 		[[ -s $from/secrets/$name ]] || continue
-		new=$(base64 <"$from/secrets/$name" | tr -d '\n') && now=$(value "$name") || return 1
-		[[ $new == "$now" ]] || change+=",\"$name\":\"$new\",\"$name-avant\":\"$now\""
+		new=$(base64 <"$from/secrets/$name" | tr -d '\n') && now=$(value "$secret" "$name") || return 1
+		[[ $new == "$now" ]] || change+=",\"$name\":\"$new\",\"avant.$name\":\"$now\""
 	done
-	patch "$change"
+	patch "$secret" "$change" || return 1
+	change=""
+	[[ -n $passwords ]] || return 0
+	found=$(kube get secret "$secret-mailboxes" --ignore-not-found -o name) || return 1
+	[[ -n $found ]] || kube create secret generic "$secret-mailboxes" >/dev/null || return 1
+	for name in $passwords; do
+		file=$(box_file "$name")
+		new=$(base64 <"$file" | tr -d '\n') && now=$(value "$secret-mailboxes" "$name") || return 1
+		[[ $new == "$now" ]] || change+=",\"$name\":\"$new\",\"avant.$name\":\"$now\""
+	done
+	patch "$secret-mailboxes" "$change"
+}
+# lacking_passwords : ceux que la base chargée exige et que ni le cluster ni la copie n'ont. L'application ne démarre pas sans eux.
+lacking_passwords() {
+	local needed name there now
+	needed=$(inside passwords) && there=$(kube get secret "$secret-mailboxes" --ignore-not-found -o name) || return 1
+	for name in $needed; do
+		[[ $name =~ $MAILBOX ]] || continue
+		[[ -z $from || -z $(box_file "$name") ]] || continue
+		if [[ -n $there ]]; then
+			now=$(value "$secret-mailboxes" "$name") || return 1
+			[[ -z $now ]] || continue
+		fi
+		echo "$name"
+	done
 }
 # settle_secrets <back|forget> : remet ceux d'avant, ou les oublie. `settled` : quelque chose a changé.
 settle_secrets() {
-	local name keys old change=""
+	local each found kept old change
 	settled=0
-	keys=$(kube get secret "$secret" -o 'go-template={{range $key, $value := .data}}{{$key}} {{end}}') || return 1
-	for name in "${CARRIED[@]}"; do
-		[[ " $keys" == *" $name-avant "* ]] || continue
-		if [[ $1 == back ]]; then
-			old=$(value "$name-avant") || return 1
-			change+=",\"$name\":\"$old\""
-		fi
-		change+=",\"$name-avant\":null"
+	for each in "$secret" "$secret-mailboxes"; do
+		found=$(kube get secret "$each" --ignore-not-found -o name) || return 1
+		[[ -n $found || $each == "$secret" ]] || continue
+		found=$(kube get secret "$each" -o 'go-template={{range $key, $value := .data}}{{$key}} {{end}}') || return 1
+		change=""
+		for kept in $found; do
+			[[ $kept == avant.* ]] || continue
+			if [[ $1 == back ]]; then
+				old=$(value "$each" "$kept") || return 1
+				# Vide : il n'existait pas ici. Une clé, elle, reste, vide : un pod qui la monte ne démarrerait plus.
+				if [[ -z $old && $each != "$secret" ]]; then old=null; else old="\"$old\""; fi
+				change+=",\"${kept#avant.}\":$old"
+			fi
+			change+=",\"$kept\":null"
+		done
+		[[ -z $change ]] || settled=1
+		patch "$each" "$change" || return 1
 	done
-	[[ -z $change ]] || settled=1
-	patch "$change"
 }
 # seen : « <uid> <prêt ?> <préparé ?> <redémarrages des étapes de préparation…> » du pod ; vide s'il n'existe pas.
 seen() {
@@ -149,7 +187,7 @@ wait_ready() {
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-from=""
+from="" passwords=""
 if [[ ${2:-} == --from ]]; then
 	[[ $# -eq 3 ]] || usage
 	from=$(cd "$3" 2>/dev/null && pwd) || die "dossier introuvable : $3"
@@ -167,6 +205,7 @@ if [[ -n $from ]]; then
 	odd=$(find "$from/blobs/sha256" ! -type d ! -name .DS_Store) || die "$from/blobs illisible"
 	odd=$(grep -vE '/[0-9a-f]{64}$' <<<"$odd" || true)
 	[[ -z $odd && -z $(find "$from/blobs/sha256" -type l) ]] || die "$from/blobs contient autre chose que des fichiers d'emails"
+	passwords=$(find "$from/secrets" "$from/secrets/mailboxes" -maxdepth 1 -type f -name 'mailbox-*' -size +0 2>/dev/null | sed 's|.*/||' | grep -E "$MAILBOX" | sort -u || true)
 	find "$from/blobs/sha256" -type f ! -name .DS_Store | sed 's|.*/||' | LC_ALL=C sort -u >"$tmp/copied" || die "liste des fichiers pas écrite (place libre sur cet ordinateur ?)"
 fi
 where() { # remplit `state` et `current`
@@ -253,7 +292,9 @@ aucune | chargee | retenue)
 	list=$(inside list) || die "sauvegardes illisibles"
 	[[ -n $list ]] || die "aucune sauvegarde sur le disque « backups »"
 	if [[ -z $dump ]]; then
-		mapfile -t found <<<"$list"
+		# Sans `mapfile`, absent du bash de macOS.
+		found=()
+		while IFS= read -r name; do found+=("$name"); done <<<"$list"
 		echo "Sauvegardes, de la plus récente à la plus ancienne :"
 		for ((n = 0; n < ${#found[@]} && n < LISTED; n++)); do echo "  $((n + 1)). ${found[n]#* }"; done
 		read -r -p "Laquelle ? (son numéro) " answer || answer=""
@@ -262,6 +303,10 @@ aucune | chargee | retenue)
 	fi
 	echo "Chargement et vérification, à côté de la base en service…"
 	summary=$(inside load "$dump") || die "sauvegarde refusée (raison plus haut)"
+	lacking=$(lacking_passwords) || die "mots de passe des boîtes illisibles ; rien n'a été changé"
+	for name in $lacking; do
+		summary+=$'\n'"ATTENTION : mot de passe « $name » absent, l'application ne démarrera pas sur cette base. S'arrêter ici et le poser : create-secrets.sh $NAMESPACE --mailbox $name"
+	done
 	if [[ -n $from ]]; then
 		kube exec "$POD" -c backup -- bash /etc/waqf/backup.sh kept waqf_restauration </dev/null | LC_ALL=C sort -u >"$tmp/kept" || die "fichiers attendus illisibles ; rien n'a été changé"
 		gone=$(LC_ALL=C comm -23 "$tmp/kept" "$tmp/copied" | wc -l | tr -d ' ')
@@ -287,6 +332,7 @@ TXT
 		fi
 		if ! bring_secrets; then
 			inside undo "$dump" || true
+			settle_secrets back || true
 			die "secrets pas enregistrés ; relancer cette commande"
 		fi
 	fi
@@ -312,9 +358,6 @@ RESTAURÉ : la base est celle de $restored.
 Avant de rallumer l'envoi : ouvrir le site, relire les dernières demandes et refaire les réponses qui manquent. Le bot public s'est
 peut-être arrêté : le relancer depuis sa page. Puis : restore.sh $NAMESPACE --resume
 TXT
-		mounts=$(kube get statefulset "$NAME" -o 'jsonpath={.spec.template.spec.containers[?(@.name=="app")].volumeMounts[*].subPath}') || mounts=""
-		[[ -z $from || ! -s $from/secrets/mailbox-send || " $mounts " == *" mailbox-send "* ]] ||
-			echo "Avant --resume : mettre « mailboxSendSecret: true » dans vos réglages et relancer helm upgrade (envoi par un fournisseur séparé)."
 		[[ -z $from ]] || echo "Supprimer $from : cette copie est en clair."
 		exit 0
 	fi

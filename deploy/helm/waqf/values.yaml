@@ -11,10 +11,9 @@ image:
   # Secrets d'accès au registre, tant que l'image est privée : [{ name: waqf-registry }]
   pullSecrets: []
 
-# Secret créé par deploy/helm/create-secrets.sh, dans le même espace de noms.
+# Secret créé par deploy/helm/create-secrets.sh, dans le même espace de noms. Les mots de passe des boîtes mail sont à part, dans
+# `<ce nom>-mailboxes`, créé par le même script avec `--mailbox`.
 secretName: waqf-secrets
-# `true` si ce Secret contient aussi `mailbox-send` (fournisseur d'envoi séparé, OPERATIONS §2).
-mailboxSendSecret: false
 
 # Préfixe des numéros de demande : 1 à 5 lettres majuscules.
 conversationPrefix: WS

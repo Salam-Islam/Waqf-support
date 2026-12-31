@@ -197,6 +197,10 @@ async fn ac_p2_t53_restore_swaps_at_start_and_holds_replies() -> TestResult {
     let said = db.restore(&["load", &night])?;
     assert!(said.contains("0 demande(s)") && said.contains(" UTC"), "{said}");
     assert_eq!((db.contacts()?.as_str(), db.sending()?.as_str()), ("avant depuis", "live"), "le service continue");
+    assert_eq!(db.restore(&["passwords"])?, "mailbox-support");
+    db.sql("waqf_restauration", "UPDATE mailboxes SET enabled = false")?;
+    assert_eq!(db.restore(&["passwords"])?, "", "une boîte éteinte n'exige rien");
+    db.sql("waqf_restauration", "UPDATE mailboxes SET enabled = true")?;
     // Un pod qui redémarre sans demande ne change rien.
     db.restore(&["apply"])?;
     assert_eq!((db.contacts()?.as_str(), db.state()?.as_str()), ("avant depuis", "chargee"));
@@ -517,6 +521,7 @@ case "$*" in
   undo\ *) if [ "$state" = essai ]; then echo annulee; else echo aucune; fi > "$BOX/state" ;;
   confirm) echo retenue > "$BOX/state"; [ -z "${CUT_CONFIRM:-}" ] || exit 1 ;;
   held) printf '%s' "${HELD:-}" ;;
+  passwords) printf '%s\n' ${NEEDED:-} ;;
   esac ;;
 'exec waqf-0 -c backup -- bash /etc/waqf/backup.sh kept waqf_restauration') printf '%s' "${KEPT:-}" ;;
 'exec -i waqf-0 -c backup -- bash /etc/waqf/restore.sh receive '* | 'exec -i waqf-0 -c files -- bash /etc/waqf/files.sh '*)
@@ -529,17 +534,19 @@ case "$*" in
   [ "$9" != receive ] || [ -z "${NO_FILES:-}" ] || [ "$5" != files ] || exit 1
   exec bash "$CHART/${8##*/}" "${@:9}" ;;
 'get statefulset waqf '*volumes*) echo waqf-secrets ;;
-'get statefulset waqf '*) echo 'reply_key ip_hash_key mailbox-support' ;;
-'get secret waqf-secrets -o go-template='*) ls "$BOX/secret" 2>/dev/null | tr '\n' ' ' ;;
-'get secret waqf-secrets -o jsonpath={.data.'*) key=${5#*.data.}; cat "$BOX/secret/${key%\}}" 2>/dev/null || true ;;
-'patch secret waqf-secrets '*)
-  mkdir -p "$BOX/secret"
-  grep -oE '"[a-z_-]+":("[^"]*"|null)' | while IFS=: read -r key value; do
+"get secret waqf-secrets"*' --ignore-not-found '*) [ ! -d "$BOX/${3/waqf-/}" ] || echo "secret/$3" ;;
+'get secret waqf-secrets'*'range $key'*) ls "$BOX/${3/waqf-/}" 2>/dev/null | tr '\n' ' ' ;;
+'get secret waqf-secrets'*) key=${5#*index . \"}; cat "$BOX/${3/waqf-/}/${key%%\"*}" 2>/dev/null || true ;;
+'create secret generic waqf-secrets-mailboxes') mkdir "$BOX/secrets-mailboxes" ;;
+'patch secret waqf-secrets'*)
+  [ -z "${NO_PATCH:-}" ] || [ "$3" = waqf-secrets ] || exit 1
+  grep -oE '"[a-z_.-]+":("[^"]*"|null)' | while IFS=: read -r key value; do
     key=${key//\"/}
-    if [ "$value" = null ]; then rm "$BOX/secret/$key"; else printf %s "${value//\"/}" > "$BOX/secret/$key"; fi
+    if [ "$value" = null ]; then rm "$BOX/${3/waqf-/}/$key"; else printf %s "${value//\"/}" > "$BOX/${3/waqf-/}/$key"; fi
   done ;;
 'delete pod waqf-0 '*)
-  [ ! -d "$BOX/secret" ] || { rm -rf "$BOX/read"; cp -r "$BOX/secret" "$BOX/read"; }
+  [ ! -d "$BOX/secrets" ] || { rm -rf "$BOX/read" "$BOX/read-mailboxes"; cp -r "$BOX/secrets" "$BOX/read"; }
+  [ ! -d "$BOX/secrets-mailboxes" ] || cp -r "$BOX/secrets-mailboxes" "$BOX/read-mailboxes"
   [ -z "${NO_DELETE:-}" ] || exit 1
   echo "uid-$RANDOM$RANDOM" > "$BOX/uid"
   case "$state" in voulue) echo "${APPLIED:-essai}" ;; annulee) echo aucune ;; *) echo "$state" ;; esac > "$BOX/state" ;;
@@ -731,11 +738,15 @@ fn opened(cluster: &Cluster) -> Result<PathBuf, Box<dyn Error>> {
     }
     fs::write(from.join("blobs/erasures.list"), "efface-1\nefface-2\n")?;
     fs::write(from.join("secrets/reply_key"), "ancien")?;
-    fs::write(from.join("secrets/mailbox-send"), "mot-de-passe")?;
-    fs::create_dir_all(cluster.0.join("secret"))?;
+    // Comme sur une machine : une boîte ajoutée depuis l'écran, et le premier fournisseur d'envoi, resté hors du dossier.
+    fs::create_dir_all(from.join("secrets/mailboxes"))?;
+    fs::write(from.join("secrets/mailboxes/mailbox-ventes.fr"), "mot-de-passe")?;
+    fs::write(from.join("secrets/mailbox-send"), "envoi")?;
+    fs::write(from.join("secrets/mailbox-support"), "")?;
+    fs::create_dir_all(cluster.0.join("secrets"))?;
     fs::create_dir_all(cluster.0.join("backups"))?;
-    fs::write(cluster.0.join("secret/reply_key"), "Y2xlLWQtaWNp")?; // cle-d-ici
-    fs::write(cluster.0.join("secret/superuser_password"), "eA==")?;
+    fs::write(cluster.0.join("secrets/reply_key"), "Y2xlLWQtaWNp")?; // cle-d-ici
+    fs::write(cluster.0.join("secrets/superuser_password"), "eA==")?;
     Ok(from)
 }
 
@@ -743,12 +754,13 @@ impl Cluster {
     /// Le Secret, ou ce que le dernier pod démarré en a lu.
     fn keys(&self, folder: &str) -> Result<String, Box<dyn Error>> {
         let mut found = Vec::new();
-        for entry in fs::read_dir(self.0.join(folder))? {
+        let boxes = self.0.join(format!("{folder}-mailboxes"));
+        for entry in fs::read_dir(self.0.join(folder))?
+            .chain(boxes.is_dir().then(|| fs::read_dir(boxes)).transpose()?.into_iter().flatten())
+        {
             let entry = entry?;
             found.push(format!("{}={}", entry.file_name().to_string_lossy(), fs::read_to_string(entry.path())?));
         }
-        // Un secret qui n'existait pas revient vide, sans disparaître : un pod qui le monte ne démarrerait plus.
-        found.retain(|line| line != "mailbox-send=");
         found.sort();
         Ok(found.join(" "))
     }
@@ -764,7 +776,8 @@ impl Cluster {
 
 const TRUSTED: &str = "oui\nsupport.example.org\n";
 const HERE_BEFORE: &str = "reply_key=Y2xlLWQtaWNp superuser_password=eA==";
-const BROUGHT: &str = "mailbox-send=bW90LWRlLXBhc3Nl reply_key=YW5jaWVu superuser_password=eA==";
+const BROUGHT: &str =
+    "mailbox-send=ZW52b2k= mailbox-ventes.fr=bW90LWRlLXBhc3Nl reply_key=YW5jaWVu superuser_password=eA==";
 
 /// Cluster neuf : la copie hors du cluster y arrive en une commande, fichiers et secrets compris, même si l'envoi est coupé.
 #[test]
@@ -781,16 +794,16 @@ fn ac_p2_t53_restore_from_a_copy_brings_files_and_secrets() -> TestResult {
     let said = cluster.run(&["support", "--from", &path], TRUSTED, &[])?;
     assert_eq!(said.code, Some(0), "{}", said.text);
     assert!(said.text.contains("RESTAURÉ") && said.text.contains("secrets/ip_hash_key absent"), "{}", said.text);
-    assert!(said.text.contains("mailboxSendSecret: true") && said.text.contains("en clair"), "{}", said.text);
+    assert!(said.text.contains("en clair"), "{}", said.text);
     assert!(said.text.matches("à envoyer").count() >= 2, "envoi coupé puis repris : {}", said.text);
     assert_eq!((cluster.emails(), cluster.state()?.as_str()), (4, "retenue"));
     assert_eq!(fs::read_to_string(cluster.0.join("files/blobs/erasures.list"))?, "efface-1\nefface-2\n");
     assert_eq!(fs::read_to_string(cluster.0.join("backups").join(NIGHT))?, "PGDMP");
     assert!(cluster.0.join("backups").join(NIGHT.replace(".dump", ".roles.sql")).is_file());
-    assert_eq!(cluster.keys("secret")?, BROUGHT, "les anciens ne sont gardés que le temps de la restauration");
+    assert_eq!(cluster.keys("secrets")?, BROUGHT, "les anciens ne sont gardés que le temps de la restauration");
     let (sent, want) = (said.calls.rfind("files.sh erasures"), said.calls.find("restore.sh want"));
     assert!(sent.is_some() && sent < want, "les fichiers arrivent avant l'échange : {}", said.calls);
-    for secret in ["cle-d", "Y2xl", "mot-de-passe", "bW90"] {
+    for secret in ["cle-d", "Y2xl", "mot-de-passe", "bW90", "ZW52"] {
         assert!(!said.calls.contains(secret) && !said.text.contains(secret), "{secret}");
     }
     Ok(())
@@ -809,10 +822,11 @@ fn ac_p2_t53_restore_from_a_copy_changes_nothing_on_failure() -> TestResult {
         (TRUSTED, vec![("NO_FILES", "1")], "pas tous envoyés"),
         (TRUSTED, vec![("CUT_WANT", "1")], "rien n'a été changé"),
         (TRUSTED, vec![("NO_DELETE", "1")], "rien n'a été changé"),
+        (TRUSTED, vec![("NO_PATCH", "1")], "secrets pas enregistrés"),
     ] {
         let said = cluster.run(&["support", "--from", &path], answer, &env)?;
         assert!(said.code == Some(1) && said.text.contains(expected), "{answer:?} {env:?} : {}", said.text);
-        assert_eq!((cluster.state()?.as_str(), cluster.keys("secret")?.as_str()), ("aucune", HERE_BEFORE), "{env:?}");
+        assert_eq!((cluster.state()?.as_str(), cluster.keys("secrets")?.as_str()), ("aucune", HERE_BEFORE), "{env:?}");
         assert!(answer != "non\n" || !said.calls.contains("receive"), "rien n'est envoyé avant le premier « oui »");
     }
     // L'application ne démarre pas, ou le pod abandonne : elle repart avec les secrets d'avant.
@@ -820,19 +834,26 @@ fn ac_p2_t53_restore_from_a_copy_changes_nothing_on_failure() -> TestResult {
         let said = cluster.run(&["support", "--from", &path], TRUSTED, &env)?;
         assert!(said.code == Some(1) && !said.text.contains("RESTAURÉ"), "{}", said.text);
         assert_eq!((cluster.state()?.as_str(), said.calls.matches("delete pod").count()), ("aucune", 2), "{env:?}");
-        assert_eq!(cluster.keys("secret")?, HERE_BEFORE, "{env:?}");
-        assert_eq!(cluster.keys("read")?, cluster.keys("secret")?, "lus par le dernier pod");
+        assert_eq!(cluster.keys("secrets")?, HERE_BEFORE, "{env:?}");
+        assert_eq!(cluster.keys("read")?, cluster.keys("secrets")?, "lus par le dernier pod");
     }
     // Poste arrêté plus tôt, secrets de l'ancien serveur peut-être déjà lus par le pod : il repart avec ceux d'ici avant toute question.
-    fs::write(cluster.0.join("secret/reply_key"), "autre")?;
-    fs::write(cluster.0.join("secret/reply_key-avant"), "Y2xlLWQtaWNp")?;
+    fs::write(cluster.0.join("secrets/reply_key"), "autre")?;
+    fs::write(cluster.0.join("secrets/avant.reply_key"), "Y2xlLWQtaWNp")?;
     let said = cluster.run(&["support", "--from", &path], "non\n", &[])?;
     assert_eq!((said.code, said.calls.matches("delete pod").count()), (Some(1), 1), "{}", said.text);
-    assert_eq!((cluster.keys("secret")?.as_str(), cluster.keys("read")?.as_str()), (HERE_BEFORE, HERE_BEFORE));
+    assert_eq!((cluster.keys("secrets")?.as_str(), cluster.keys("read")?.as_str()), (HERE_BEFORE, HERE_BEFORE));
     // Copie incomplète : dit avant la dernière question.
     let kept = format!("{}\n{}\n", sha("un")?, sha("perdu")?);
     let said = cluster.run(&["support", "--from", &path], "oui\nnon\n", &[("KEPT", &kept)])?;
     assert!(said.text.contains("ATTENTION : 1 fichier(s) d'emails attendus"), "{}", said.text);
+    // Un mot de passe que rien n'apporte : dit avant la dernière question, avec la commande. Celui de la copie ne manque pas.
+    let needed = [("NEEDED", "mailbox-perdue mailbox-ici mailbox-ventes.fr")];
+    fs::create_dir_all(cluster.0.join("secrets-mailboxes"))?;
+    fs::write(cluster.0.join("secrets-mailboxes/mailbox-ici"), "eA==")?;
+    let said = cluster.run(&["support", "--from", &path], "oui\nnon\n", &needed)?;
+    assert!(said.text.contains("« mailbox-perdue » absent") && said.text.contains("--mailbox mailbox-perdue"));
+    assert_eq!(said.text.matches("absent, l'application").count(), 1, "{}", said.text);
     // Ordinateur plein : une liste mal écrite n'est pas une liste vide.
     let bad = cluster.0.join("bad");
     fs::create_dir_all(&bad)?;
