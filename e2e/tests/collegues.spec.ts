@@ -232,6 +232,25 @@ test("ac_p5_t12_right_withdrawn_seen_on_the_page_e2e", async ({ browser }) => {
   }
 });
 
+// Au milieu d'un texte, la page ne se relit pas : elle dit pourquoi ce texte ne pourra pas être gardé, avant de quitter le champ.
+test("ac_p5_t18_typing_without_the_right_or_session_is_told_e2e", async ({ browser }) => {
+  const { page } = await open(browser, 0);
+  await page.locator("#bloc-2").click();
+  const text = field(page, 2);
+  const session = createHash("sha256").update(people[0].token).digest("hex");
+  try {
+    sql(`UPDATE agents SET role = 'viewer' WHERE id = '${people[0].id}';`);
+    await text.fill("Un texte en cours.");
+    await expect(page.locator("#etat")).toHaveText("Vous ne pouvez plus modifier ce bot. Copiez votre texte, puis rechargez la page.", { timeout: 15_000 });
+    await expect(text).toHaveValue("Un texte en cours.");
+    sql(`UPDATE agents SET role = 'admin' WHERE id = '${people[0].id}'; UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE id_hash = decode('${session}', 'hex');`);
+    await expect(page.locator("#etat")).toHaveText("Votre session est finie. Reconnectez-vous dans un autre onglet avant de continuer.", { timeout: 15_000 });
+    await expect(text).toHaveValue("Un texte en cours.");
+  } finally {
+    sql(`UPDATE agents SET role = 'admin' WHERE id = '${people[0].id}'; UPDATE sessions SET expires_at = now() + interval '1 day' WHERE id_hash = decode('${session}', 'hex');`);
+  }
+});
+
 test("ac_p5_t12_followed_without_the_live_stream_e2e", async ({ browser }) => {
   // Deux attentes réelles : un battement (10 s), puis l'oubli de sa place (environ 20 s en tout, 30 s permises d'office).
   test.setTimeout(60_000);

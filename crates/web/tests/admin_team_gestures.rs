@@ -292,6 +292,9 @@ async fn ac_p5_t14_team_extras_from_page() -> R<()> {
     let html = get(&app, &page, &admin).await?.1;
     assert!(html.contains(r#"id="team-extras""#) && html.contains(r#"value="bot_publish""#), "{html}");
     assert!(!html.contains(r#"value="bot_edit" checked"#), "{html}");
+    // Le droit exigé se dit, et se coche avec l'autre (`waqf-passkey.js`).
+    assert!(html.contains(r#"value="bot_publish" data-needs="bot_edit">"#), "{html}");
+    assert!(html.contains("Coche aussi « Modifier le bot »"), "{html}");
     assert!(!get(&app, &format!("/admin/team/{viewer}"), &admin).await?.1.contains("team-extras"), "agent seulement");
     let path = format!("{page}/extras");
     let give = r#"{"give":[{"extra":"bot_edit"},{"extra":"bot_publish","days":30}],"remove":[]}"#;
