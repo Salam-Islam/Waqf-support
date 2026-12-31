@@ -26,6 +26,7 @@ use store::service_settings::{Overview, overview, updates};
 use crate::admin_bot_rules::{delay, in_force, second_key};
 use crate::admin_profiles;
 use crate::admin_settings::{internal, label};
+use crate::admin_team::owner_warning;
 use crate::admin_updates::{mode_key, still_waiting};
 use crate::bot_page::{Source, today};
 use crate::first_setup;
@@ -58,6 +59,8 @@ struct HomePage<'a> {
     too_long: bool,
     topics: Vec<Topic>,
     version: Version,
+    /// Avertissement G13, pour qui gère l'équipe.
+    owner_warning: Option<&'static str>,
 }
 
 /// Une de ces pages au moins s'ouvre pour cette personne.
@@ -96,6 +99,8 @@ struct Read {
     updates: (UpdateMode, Option<Waiting>),
     /// État des brouillons de l'IA, en clé de traduction.
     ai: &'static str,
+    /// Avertissement G13, pour qui gère l'équipe.
+    owner_warning: Option<&'static str>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -128,8 +133,13 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         (updates::rule(&mut conn).await?.0.mode(), still_waiting(updates::seen(&mut conn).await?, &state.version));
     let (zone, _) = store::service_settings::time_zone(&mut *conn).await?;
     let links = state.links(&mut conn).await?.entries().len();
+    let owner_warning = match can_manage_team(principal) {
+        Ok(cap) => owner_warning(store::team::owners(&mut conn, &cap).await.map_err(RepoError::from)?),
+        Err(_) => None,
+    };
     drop(conn);
     Ok(Read {
+        owner_warning,
         links,
         settings,
         overview: overview(&state.pool).await?,
@@ -356,7 +366,8 @@ pub(crate) async fn page(
             topics = matching(topics, words);
         }
         let found = words.is_some().then(|| topics.iter().map(|topic| topic.items.len()).sum());
-        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics, version: state.version.clone() })
+        let (version, owner_warning) = (state.version.clone(), read.owner_warning);
+        render(&HomePage { tr, nav, csrf_token, typed, found, too_long, topics, version, owner_warning })
     })
     .await
 }

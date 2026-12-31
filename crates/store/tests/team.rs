@@ -299,7 +299,10 @@ async fn ac_p5_t14_who_can_what_page_bounded() -> R {
     let all = team::members(&mut conn, &cap, 6, now()?).await?;
     assert_eq!(names(&all), ["Admin", "Admin 2", "Agent", "émile", "Owner", "Viewer"]);
     assert!(!all.truncated);
-    assert_eq!(all.owners, 1);
+    assert_eq!((all.owners, team::owners(&mut conn, &cap).await?), (1, 1));
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE role = 'owner'").execute(&pool).await?;
+    assert_eq!(team::owners(&mut conn, &cap).await?, 0, "un compte désactivé ne compte pas");
+    sqlx::query("UPDATE agents SET disabled_at = NULL WHERE role = 'owner'").execute(&pool).await?;
     // Droits en plus encore actifs seulement : celui qui finit dans un jour reste, celui qui finit à `now` est tombé.
     sqlx::query(
         "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at, ends_at)

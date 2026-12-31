@@ -158,6 +158,20 @@ struct Effect {
     /// Éléments déjà au-delà de la nouvelle durée : ils partent en premier, par lots. `None` : seul le serveur de
     /// messagerie peut les compter.
     now: Option<i64>,
+    /// Ce qu'il faut savoir avant (clé de traduction).
+    warning: Option<&'static str>,
+}
+
+/// Ce qu'il faut savoir avant de changer cette durée ; l'anonymisation a son propre avertissement, en rouge.
+fn warning(name: &str) -> Option<&'static str> {
+    match name {
+        "auto_close_hours" => Some("settings-warn-close"),
+        "raw_days" => Some("settings-warn-raw"),
+        "sent_file_days" => Some("settings-warn-sent"),
+        "received_file_days" => Some("settings-warn-received"),
+        "mailbox_archive_months" => Some("settings-warn-archive"),
+        _ => None,
+    }
 }
 
 #[derive(Template)]
@@ -167,7 +181,10 @@ struct ConfirmPage<'a> {
     nav: Nav,
     csrf_token: String,
     purpose: &'static str,
+    /// Les durées qui changent ; toutes, si aucune ne change (jamais enregistrées).
     effects: Vec<Effect>,
+    /// Il y a d'autres durées, qui ne changent pas.
+    partial: bool,
     version: i64,
     values: Vec<(&'static str, u32)>,
     /// Fichiers envoyés à durée limitée, mais clôture automatique éteinte : aucune demande ne se ferme, rien ne part.
@@ -602,16 +619,19 @@ pub(crate) async fn confirm(
     let [close, _, sent, ..] = new.values();
     let never_closed = close == 0 && sent > 0;
     let (before, after) = (old.settings.lasting().values(), new.values());
+    let partial = before != after;
     with_nav(&state, &headers, &principal, "/admin/settings", |tr, csrf_token, nav| {
         let effects = LASTING
             .iter()
             .zip(before.into_iter().zip(after))
             .zip(touched)
+            .filter(|((_, (before, after)), _)| !partial || before != after)
             .map(|((field, (before, after)), now)| Effect {
                 label: label(field.name),
                 before: spoken(&tr, field, before),
                 after: spoken(&tr, field, after),
                 now,
+                warning: warning(field.name),
             })
             .collect();
         let values = LASTING.iter().map(|field| field.name).zip(after).collect();
@@ -620,6 +640,7 @@ pub(crate) async fn confirm(
             csrf_token,
             purpose: "sensitive_settings",
             effects,
+            partial,
             version,
             values,
             never_closed,

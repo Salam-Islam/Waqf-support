@@ -8,6 +8,9 @@
 <p>{{ tr.msg("settings-confirm-intro") }}</p>
 </div>
 </header>
+{%- if partial %}
+<p class="hint">{{ tr.msg("settings-only-changed") }}</p>
+{%- endif %}
 <div class="tableau" role="region" aria-label='{{ tr.msg("settings-confirm-title") }}' tabindex="0">
 <table class="tags">
 <thead><tr><th scope="col">{{ tr.msg("settings-column") }}</th><th scope="col">{{ tr.msg("settings-before") }}</th><th scope="col">{{ tr.msg("settings-after") }}</th><th scope="col">{{ tr.msg("settings-now") }}</th></tr></thead>
@@ -18,11 +21,11 @@
 </tbody>
 </table>
 </div>
-<p>{{ tr.msg("settings-warn-close") }}</p>
-<p>{{ tr.msg("settings-warn-raw") }}</p>
-<p>{{ tr.msg("settings-warn-sent") }}</p>
-<p>{{ tr.msg("settings-warn-received") }}</p>
-<p>{{ tr.msg("settings-warn-archive") }}</p>
+{%- for e in effects %}
+{%- if let Some(warning) = e.warning %}
+<p>{{ tr.msg(warning) }}</p>
+{%- endif %}
+{%- endfor %}
 {%- if anonymise %}
 <p class="form-error">{{ tr.msg("settings-warn-anonymise") }}</p>
 {%- endif %}

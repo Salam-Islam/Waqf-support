@@ -129,6 +129,10 @@ async fn ac_p2_t24_entries_are_readable_and_carry_no_address() -> R {
     assert_eq!(shown(&page), ["zzz.unknown", "bot.version.first", "tag.created"], "les plus récentes d'abord");
     assert!(page.contains("<bdi dir=\"ltr\">zzz.unknown</bdi>"), "code inconnu montré brut");
     assert!(page.contains("Étiquette créée"));
+    // Au téléphone, chaque case dit son nom.
+    for name in ["Date", "Qui", "Action", "Sur quoi", "Détails"] {
+        assert_eq!(page.matches(&format!("<td role=\"cell\" data-nom='{name}'>")).count(), 3, "{name} : {page}");
+    }
     assert!(page.contains("Amina &#60;b&#62;"), "nom affiché, échappé");
     assert!(page.contains("size") && page.contains("42"));
     assert!(page.contains("datetime=\"20"), "heure relisible par le navigateur");

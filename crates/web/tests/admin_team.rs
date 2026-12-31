@@ -154,6 +154,37 @@ async fn ac_p5_t14_who_can_what_page() -> R<()> {
     Ok(())
 }
 
+/// AC-RBAC-5-4 (G13) : l'avertissement se voit aussi en haut de la page « Réglages », avec le lien vers l'équipe.
+#[tokio::test]
+async fn ac_p5_t14_single_owner_warning_on_settings_home() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "Amina Admin", "admin").await?;
+    let agent = signed_in(&app, &pool, "g@example.org", "Ghita", "agent").await?;
+    sqlx::query("INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at) SELECT g.id, 'tag_catalog', a.id, now() FROM agents g, agents a WHERE g.display_name = 'Ghita' AND a.role = 'admin'")
+        .execute(&pool)
+        .await?;
+    let owner = signed_in(&app, &pool, "o@example.org", "Omar Proprio", "owner").await?;
+    let shown = async |who| Ok::<_, Box<dyn Error>>(get(&app, "/admin", Some(who)).await?);
+    for who in [&admin, &owner] {
+        let html = shown(who).await?.1;
+        let (_, warning) = html.split_once(r#"<div class="warnings">"#).ok_or("aucun avertissement")?;
+        let warning = warning.split("</div>").next().unwrap_or_default();
+        assert!(warning.contains("Un seul propriétaire actif"), "{warning}");
+        assert!(warning.contains(r#"<a href="/admin/team">Équipe</a>"#), "{warning}");
+    }
+    // Qui ne gère pas l'équipe n'en sait rien.
+    let (status, html) = shown(&agent).await?;
+    assert!(status == StatusCode::OK && !html.contains("propriétaire actif"), "{status} {html}");
+    sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('p@example.org', 'Paul Proprio', 'owner')")
+        .execute(&pool)
+        .await?;
+    assert!(!shown(&owner).await?.1.contains(r#"class="warnings""#));
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE role = 'owner'").execute(&pool).await?;
+    assert!(shown(&admin).await?.1.contains("Aucun propriétaire actif"));
+    Ok(())
+}
+
 /// AC-RBAC-5-4 (G13) : avec un seul propriétaire actif, l'avertissement s'affiche aux administrateurs et aux
 /// propriétaires (un propriétaire désactivé ne compte pas) ; il disparaît dès qu'un deuxième propriétaire est actif, et
 /// change de texte quand il n'en reste aucun.

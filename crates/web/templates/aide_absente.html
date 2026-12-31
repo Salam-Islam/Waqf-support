@@ -4,6 +4,17 @@
 {%- if missing %}
 <h1>{{ tr.msg("help-missing-title") }}</h1>
 <p>{{ tr.msg("help-missing") }}</p>
+{%- if let Some(home) = home %}
+<p><a href="{{ home }}">{{ tr.msg("help-missing-home") }}</a></p>
+{%- endif %}
+{%- if !others.is_empty() %}
+<p id="autres-langues">{{ tr.msg("help-missing-others") }}</p>
+<ul class="langues" role="list" aria-labelledby="autres-langues">
+{%- for l in others %}
+<li><a href="{{ l.path }}" lang="{{ l.code }}" hreflang="{{ l.code }}" dir="{{ l.dir }}">{{ l.name }}</a></li>
+{%- endfor %}
+</ul>
+{%- endif %}
 {%- else %}
 <h1>{{ tr.msg("help-busy-title") }}</h1>
 <p>{{ tr.msg("help-busy") }}</p>

@@ -98,7 +98,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
   invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page
   ou de celle qui la contient ; « Réglages » (P2-T36a) mène à une page qui range chaque réglage par sujet : son nom à gauche, son état à droite. Une date s'écrit en toutes lettres (« 23 décembre 2026 »). Au
-  téléphone, la navigation est en haut et un tableau trop large défile seul.
+  téléphone, la navigation est en haut et un tableau trop large défile seul. Le journal d'audit, lui, ne défile
+  pas : au téléphone, chaque ligne se lit de haut en bas, chaque case précédée de son nom (P1-T22p).
 - Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
   résolues, spam) en tête du menu « Trier et filtrer », avec les filtres. L'onglet ou la vue ouverte porte

@@ -590,6 +590,20 @@ async fn digest_due(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
+/// EMAIL §4.6 : en marche parallèle, le résumé part comme les autres annonces : il va à l'équipe, jamais au public.
+#[tokio::test]
+async fn ac_p2_t12_digest_still_sent_from_a_parallel_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    digest_due(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 60_000_000), || false).await.1?;
+    let sent: Vec<_> = fake.calls().iter().map(|mail| mail.to.as_str().to_owned()).collect();
+    assert_eq!(sent, ["zaynab@example.org"]);
+    Ok(())
+}
+
 async fn digests(pool: &PgPool) -> Result<i64, Error> {
     let sql = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'conversation_digest'";
     Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)

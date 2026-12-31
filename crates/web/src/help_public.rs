@@ -183,6 +183,10 @@ struct MissingPage<'a> {
     dir: &'static str,
     noindex: bool,
     missing: bool,
+    /// L'accueil du centre d'aide dans la langue de l'adresse, s'il existe.
+    home: Option<String>,
+    /// L'accueil dans les autres langues en ligne.
+    others: Vec<Other>,
 }
 
 pub(crate) fn dir(locale: Locale) -> &'static str {
@@ -261,11 +265,29 @@ pub(crate) async fn guarded<T>(
     };
     match served {
         Ok(page) => shown(page),
-        // Le premier mot n'est pas une langue : l'adresse n'est pas celle du centre d'aide. La page « introuvable » de
-        // l'outil répond, dans la langue du navigateur (AC-NAV-4).
-        Err(StatusCode::NOT_FOUND) if language(lang).is_err() => StatusCode::NOT_FOUND.into_response(),
+        // Le premier mot n'est pas une langue connue : l'adresse n'est pas celle du centre d'aide. La page « introuvable »
+        // de l'outil répond, dans la langue du navigateur (AC-NAV-4).
+        Err(StatusCode::NOT_FOUND) => match missing(state, lang).await {
+            Some(page) => robots(state.help_center(), page),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
         Err(status) => robots(state.help_center(), refused(state.i18n.of_address(lang), status)),
     }
+}
+
+/// La page « introuvable », qui mène aux accueils en ligne. `None` : `lang` n'est ni une langue de l'outil ni celle d'un article en
+/// ligne (`/faq`). Les langues illisibles (base en panne), la page reste, sans lien.
+async fn missing(state: &AppState, lang: &str) -> Option<Response> {
+    let locale = language(lang).ok()?;
+    let now = state.clock.now();
+    let live = state.help.read(&state.pool, move |conn| Box::pin(async move { shelf::languages(conn, now).await }));
+    let mut live = live.await.unwrap_or_default();
+    let here = live.remove(&locale);
+    if !here && known_language(lang).is_none() {
+        return None;
+    }
+    let others = live.into_iter().map(|other| Other::new(other, format!("/{other}"))).collect();
+    Some(error_page(state.i18n.of_address(lang), StatusCode::NOT_FOUND, here.then(|| format!("/{locale}")), others))
 }
 
 /// La langue d'une adresse. Une seule écriture : `FR` ou `fr-FR` n'est pas `fr`.
@@ -334,9 +356,13 @@ fn article_page<'a>(
 
 /// Page d'erreur dans la langue de l'adresse ; un article caché ou inconnu, une adresse mal écrite : la même.
 pub(crate) fn refused(tr: i18n::Tr<'_>, status: StatusCode) -> Response {
+    error_page(tr, status, None, Vec::new())
+}
+
+fn error_page(tr: i18n::Tr<'_>, status: StatusCode, home: Option<String>, others: Vec<Other>) -> Response {
     let (lang, dir) = (tr.lang().to_owned(), tr.dir());
     let missing = status == StatusCode::NOT_FOUND;
-    let mut res = no_store(crate::render(&MissingPage { tr, lang, dir, noindex: true, missing }));
+    let mut res = no_store(crate::render(&MissingPage { tr, lang, dir, noindex: true, missing, home, others }));
     *res.status_mut() = status;
     come_back(res)
 }

@@ -457,9 +457,15 @@ async fn ac_p4_t3_response_to_review_is_put_in_service() -> R<()> {
     let colleague = signed_in(&app, &pool, "samir@example.org", "agent").await?;
     let html = get(&app, &page, &colleague).await?.1;
     assert!(html.contains("ancien outil") && !html.contains("Mettre en service"), "{html}");
-    assert_eq!(post(&app, &target, &owner, &manage("restore"), true).await?.0, StatusCode::OK);
-    let html = get(&app, &page, &owner).await?.1;
+    let done = "Réponse en service";
+    let told = format!("{page}?done=service");
+    assert!(!get(&app, &told, &owner).await?.1.contains(done), "pas encore en service");
+    let (code, location, _) = post(&app, &target, &owner, &manage("restore"), true).await?;
+    assert_eq!((code, location), (StatusCode::OK, Some(told.clone())));
+    let html = get(&app, &told, &owner).await?.1;
     assert!(!html.contains("À relire") && html.contains("Marquer vérifiée"), "{html}");
+    assert!(html.contains(&format!(r#"<p role="status" class="fait">{done}"#)), "{html}");
+    assert!(!get(&app, &page, &owner).await?.1.contains(done), "dit une seule fois");
     assert_eq!(row(&pool, &id).await?.4, NOW);
     assert_eq!(actions(&pool, &id).await?, ["response.reviewed"]);
     assert!(get(&app, "/responses?view=late", &owner).await?.1.contains(r#"À revoir <span class="count">0</span>"#));

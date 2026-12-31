@@ -272,11 +272,11 @@ fn inline(line: &str, syntax: Syntax) -> Line {
     let mut out = Vec::new();
     let mut text = String::new();
     let mut rest = line;
-    let mut after_word = false;
+    let (mut after_word, mut after_number) = (false, false);
     while let Some(c) = rest.chars().next() {
         let marked = match syntax {
-            // Collées à un mot ou à un chiffre (`2**3**4`), les étoiles restent des étoiles.
-            Syntax::Authored => bold(rest).filter(|_| !after_word).or_else(|| named(rest)),
+            // Collées à un chiffre (`2**3**4`), les étoiles restent des étoiles ; après une lettre, un bout de mot en gras.
+            Syntax::Authored => bold(rest).filter(|_| !after_number).or_else(|| named(rest)),
             Syntax::Received => None,
         };
         // `link_len` n'est jamais nul : la boucle avance toujours.
@@ -291,11 +291,11 @@ fn inline(line: &str, syntax: Syntax) -> Line {
             }
             out.push(part);
             rest = tail;
-            after_word = false;
+            (after_word, after_number) = (false, false);
         } else {
             text.push(c);
             rest = rest.get(c.len_utf8()..).unwrap_or_default();
-            after_word = c.is_alphanumeric();
+            (after_word, after_number) = (c.is_alphanumeric(), c.is_numeric());
         }
     }
     if !text.is_empty() {
@@ -592,10 +592,23 @@ mod tests {
         assert_eq!(authored_blocks("**https://example.org/a**"), para(vec![b("https://example.org/a")]));
     }
 
+    /// Un morceau de mot en gras (l'article ou la conjonction arabes, collés au mot) ; ce qui le suit y reste collé.
+    #[test]
+    fn ac_p1_t19c_bold_inside_a_word() {
+        assert_eq!(authored_blocks("mot**gras**"), para(vec![t("mot"), b("gras")]));
+        assert_eq!(authored_blocks("re**dé**marrer"), para(vec![t("re"), b("dé"), t("marrer")]));
+        assert_eq!(authored_blocks("ال**مهم**"), para(vec![t("ال"), b("مهم")]));
+        assert_eq!(authored_plain("mot**gras**"), "motgras");
+        // Une adresse web, elle, ne commence pas au milieu d'un mot.
+        assert_eq!(authored_blocks("mothttps://example.org"), para(vec![t("mothttps://example.org")]));
+    }
+
     /// Des étoiles qui n'encadrent pas un texte restent écrites telles quelles.
     #[test]
     fn ac_p1_t19c_stray_stars_stay_text() {
-        for plain in ["**", "****", "** espace**", "**espace **", "**sans fin", "2 * 3 * 4", "a**b*c**", "2**3**4"] {
+        for plain in
+            ["**", "****", "** espace**", "**espace **", "**sans fin", "2 * 3 * 4", "a**b*c**", "2**3**4", "٢**٣**٤"]
+        {
             assert_eq!(authored_blocks(plain), para(vec![t(plain)]), "{plain}");
         }
         // Le gras ne passe pas d'une ligne à l'autre.

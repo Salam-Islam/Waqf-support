@@ -7725,6 +7725,19 @@ test("ac_p2_t24_audit_export_screen_e2e", async ({ browser }, info) => {
     const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
     const w = words[language];
     await tab.goto("/admin/audit");
+    // Au téléphone, une ligne du journal se lit de haut en bas, sans rien faire glisser.
+    await expect(tab.locator(".journal").getByRole("columnheader")).toHaveCount(5);
+    if (width === 390) {
+      for (const narrow of [390, 320]) {
+        await tab.setViewportSize({ width: narrow, height: 844 });
+        const hidden = await tab.locator(".tableau").evaluate((box) => box.scrollWidth - box.clientWidth);
+        expect(hidden, `${language} ${narrow} : rien à faire glisser`).toBe(0);
+      }
+      await tab.setViewportSize({ width, height: 844 });
+      const phone = await new AxeBuilder({ page: tab }).withTags(tags).analyze();
+      expect(phone.violations.map((v) => `journal ${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    }
+    await tab.screenshot({ path: info.outputPath(`p2-t24-journal-${language}-${colorScheme}-${width}.png`), fullPage: true });
     await tab.getByRole("link", { name: w.link }).click();
     await expect(tab.getByRole("heading", { level: 1, name: w.link })).toBeVisible();
     await expect(tab.locator("#export-audit button")).toBeHidden();

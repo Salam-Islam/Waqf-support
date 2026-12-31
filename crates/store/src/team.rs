@@ -678,6 +678,11 @@ pub struct Team {
     pub owners: i64,
 }
 
+/// Propriétaires actifs (G13).
+pub async fn owners(conn: &mut PgConnection, _cap: &CanManageTeam) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM agents WHERE role = 'owner' AND disabled_at IS NULL").fetch_one(conn).await
+}
+
 /// Comptes actifs, leurs droits en plus actifs à `now` et leur dernière activité. Exige `CanManageTeam` (D16).
 pub async fn members(
     conn: &mut PgConnection,

@@ -82,6 +82,15 @@ fn row(cap: &CanManageTeam, member: Member) -> Row {
     Row { href, name: member.name, role: role_key(member.role), extras, last_seen: member.last_seen.map(day) }
 }
 
+/// Avertissement G13 pour ce nombre de propriétaires actifs.
+pub(crate) fn owner_warning(owners: i64) -> Option<&'static str> {
+    match owners {
+        0 => Some("team-no-owner"),
+        1 => Some("team-single-owner"),
+        _ => None,
+    }
+}
+
 fn internal(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "page « Équipe » : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -99,11 +108,7 @@ pub(crate) async fn page(
         Ok(found) => found,
         Err(error) => return internal(&error),
     };
-    let owner_warning = match found.owners {
-        0 => Some("team-no-owner"),
-        1 => Some("team-single-owner"),
-        _ => None,
-    };
+    let owner_warning = owner_warning(found.owners);
     let rows = found.members.into_iter().map(|member| row(&cap, member)).collect();
     with_nav(&state, &headers, &principal, "/admin/team", |tr, csrf_token, nav| {
         render(&TeamPage { nav, tr, csrf_token, rows, truncated: found.truncated, owner_warning, max })

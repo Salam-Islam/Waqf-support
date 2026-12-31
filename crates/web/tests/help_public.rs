@@ -316,6 +316,42 @@ async fn ac_p4_t2_language_without_interface() -> R {
     Ok(())
 }
 
+/// La page « introuvable » mène au centre d'aide : à l'accueil de sa langue s'il existe, et à celui des autres langues en ligne ;
+/// jamais à une page qui n'existe pas. Un mot court qui n'est la langue de rien n'est pas une adresse du centre d'aide.
+#[tokio::test]
+async fn ac_p1_t22_missing_help_page_leads_to_the_help_center() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app(&pool, HelpCenter::Public)?;
+    let home = r#"<a href="/fr">Aller au centre d&#39;aide</a>"#;
+    for uri in ["/fr/ecran/inconnu", "/fr/ecran/VEILLE", "/fr/inconnue"] {
+        let html = get(&app, uri, &[]).await?;
+        assert!(html.html()?.contains(home) && !html.html()?.contains("hreflang"), "{uri} : {}", html.html()?);
+    }
+    // Pas d'article en arabe : le lien mène au français, écrit dans sa langue.
+    let french = r#"<a href="/fr" lang="fr" hreflang="fr" dir="ltr">Français</a>"#;
+    for uri in ["/ar", "/ar/ecran/x"] {
+        let html = get(&app, uri, &[]).await?;
+        assert_eq!(html.status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(html.html()?.contains(french) && !html.html()?.contains(r#"href="/ar""#), "{uri} : {}", html.html()?);
+    }
+    for uri in ["/zz", "/faq", "/app/x", "/zz/ecran/x"] {
+        let reply = get(&app, uri, &[]).await?;
+        assert_eq!((reply.status, reply.body.len()), (StatusCode::NOT_FOUND, 0), "{uri}");
+    }
+    // Une langue hors de la liste de l'outil, mais avec un article en ligne, garde la page du centre d'aide.
+    publish(&pool, ARABIC, ("fa", "saat"), ("ساعت", "متن"), 1, Some(1)).await?;
+    let html = get(&app, "/fa/ecran/x", &[]).await?;
+    assert!(html.html()?.contains(r#"<a href="/fa">Go to the help centre</a>"#), "{}", html.html()?);
+    assert!(html.html()?.contains(french), "{}", html.html()?);
+    // Plus aucun article en ligne : aucun lien.
+    sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft'").await?;
+    let html = get(&app, "/fr/ecran/inconnu", &[]).await?;
+    assert_eq!(html.status, StatusCode::NOT_FOUND);
+    assert!(!html.html()?.contains(r#"<a href="/"#), "{}", html.html()?);
+    Ok(())
+}
+
 /// Une seule borne de version : l'autre ne s'affiche pas.
 #[tokio::test]
 async fn ac_p4_t2_one_sided_version_ranges() -> R {
@@ -359,12 +395,15 @@ async fn ac_p4_t2_hidden_and_unknown_answer_the_same() -> R {
         if hidden.ends_with("live_version = 1") {
             sql(&pool, "UPDATE article_versions SET valid_until = '2020-01-01Z'").await?;
         }
+        // L'inconnue relue au même moment : sans article en ligne, la page n'a plus de lien vers l'accueil.
+        let unknown_body = get(&app, "/fr/ecran/inconnu", &[]).await?.body;
         let reply = get(&app, PAGE, &[]).await?;
         assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown_body), "{hidden}");
+        assert!(!reply.html()?.contains("SECRET"), "{hidden}");
     }
-    // Une langue inconnue de l'outil : la page en anglais ; l'arabe en arabe.
+    // Une langue que l'outil ne traduit pas : la page en anglais ; l'arabe en arabe.
     for (uri, tag) in
-        [("/ar/ecran/x", r#"<html lang="ar" dir="rtl">"#), ("/zz/ecran/x", r#"<html lang="en" dir="ltr">"#)]
+        [("/ar/ecran/x", r#"<html lang="ar" dir="rtl">"#), ("/tr/ecran/x", r#"<html lang="en" dir="ltr">"#)]
     {
         let reply = get(&app, uri, &[]).await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
@@ -483,10 +522,10 @@ async fn ac_p4_t2_lists_only_live_articles() -> R {
         assert!(article.html()?.contains(link), "{link}");
     }
 
-    let unknown = get(&on, "/fr/ecran/inconnu", &[]).await?.body;
     sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft', title = 'SECRET' WHERE locale = 'fr'")
         .await?;
     clock.advance(limits::HELP_LISTS_KEPT)?;
+    let unknown = get(&on, "/fr/ecran/inconnu", &[]).await?.body;
     for uri in ["/fr", "/fr/ecran", "/fr/autre", "/fr/ECRAN"] {
         let reply = get(&on, uri, &[]).await?;
         assert_eq!((reply.status, &reply.body), (StatusCode::NOT_FOUND, &unknown), "{uri}");

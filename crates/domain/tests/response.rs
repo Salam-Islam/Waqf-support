@@ -173,7 +173,12 @@ fn ac_p1_t12_emoji_with_presentation_selector_accepted() {
 #[test]
 fn ac_p1_t12_bold_does_not_hide_a_web_address() {
     let input = |text: &str| ResponseText::parse_input(text, TextKind::Common, &allowed());
-    for text in ["Voir **exemple**.com", "Voir exemple.**com**", "[exemple](https://example.org/aide).com"] {
+    for text in [
+        "Voir **exemple**.com",
+        "Voir exemple.**com**",
+        "Voir exem**ple**.com",
+        "[exemple](https://example.org/aide).com",
+    ] {
         assert_eq!(input(text).unwrap_err(), ResponseError::WebAddress, "{text}");
     }
     let hidden = "Voir **{{contact.prenom}}exemple**.com";
