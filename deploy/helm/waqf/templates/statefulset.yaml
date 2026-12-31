@@ -109,10 +109,22 @@ spec:
           resources: {{- toYaml .Values.resources.backup | nindent 12 }}
           volumeMounts:
             - { name: backups, mountPath: /backups }
+            - { name: desk, mountPath: /desk }
             - { name: pgsocket, mountPath: /run/waqf-pg }
             - { name: config, mountPath: /etc/waqf/backup.sh, subPath: backup.sh, readOnly: true }
             - { name: config, mountPath: /etc/waqf/restore.sh, subPath: restore.sh, readOnly: true }
             {{- include "waqf.secrets" (list "superuser_password") | nindent 12 }}
+        # Seul à lire les fichiers des emails avec l'application : l'exercice les lui fait relire, une copie d'un autre cluster arrive par lui.
+        - name: files
+          image: {{ .Values.postgres.image }}
+          restartPolicy: Always
+          command: [bash, /etc/waqf/files.sh, watch]
+          {{- include "waqf.locked" $app | nindent 10 }}
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: files, mountPath: /files }
+            - { name: desk, mountPath: /desk }
+            - { name: config, mountPath: /etc/waqf/files.sh, subPath: files.sh, readOnly: true }
         # Une restauration demandée par restore.sh se fait ici, application arrêtée ; sinon, rien.
         - name: restore
           image: {{ .Values.postgres.image }}
@@ -217,6 +229,8 @@ spec:
         {{- end }}
         - { name: pgsocket, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
         - { name: scratch, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        # Empreintes des fichiers à relire, 65 octets chacune.
+        - { name: desk, emptyDir: { sizeLimit: 256Mi } }
         {{- if .Values.imagePreviews }}
         - { name: render, emptyDir: { medium: Memory, sizeLimit: 96Mi } }
         {{- end }}

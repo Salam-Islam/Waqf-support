@@ -65,6 +65,7 @@ fn ac_p2_t53_every_container_is_locked_down() -> TestResult {
         ("folders", 65532, vec![]),
         ("postgres", 999, vec!["superuser_password", "migrator_password", "db_password"]),
         ("restore", 999, vec!["superuser_password"]),
+        ("files", 65532, vec![]),
         ("backup-before-change", 999, vec!["superuser_password"]),
         ("bootstrap", 65532, vec!["superuser_password"]),
         ("migrate", 65532, vec!["migrator_password"]),
@@ -99,8 +100,10 @@ fn ac_p2_t53_every_container_is_locked_down() -> TestResult {
         assert!(body.contains("@sha256:") && body.contains("memory:"), "{name} : image épinglée et mémoire bornée");
     }
     // Aucun conteneur oublié par la liste ci-dessus.
-    assert_eq!(manifest.matches("readOnlyRootFilesystem: true").count(), 11);
-    assert_eq!(manifest.lines().filter(|l| l.trim_start().starts_with("image: ")).count(), 11);
+    assert_eq!(manifest.matches("readOnlyRootFilesystem: true").count(), 12);
+    assert_eq!(manifest.lines().filter(|l| l.trim_start().starts_with("image: ")).count(), 12);
+    let files = container(&manifest, "files")?;
+    assert!(!files.contains("waqf-pg") && !files.contains("name: backups"), "files : ni base ni sauvegardes");
     let render = container(&manifest, "render")?;
     assert!(!render.contains("waqf-pg") && !render.contains("name: files"), "render : ni base ni emails");
     for line in
