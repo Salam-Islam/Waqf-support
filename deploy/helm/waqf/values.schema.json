@@ -20,8 +20,7 @@
         "pullSecrets": { "type": "array", "items": { "type": "object" } }
       }
     },
-    "secretName": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" },
-    "mailboxSendSecret": { "type": "boolean" },
+    "secretName": { "type": "string", "maxLength": 243, "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" },
     "conversationPrefix": { "type": "string", "pattern": "^[A-Z]{1,5}$" },
     "extraConfig": { "type": "string" },
     "imagePreviews": { "type": "boolean" },

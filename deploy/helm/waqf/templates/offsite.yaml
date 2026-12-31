@@ -1,7 +1,7 @@
 {{- if .Values.offsite.url }}
 {{- $name := include "waqf.name" . }}
 {{- $labels := printf "app.kubernetes.io/name: waqf-offsite\napp.kubernetes.io/instance: %s" .Release.Name }}
-# Copie chiffrée hors du cluster (P2-T53b2). Un pod à part, sans accès à la base : c'est le seul qui sort vers le Web. Il lit les
+# Copie chiffrée hors du cluster (P2-T53b2). Un pod à part, sans accès à la base : il sort vers le Web. Il lit les
 # sauvegardes et les fichiers des emails, et n'écrit que dans son dossier.
 apiVersion: batch/v1
 kind: CronJob

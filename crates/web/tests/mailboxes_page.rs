@@ -536,3 +536,29 @@ async fn ac_p2_t38_mailbox_tested_from_the_page() -> R {
     assert!(html.contains("2026-11-29 10:15 UTC") && html.matches("jamais").count() == 1, "{html}");
     Ok(())
 }
+
+/// P2-T53d : dans un cluster, la page donne la commande du cluster, pour chaque mot de passe attendu.
+#[tokio::test]
+async fn ac_p2_t53_mailbox_command_in_a_cluster() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let dir = folder("cluster")?;
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let options = Options {
+        mail_secrets: Some(dir.clone()),
+        blobs: Some(Arc::new(store::blobs::FsBlobStore::open(&dir.join("blobs"))?)),
+        cluster: Some(web::Cluster::new("support", "waqf-secrets")?),
+        ..Options::default()
+    };
+    let app = web::router_with_options(settings()?, pool.clone(), clock, options)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let on = form(&[("enabled", "1"), ("secret", "mailbox-ventes")]);
+    for lang in ["fr", "en", "ar"] {
+        let (_, html) = get(&app, &query(&on), &format!("{owner}; __Host-waqf-lang={lang}")).await?;
+        assert!(html.contains("bash deploy/helm/create-secrets.sh support --mailbox mailbox-ventes</code>"), "{html}");
+        assert!(!html.contains("/srv/waqf") && !html.contains("mailbox-secret-how"), "{html}");
+    }
+    put(&dir.join("mailboxes/mailbox-ventes"), "x")?;
+    assert!(!get(&app, &query(&on), &owner).await?.1.contains("create-secrets.sh"), "présent");
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

@@ -125,6 +125,22 @@ spec:
             - { name: files, mountPath: /files }
             - { name: desk, mountPath: /desk }
             - { name: config, mountPath: /etc/waqf/files.sh, subPath: files.sh, readOnly: true }
+        # Mots de passe des boîtes : posés ou changés sans redémarrer, comme sur une machine (P2-T53d).
+        - name: mailboxes
+          image: {{ .Values.postgres.image }}
+          restartPolicy: Always
+          command: [bash, /etc/waqf/mailboxes.sh]
+          {{- include "waqf.locked" $app | nindent 10 }}
+          # L'application refuse de démarrer sans le mot de passe d'une boîte en service : elle attend la première copie.
+          startupProbe:
+            exec: { command: [test, -e, /mailboxes/.ready] }
+            periodSeconds: 1
+            failureThreshold: 60
+          resources: {{- toYaml .Values.resources.backup | nindent 12 }}
+          volumeMounts:
+            - { name: mailbox-secret, mountPath: /from, readOnly: true }
+            - { name: mailboxes, mountPath: /mailboxes }
+            - { name: config, mountPath: /etc/waqf/mailboxes.sh, subPath: mailboxes.sh, readOnly: true }
         # Une restauration demandée par restore.sh se fait ici, application arrêtée ; sinon, rien.
         - name: restore
           image: {{ .Values.postgres.image }}
@@ -189,10 +205,8 @@ spec:
             {{- if .Values.imagePreviews }}
             - { name: render, mountPath: /var/lib/waqf/render }
             {{- end }}
-            {{- include "waqf.secrets" (list "csrf_key" "db_password" "db_ro_password" "ip_hash_key" "reply_key" "mailbox-support") | nindent 12 }}
-            {{- if .Values.mailboxSendSecret }}
-            {{- include "waqf.secrets" (list "mailbox-send") | nindent 12 }}
-            {{- end }}
+            {{- include "waqf.secrets" (list "csrf_key" "db_password" "db_ro_password" "ip_hash_key" "reply_key") | nindent 12 }}
+            - { name: mailboxes, mountPath: /run/secrets/mailboxes, readOnly: true }
         - name: caddy
           image: {{ .Values.caddy.image }}
           env:
@@ -238,3 +252,7 @@ spec:
           configMap: { name: {{ $name }} }
         - name: secrets
           secret: { secretName: {{ .Values.secretName }}, defaultMode: 0440 }
+        # Absent tant qu'aucune boîte n'a de mot de passe.
+        - name: mailbox-secret
+          secret: { secretName: {{ .Values.secretName }}-mailboxes, defaultMode: 0440, optional: true }
+        - { name: mailboxes, emptyDir: { medium: Memory, sizeLimit: 8Mi } }
