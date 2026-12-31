@@ -152,6 +152,10 @@ fn french(notice: Notice) -> Lines {
             "Sites autorisés modifiés",
             "La liste des sites que les réponses et le bot peuvent citer a été modifiée. Vérifiez-la : un site ajouté peut être montré au public tout de suite.",
         ),
+        Notice::AiServiceChanged => same(
+            "Service d'IA modifié",
+            "Un propriétaire a modifié le service d'IA extérieur : son adresse, son modèle, sa clé ou ce qui l'autorise. Si vous ne vous y attendiez pas, parlez-en tout de suite à un propriétaire. Le détail est dans le journal et dans les réglages.",
+        ),
         Notice::RoleRightsChanged => same(
             "Droits des rôles modifiés",
             "Un propriétaire a modifié ce que les agents ou les administrateurs peuvent faire dans l'outil. Si vous ne vous y attendiez pas, parlez-en tout de suite à un propriétaire. Le détail est dans le journal et dans les réglages.",
@@ -251,6 +255,10 @@ fn arabic(notice: Notice) -> Lines {
         Notice::AllowedLinksChanged => same(
             "تعديل المواقع المسموح بها",
             "عُدّلت قائمة المواقع التي يمكن أن تذكرها الردود والروبوت. يُرجى التحقق منها: قد يظهر أي موقع مُضاف للجمهور فورًا.",
+        ),
+        Notice::AiServiceChanged => same(
+            "تعديل خدمة الذكاء الاصطناعي",
+            "عدّل أحد المالكين خدمة الذكاء الاصطناعي الخارجية: عنوانها أو نموذجها أو مفتاحها أو ما يسمح باستعمالها. إن لم تكن تتوقع ذلك، فأخبر أحد المالكين فورًا. التفاصيل في السجل وفي الإعدادات.",
         ),
         Notice::RoleRightsChanged => same(
             "تعديل صلاحيات الأدوار",
@@ -370,6 +378,10 @@ fn english(notice: Notice) -> Lines {
         Notice::AllowedLinksChanged => same(
             "Allowed sites changed",
             "The list of sites that replies and the bot can link to was changed. Check it: an added site can be shown to the public right away.",
+        ),
+        Notice::AiServiceChanged => same(
+            "AI service changed",
+            "An owner changed the external AI service: its address, its model, its key or what allows it to be used. If you were not expecting this, tell an owner right away. The details are in the audit log and in the settings.",
         ),
         Notice::RoleRightsChanged => same(
             "Role permissions changed",
@@ -530,6 +542,7 @@ pub fn text(
         Link::None => String::new(),
         Link::BotRules => format!("{see_rules}\r\n{origin}/admin/settings#bot\r\n\r\n"),
         Link::AllowedLinks => format!("{see_rules}\r\n{origin}/admin/links\r\n\r\n"),
+        Link::Ai => format!("{see_rules}\r\n{origin}/admin/ai\r\n\r\n"),
         Link::Updates => format!("{see_rules}\r\n{origin}/admin/updates\r\n\r\n"),
         Link::Mailboxes => format!("{see_rules}\r\n{origin}/admin/mailboxes\r\n\r\n"),
         Link::HelpCenter => format!("{see_articles}\r\n{origin}/kb\r\n\r\n"),
@@ -607,6 +620,7 @@ mod tests {
                     Link::None => None,
                     Link::BotRules => Some("\r\nhttps://x.example/admin/settings#bot\r\n"),
                     Link::AllowedLinks => Some("\r\nhttps://x.example/admin/links\r\n"),
+                    Link::Ai => Some("\r\nhttps://x.example/admin/ai\r\n"),
                     Link::Updates => Some("\r\nhttps://x.example/admin/updates\r\n"),
                     Link::Mailboxes => Some("\r\nhttps://x.example/admin/mailboxes\r\n"),
                     Link::HelpCenter => Some("\r\nhttps://x.example/kb\r\n"),

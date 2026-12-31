@@ -68,7 +68,7 @@ impl Allowed {
         if extra.len() > limits::AI_RELAY_EXTRA_HOSTS_MAX {
             return Err(ListError::TooMany);
         }
-        let names = KNOWN_SERVICES.into_iter().chain(extra.iter().map(String::as_str));
+        let names = KNOWN_SERVICES.iter().map(|known| known.host).chain(extra.iter().map(String::as_str));
         let hosts: Result<_, _> = names.map(ServiceHost::parse).collect();
         Ok(Self(hosts.map_err(|_| ListError::Name)?))
     }

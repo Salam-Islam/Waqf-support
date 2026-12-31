@@ -3508,3 +3508,13 @@ roles-alone-later = This page will be useful the day someone joins you. You will
 roles-alone-see = See the starting rights
 team-member-by-role = Their role already gives them this right.
 team-member-cannot-give = Your role does not have this right, so you cannot give it.
+
+# Service d'IA extérieur (P6-T11e)
+audit-v-ai_service = external AI service
+audit-v-set = saved
+audit-v-not_set = none
+audit-k-address = address
+audit-k-model = model
+audit-k-api_key = API key
+audit-k-contract = contract read
+audit-k-register = records and impact assessment

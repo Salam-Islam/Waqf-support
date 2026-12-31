@@ -27,7 +27,7 @@ veut une solution simple, qui marche chez une autre organisation (une machine, A
 ### 2. La clé d'API
 
 - Chiffrée en base (AES-256-GCM, nonce tiré au sort à chaque écriture) avec une clé propre à cet usage : dérivée par HKDF-SHA-256 d'un secret du
-  serveur, avec une étiquette à elle (`waqf-ia-cle-v1`), jamais le secret lui-même. Le numéro de version est gardé à côté du chiffré, pour pouvoir
+  serveur, avec une étiquette à elle (`waqf:ai-service-key:v1`), jamais le secret lui-même. Le numéro de version est gardé à côté du chiffré, pour pouvoir
   changer de secret. Une copie de la base ou une sauvegarde seule ne donne pas la clé d'API.
 - L'identifiant du service et son **adresse entière** (hôte, port, chemin) sont liés au chiffré : déplacée sur un autre service ou une autre adresse
   dans la base, la clé ne s'ouvre plus. La fonction n'y est pas : un même service sert plusieurs fonctions.

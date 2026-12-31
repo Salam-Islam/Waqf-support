@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Clé d'API d'un service d'IA chiffrée en base (P6-T11e1, ADR 0031) : AES-256-GCM et HKDF, déjà dans l'arbre par rustls (ADR 0017).
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # Types du domaine ; les contraintes SQL sont aussi testées contre les constantes de `domain::limits`.
 domain = { path = "../domain", version = "0.0.0" }
 # Export d'audit : empreintes en hexadécimal, JSONL signé par HMAC-SHA-256 (ADR 0012).

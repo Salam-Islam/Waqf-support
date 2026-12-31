@@ -154,3 +154,13 @@ Bello a accepté l'ajout d'une bibliothèque pour l'aperçu des PDF le 30 décem
 Rust pur, aucune bibliothèque C, aucun `build.rs` ajouté. `unsafe` est interdit dans `hayro` et `hayro-interpret`, mais présent dans des crates qu'elles tirent (`pic-scale`, `pxfm`, `fearless_simd`, `hashbrown`, un peu dans `hayro-syntax`) et qui voient les images d'un fichier hostile : c'est l'isolement de `render` qui protège. 36 crates nouvelles dans `Cargo.lock`, toutes publiées au plus tard le 25 décembre 2026, licences déjà admises. Cinq doublons deviennent des exceptions nommées de `deny.toml` : `hashbrown` 0.17, `phf`, `phf_generator` et `phf_shared` 0.13, `pxfm` 0.2.
 
 Écartées : `pdfium-render` (bibliothèque C++ de Chromium, à livrer et à suivre à part), `mupdf` (AGPL), `pdf-render` (7 800 téléchargements).
+
+## 11. Ajout du 30 décembre 2026 : chiffrement de la clé d'un service d'IA (P6-T11e)
+
+Bello a validé l'option « Oui, utilise aws-lc-rs » sur la carte du 30 décembre 2026 (19 h 17 UTC). Elle chiffre en base la clé d'API saisie à l'écran (AES-256-GCM, sous-clé HKDF-SHA-256, ADR 0031 §2) ; la bibliothèque standard ne chiffre pas. Utilisée seulement dans `store`.
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
+|---|---|---|---|---|---|---|
+| `aws-lc-rs` | 1.20.0 | 2026-12-12 | ISC AND (Apache-2.0 OR ISC) | 414 M | justsmth, skmcgrail, crypto-alg, équipe aws-lc-rs (AWS) | Chiffrement de la clé d'API, fonctionnalités `aws-lc-sys alloc` seulement |
+
+Aucune crate nouvelle dans `Cargo.lock` : elle y était déjà, à la même version, par `rustls` (ADR 0017).

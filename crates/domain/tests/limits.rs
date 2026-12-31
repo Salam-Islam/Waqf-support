@@ -629,7 +629,11 @@ fn ac_p2_t38_mailbox_setup_limits() {
 
 /// Relais vers les services d'IA (P6-T11c, ADR 0031) : un passage dure plus longtemps que l'appel le plus long.
 #[test]
-fn ac_p6_t11_relay_limits() {
+fn ac_p6_t11_service_and_relay_limits() {
+    assert_eq!((limits::AI_ADDRESS_MAX_BYTES, limits::AI_KEY_MAX_BYTES), (300, 512));
+    assert_eq!((limits::AI_TESTS_MAX, limits::AI_TESTS_WINDOW.as_secs()), (10, 900));
+    assert_eq!((limits::AI_TEST_OUTPUT_TOKENS, limits::AI_TEST_TIMEOUT.as_secs()), (1_000, 40));
+    assert_eq!(limits::AI_SERVICE_FORM_MAX_BYTES, 2_048);
     assert_eq!((limits::AI_RELAY_HEAD_MAX_BYTES, limits::AI_RELAY_HELLO_MAX_BYTES), (1_024, 16_384));
     assert_eq!((limits::AI_RELAY_TUNNELS_MAX, limits::AI_RELAY_EXTRA_HOSTS_MAX), (16, 20));
     assert_eq!((limits::AI_RELAY_OPEN_TIMEOUT.as_secs(), limits::AI_RELAY_ACCEPT_PAUSE.as_millis()), (20, 100));
