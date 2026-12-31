@@ -10,8 +10,14 @@ fn lines(text: &str) -> Result<Vec<String>, TopicsError> {
 /// Une ligne se relit à l'identique une fois gardée ; répétitions et blancs en trop partent.
 #[test]
 fn ac_p6_t10_topic_typed_then_read_back() {
-    let typed = " Dons :  don, Remboursement,, DON ,  carte   bancaire \n\n الزكاة: زكاة، الزكاة \nabonnement\r\n";
-    let kept = ["Dons : don, Remboursement, carte bancaire", "الزكاة : زكاة, الزكاة", "abonnement : abonnement"];
+    let typed = " Dons :  don, Remboursement,, DON ,  carte   bancaire \n\n الزكاة: زكاة، الزكاة \nabonnement\r\nVisites; visite ؛ زيارة\n";
+    let kept = [
+        "Dons : don, Remboursement, carte bancaire",
+        "الزكاة : زكاة, الزكاة",
+        "abonnement : abonnement",
+        // Un point-virgule sépare aussi les mots : gardé dans le mot, il ne ferait rien reconnaître.
+        "Visites; visite ؛ زيارة : Visites, visite, زيارة",
+    ];
     assert_eq!(lines(typed), Ok(kept.map(str::to_owned).to_vec()));
     assert_eq!(lines(&kept.join("\n")), Ok(kept.map(str::to_owned).to_vec()));
     assert_eq!(lines(" \n"), Ok(vec![]));

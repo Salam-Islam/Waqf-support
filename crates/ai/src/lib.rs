@@ -31,3 +31,4 @@ pub mod scripted;
 pub mod summary;
 pub mod trial;
 pub mod verify;
+mod worship;

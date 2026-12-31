@@ -205,12 +205,30 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   version ; `5.45` est une heure plus loin sur la ligne d'un nom de prière, ou après « à », « at », « الساعة ». `0545` aussi, sauf un nombre qui se lit comme une année. Un nom de prière vaut encore pour la
   ligne suivante. Les heures en lettres d'une autre langue que ces trois ne sont pas vues.
   « deux heures » est lu comme une heure même pour une durée. Un chiffre d'une autre écriture que latine ou arabe compte pour une heure.
+- **V6, sans mot savant** (`ai::worship`) : un mot du culte (prier, ablutions, zakat, نصلي…) sans aucun mot de l'outil (écran, réglage, panne…) est retenu,
+  de même une permission ou un « comment » pour un geste (« peut-on prier assis devant l'écran ? »). Les salutations (« Ramadan Mubarak ») et le Maroc (« في المغرب ») sont mis à part. La question est retenue comme demande d'heure si elle
+  nomme une prière et une heure ou « quand », sans mot de l'outil (« donnez-moi l'heure du fajr »). « Peut-on afficher la prière du vendredi ? » passe.
+- **Arabe** (V5 à V7, V13) : un mot est reconnu derrière une ou deux particules (« وبمسجد »), avec « mon », « votre », « leur »… (« مسجدي », « زكاتكم »), au
+  pluriel régulier, avec ou sans voyelles, et avec les lettres d'un clavier persan ou ourdou (ک, ی). Des mots qui n'en ont que l'air sont écartés
+  (« جامعة », université ; « حكمة », sagesse). Pas vus : pluriels irréguliers hors liste, arabe en lettres latines, formes d'affichage copiées d'un PDF.
+- **Ce que valent V6 et la garde des heures** (31 déc. 2026, 750 questions inventées, `crates/ai/tests/reserved/questions.tsv`). Moitié mise de côté
+  pendant le réglage : 69 avis religieux sur 90 retenus (12 avant), 33 demandes d'heure sur 45 (9 avant). Questions ordinaires retenues à tort : 1 sur 240,
+  puis 11 sur 240 au premier passage d'un second jeu, écrit exprès avec salutations, noms d'associations et plaintes sur les horaires ; 3 après
+  correction. **Des mots-clés ne suffisent donc pas pour les avis religieux** : environ un sur quatre passe (« Je me suis lavé les pieds mais pas la tête,
+  c'est bon quand même ? »). À l'inverse, une plainte sans mot de l'outil (« l'heure de la prière est en retard ») va à une personne.
+  Une heure oubliée ici reste arrêtée par V5 ; un avis oublié n'a derrière lui que l'exigence d'une source citée (V2, V3) et la relecture par un agent.
+  Les questions viennent d'un modèle, pas de vraies personnes : le chiffre réel est inconnu.
+- **Avant d'allumer l'IA**, pour les avis religieux (PLAN P6-T6) : 1) un second avis, le modèle local classe d'abord la question dans une liste fermée (outil,
+  religion, heure, compte, autre) et ne peut **que** retenir davantage ; doute ou panne = une personne ; 2) le jeu doré, écrit ou relu par des
+  personnes de l'équipe, avec au moins 100 avis par langue, dialectes compris, et le seuil de 0,95 du §7 ; 3) aucune réponse religieuse dans la bibliothèque
+  donnée à l'IA ; 4) tant que ce n'est pas mesuré, jamais de réponse sans relecture d'un agent.
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
   de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question, **non masquée** (un contact
   nommé « Mosquée … » serait caché par son repère), avant le modèle ; la réponse est lue avec et sans ses repères : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
 - **V13** (`ai::guard::on_topic`, P6-T10) : sujets ajoutés par l'organisation à `/admin/ai/topics` (`domain::ai_topics`, relus à chaque passage ; une liste
   illisible arrête le brouillon). La question est lue non masquée et entière (200 000 caractères au plus, comme pour V5 à V7), avant tout appel ; la réponse, valeurs du contact remises.
-  Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات ») et derrière une particule arabe ;
+  Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات », « ين ») et avec les particules et fins arabes ;
+  virgule ou point-virgule séparent les mots, et la page montre la liste telle qu'elle est lue ;
   « don't » n'est pas « don ». Limites : pluriels irréguliers et verbes s'ajoutent à la main ; l'objet d'un email n'est lu ni par les gardes ni par le modèle. V5 à V7 passent d'abord et n'ont aucun réglage.
 - **V8** : langue déclarée, langue détectée, et écriture (latine ou arabe). À partir de 40 lettres, un texte que la détection ne reconnaît pas est
   refusé si elle connaît la langue demandée ; plus court, il passe.
