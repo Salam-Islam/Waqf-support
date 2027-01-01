@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use ai::context::Instructions;
 use ai::form::{Choices, Form};
 use ai::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
 use ai::openai::{ConfigError, Dialect, Endpoint, OpenAiCompatible, OutputLimit, Reach, Relay, Thinking};
@@ -289,7 +290,7 @@ fn api_request(external: &Profile) -> Result<ChatRequest, Box<dyn std::error::Er
         r#"{"topic":"ecran-noir","product":null,"language":"fr","version":null,"tried":[]}"#,
         &Choices::new(&["ecran-noir"], &[], &[], &[])?,
     )?;
-    Ok(ChatRequest::from_form(external, "consignes", &form, 100, Reasoning::Off)?)
+    Ok(ChatRequest::from_form(external, &Instructions::fixed("consignes"), &form, 100, Reasoning::Off)?)
 }
 
 fn api(external: &Profile, host: &str, relay: &str) -> Result<OpenAiCompatible, ConfigError> {

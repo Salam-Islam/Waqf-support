@@ -1,5 +1,5 @@
 //! Fiche à choix fermés (ADR 0026, P6-T9c) : la seule chose tirée d'un message qui peut partir vers un modèle externe. Le
-//! modèle local la remplit, ce module la relit : une valeur hors liste, un champ en trop, et rien ne part. Pas encore branché.
+//! modèle local la remplit, ce module la relit : une valeur hors liste, un champ en trop, et rien ne part. Branchée par [`crate::outside`].
 //!
 //! Aucun champ ne garde un texte du modèle : chaque valeur est **recopiée de notre liste** ([`Choices`]) ou d'une énumération,
 //! version comprise : écrite librement, elle pourrait porter une date de naissance. Un nom oublié par le masquage n'a pas de place où passer.
@@ -72,7 +72,7 @@ pub enum Language {
 }
 
 impl Language {
-    fn code(self) -> &'static str {
+    pub(crate) fn code(self) -> &'static str {
         match self {
             Self::French => "fr",
             Self::Arabic => "ar",
@@ -138,6 +138,10 @@ impl Form {
             version: optional(&choices.versions, field(&map, "version")?)?,
             tried: tried.into_iter().collect(),
         })
+    }
+
+    pub(crate) fn language(&self) -> Language {
+        self.language
     }
 
     /// Le texte exact qui part, et rien d'autre du message : une ligne par champ rempli.

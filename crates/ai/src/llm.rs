@@ -5,6 +5,7 @@ use std::future::Future;
 
 use domain::limits;
 
+use crate::context::Instructions;
 use crate::form::Form;
 use crate::profile::{Hosting, Profile};
 use crate::redact::Redacted;
@@ -103,15 +104,16 @@ impl ChatRequest {
         Self::build(profile, instructions, data.text().to_owned(), Origin::Message, max_output_tokens, reasoning)
     }
 
-    /// Requête dont les données sont une fiche relue : la seule qu'un profil externe accepte.
+    /// Requête dont les données sont une fiche relue : la seule qu'un profil externe accepte. Ses consignes
+    /// sont d'un type fermé : nos phrases et des textes publics, jamais un texte venu d'ailleurs (ADR 0031 §4).
     pub fn from_form(
         profile: &Profile,
-        instructions: &str,
+        instructions: &Instructions,
         form: &Form,
         max_output_tokens: u32,
         reasoning: Reasoning,
     ) -> Result<Self, LlmError> {
-        Self::build(profile, instructions, form.text(), Origin::Form, max_output_tokens, reasoning)
+        Self::build(profile, instructions.as_str(), form.text(), Origin::Form, max_output_tokens, reasoning)
     }
 
     /// L'essai d'un service : nos deux phrases, rien d'autre ne peut y entrer.
@@ -182,6 +184,12 @@ impl ChatRequest {
     #[must_use]
     pub fn data(&self) -> &str {
         &self.data
+    }
+
+    /// Tout ce qui part, dans l'ordre, pour le montrer tel quel (ADR 0031 §4).
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.parts().collect::<Vec<_>>().join("\n\n")
     }
 
     /// Jetons d'entrée, estimés avec prudence (`AI_BYTES_PER_TOKEN`) : ce que le budget réserve avant l'appel.

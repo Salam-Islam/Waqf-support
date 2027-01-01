@@ -561,10 +561,11 @@ fn ac_p2_t12_digest_leaves_before_its_notices_expire() {
 #[test]
 fn ac_p6_t5_run_limits() {
     assert_eq!(limits::AI_RUNS_OPEN_MAX, 20);
+    assert_eq!(limits::AI_SERVICE_CALLS_MIN, 3);
     assert_eq!((limits::AI_BORROWED_WORDS, limits::AI_BORROWED_DRAFTS_MAX), (8, 10));
     assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
     assert_eq!(limits::AI_DRAFT_POLL_INTERVAL.as_secs(), 5);
-    assert_eq!(limits::AI_DRAFT_PASS_MAX.as_secs(), 2_100);
+    assert_eq!(limits::AI_DRAFT_PASS_MAX.as_secs(), 2_700);
     assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
 }
 
