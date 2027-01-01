@@ -26,8 +26,8 @@ test.afterAll(() => {
 });
 
 const words = {
-  fr: { open: "Demander", field: "Dire un ordre", pass: "passe à Sarah", understood: "Compris : Passer à Sârah Demander", ok: "Valider", asked: "Demandé : Passer à Sârah Demander", changed: "a changé entre-temps", several: "Plusieurs collègues", nobody: "Personne de ce nom", back: "passe à l'équipe", setting: "réglages étiquettes", absent: "pas possible ici", refused: "Envoyer ne se fait pas" },
-  ar: { open: "اطلب", field: "قل أمرًا", pass: "إحالة إلى Sarah", understood: "فهمت: إحالة إلى Sârah Demander", ok: "تأكيد", asked: "طُلب: إحالة إلى Sârah Demander", changed: "تغيّر الطلب", several: "أكثر من زميل", nobody: "لا يوجد زميل", back: "إحالة إلى الفريق", setting: "إعدادات الوسوم", absent: "غير متاح هنا", refused: "الإرسال لا يتم" },
+  fr: { open: "Demander", field: "Dire un ordre", pass: "passe à Sarah", understood: "Compris : Passer à Sârah Demander", ok: "Valider", asked: "Demandé : Passer à Sârah Demander", changed: "a changé entre-temps", several: "Plusieurs collègues", nobody: "Personne de ce nom", back: "passe à l'équipe", setting: "réglages étiquettes", absent: "pas possible ici", refused: "Envoyer ne se fait pas", priority: "priorité haute", over: "À vous de continuer : Priorité" },
+  ar: { open: "اطلب", field: "قل أمرًا", pass: "إحالة إلى Sarah", understood: "فهمت: إحالة إلى Sârah Demander", ok: "تأكيد", asked: "طُلب: إحالة إلى Sârah Demander", changed: "تغيّر الطلب", several: "أكثر من زميل", nobody: "لا يوجد زميل", back: "إحالة إلى الفريق", setting: "إعدادات الوسوم", absent: "غير متاح هنا", refused: "الإرسال لا يتم", priority: "أولوية عالية", over: "أكمل هنا: الأولوية" },
 } as const;
 
 async function look(page: Page, info: TestInfo, name: string) {
@@ -129,6 +129,15 @@ async function journey(page: Page, context: BrowserContext, info: TestInfo, lang
   await expect(said).toBeHidden();
   await expect.poll(assignee).toBe("");
   await page.setViewportSize({ width: 1440, height: 900 });
+  // « priorité haute » ne change rien : le curseur va au choix, et la page le dit au lieu d'annoncer un geste fait.
+  const priority = () => sql(`SELECT priority FROM conversations WHERE number = ${number}`);
+  const before = priority();
+  await page.goto(`/c/WS-${number}`); // la page relue après « à l'équipe » déplacerait le curseur
+  await page.keyboard.press("Control+j");
+  await say(w.priority);
+  await expect(heard).toHaveText(w.over);
+  await expect(page.locator("#triage-priority")).toBeFocused();
+  expect(priority()).toBe(before);
   // Pendant une réponse : Ctrl J puis Échap rendent le curseur au texte.
   await page.goto(`/c/WS-${number}`);
   const field = page.locator("#reply-body");
@@ -252,6 +261,34 @@ test("ac_p1_t25_model_proposal_waits_e2e", async ({ page, context }, info) => {
   await expect(heard).toContainText("a changé entre-temps");
   await expect(ok).toBeHidden();
   expect(problems).toEqual([]);
+});
+
+// Le modèle choisit un geste à finir à la main : validé, il place le curseur et ne se dit pas « demandé » ; au téléphone, le panneau se retire
+// sans reprendre le curseur.
+test("ac_p1_t25_model_gesture_to_finish_by_hand_e2e", async ({ page, context }) => {
+  const number = sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+      n AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since) SELECT id, 'email', 'À finir à la main', 'open', now() FROM c RETURNING id, number, contact_id),
+      m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, 'Bonjour.' FROM n)
+    SELECT number FROM n`);
+  await context.addCookies([
+    { name: "__Host-sid", value: token.toString("base64url"), url, secure: true, httpOnly: true, sameSite: "Strict" },
+    { name: "__Host-waqf-lang", value: "fr", url, secure: true },
+  ]);
+  await page.route("**/parole", (route) => route.fulfill({ json: { kind: "ask" } }));
+  await page.route("**/parole/ia", (route) => route.fulfill({ json: { kind: "show", target: "palette-action-priority", guess: true, name: "" } }));
+  const said = page.getByRole("textbox", { name: "Dire un ordre" });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/c/WS-${number}`);
+    await page.locator("#reply-body").focus(); // là où le panneau, fermé, rendrait le curseur
+    await page.keyboard.press("Control+j");
+    await said.fill("cette personne attend depuis longtemps");
+    await said.press("Enter");
+    await expect(page.locator("#parole-etat")).toHaveText("L'IA propose : Priorité");
+    await page.getByRole("button", { name: "Valider", exact: true }).click();
+    await expect(page.locator("#parole-etat")).toHaveText("À vous de continuer : Priorité");
+    await expect(page.locator("#triage-priority")).toBeFocused();
+  }
 });
 
 // P1-T25c : « dis-lui que c'est réparé ». Le texte du modèle est simulé ; il va dans le champ, en pointillé, après ce qui y était, et rien ne part.
