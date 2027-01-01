@@ -5,6 +5,7 @@ pub mod ack;
 pub mod ai_run;
 pub mod ai_service;
 pub mod ai_topics;
+pub mod ai_use;
 pub mod antivirus;
 pub mod article;
 pub mod article_feedback;

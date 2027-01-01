@@ -219,6 +219,12 @@ async fn ac_p6_t3_translation_stops_when_unwanted() -> R {
     assert!(still().await?);
     sqlx::query("UPDATE service_settings SET ai_on = false").execute(&b.pool).await?;
     assert!(!still().await?);
+    // P6-T12a : la fonction éteinte aussi, pas une autre.
+    for (off, wanted) in [("{translate:off}", false), ("{summary:off,drafts:off}", true), ("{}", true)] {
+        let set = "UPDATE service_settings SET ai_on = true, ai_uses = $1::text[]";
+        sqlx::query(set).bind(off).execute(&b.pool).await?;
+        assert_eq!(still().await?, wanted, "{off}");
+    }
     sqlx::query("UPDATE service_settings SET ai_on = true").execute(&b.pool).await?;
     assert_eq!(interrupt(&mut *b.app.acquire().await?, at(2)?).await?, 1);
     assert_eq!(interrupt(&mut *b.app.acquire().await?, at(2)?).await?, 0);

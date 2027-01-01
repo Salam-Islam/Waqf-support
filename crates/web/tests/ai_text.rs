@@ -425,3 +425,34 @@ async fn ac_p6_t3_screen_shows_the_summary() -> R {
     assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::CONFLICT);
     Ok(())
 }
+
+/// P6-T12a : une fonction éteinte retire son bouton et refuse le geste ; les deux autres restent.
+#[tokio::test]
+async fn ac_p6_t12_a_use_turned_off_leaves_the_others() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true)?;
+    let (n, id, agent) = ready(&pool, &app, SPANISH).await?;
+    let more = "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                SELECT id, 'inbound', contact_id, 'Bonjour, mon écran est noir.' FROM conversations, generate_series(1, 5)";
+    sqlx::query(more).execute(&pool).await?;
+    let ask = format!("/m/{id}/translate");
+    let buttons = [r#"id="ia-demander""#, ask.as_str(), r#"id="rs-demander""#];
+    for (off, shown) in [
+        ("{}", [true, true, true]),
+        ("{drafts:off}", [false, true, true]),
+        ("{translate:off}", [true, false, true]),
+        ("{summary:off}", [true, true, false]),
+        ("{drafts:off,translate:off,summary:off}", [false; 3]),
+    ] {
+        sqlx::query("UPDATE service_settings SET ai_uses = $1::text[]").bind(off).execute(&pool).await?;
+        let (status, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+        assert_eq!((status, buttons.map(|one| html.contains(one))), (StatusCode::OK, shown), "{off} : {html}");
+        if !shown[1] {
+            assert_eq!(post(&app, n, &id, &agent, true).await?.0, StatusCode::CONFLICT, "{off}");
+        }
+        if !shown[2] {
+            assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::CONFLICT, "{off}");
+        }
+    }
+    Ok(())
+}

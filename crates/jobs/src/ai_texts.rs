@@ -9,7 +9,9 @@ use ai::recap::recap;
 use ai::translate::{self, Extent, NoText};
 use domain::Timestamp;
 use domain::ai_run::Reason;
+use domain::ai_use::AiUse;
 use domain::ports::Clock;
+use domain::service_settings::AiDrafts;
 use store::ai_runs::Plan;
 use store::ai_texts::{self, Text, Work};
 use store::conversation::RepoError;
@@ -17,16 +19,16 @@ use store::conversation::RepoError;
 use crate::ai_drafts::{Drafter, Trail, Wanted, Watched};
 
 impl<C: LlmClient + Sync> Drafter<C> {
-    /// Écrit le plus ancien texte demandé ; faux s'il n'y en avait pas. `on` : l'IA est allumée.
+    /// Écrit le plus ancien texte demandé ; faux s'il n'y en avait pas.
     pub(crate) async fn text_pass<K: Clock + Sync>(
         &self,
         clock: &K,
-        on: bool,
+        settings: AiDrafts,
         left: DailyBudget,
         now: Timestamp,
     ) -> Result<bool, RepoError> {
         let profile = &self.profile;
-        let barred = if !on || profile.hosting() == Hosting::External {
+        let barred = if profile.hosting() == Hosting::External {
             Some(Reason::Unavailable)
         } else {
             (left.calls == 0).then_some(Reason::Budget)
@@ -34,6 +36,12 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let worst = if barred.is_some() { Usage::default() } else { translate::worst(profile) };
         let plan = Plan { model: &self.model, rules_version: translate::RULES_VERSION, worst };
         let Some(job) = ai_texts::claim(&mut *self.pool.acquire().await?, plan, now).await? else { return Ok(false) };
+        let of = match job.work {
+            Work::Summary { .. } => AiUse::Summary,
+            Work::Message(_) | Work::Reply(_) => AiUse::Translate,
+        };
+        // Éteinte, toute l'IA ou cette fonction : rien n'est lu.
+        let barred = if settings.runs(of) { barred } else { Some(Reason::Unavailable) };
         let ledger = Ledger::new(left, now, Usage::default());
         let trail = Trail::default();
         let outcome = match barred {
