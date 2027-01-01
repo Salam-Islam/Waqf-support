@@ -122,6 +122,9 @@ rester utilisable et ne jamais déborder sur un téléphone.
     jours : « 7 jours », pas « 168 heures ».
   - Sur une page de réglage (`.reglage-bloc`) : le nom et l'explication d'un côté, ce qu'on règle de l'autre (Shopify, modèle
     « Settings ») ; un nombre se lit en face de son nom ; un bouton d'enregistrement par bloc (Primer, « Saving »).
+  - Page « IA » et boîtes mail (P1-T27d) : une page qui s'enregistre en une fois est un seul formulaire coupé en blocs, avec un seul
+    bouton (`.champs`). Le repli des limites dit leur valeur ; celui du service extérieur s'ouvre quand il reste une condition à
+    cocher ; celui d'une boîte dit ses serveurs, et un mot de passe absent reste devant avec sa commande.
 - Une vue a une seule place (P1-T22c) : trois onglets « À traiter », « En attente », « En pause » pour « À moi » et pour
   « Toutes » ; « En retard » en tête de liste, sur fond rouge clair, seulement s'il y en a ; le reste (bientôt en retard,
   résolues, spam) en tête du menu « Trier et filtrer », avec les filtres. L'onglet ou la vue ouverte porte

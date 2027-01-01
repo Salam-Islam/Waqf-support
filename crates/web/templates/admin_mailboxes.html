@@ -18,21 +18,44 @@
 {%- endif %}
 {%- for line in lines %}
 {%- let secrets = &line.secrets %}
-<section aria-labelledby="boite-{{ line.id }}">
+{%- let ready = line.ready() %}
+<section class="reglage-bloc boite" aria-labelledby="boite-{{ line.id }}">
+<div>
 <h2 id="boite-{{ line.id }}"><bdi dir="ltr">{{ line.address }}</bdi></h2>
-<p>{% if line.settings.enabled %}{{ tr.msg("mailbox-on") }}{% else %}{{ tr.msg("mailbox-off") }}{% endif %}{% if line.held %} {{ tr.msg("mailbox-held") }}{% endif %}</p>
-<p class="hint">{{ tr.msg("mailbox-f-imap_host") }} <bdi dir="ltr">{{ line.settings.imap_host }}</bdi> · {{ tr.msg("mailbox-f-smtp_host") }} <bdi dir="ltr">{{ line.settings.smtp_host }}:{{ line.settings.smtp_port }}</bdi></p>
-<p class="hint">{{ tr.msg("mailbox-last-received") }} {% if let Some(at) = line.received %}<time dir="ltr" data-local{% if let Some(iso) = at.iso %} datetime="{{ iso }}"{% endif %}>{{ at.at }} UTC</time>{% else %}{{ tr.msg("mailbox-never") }}{% endif %} · {{ tr.msg("mailbox-last-sent") }} {% if let Some(at) = line.sent %}<time dir="ltr" data-local{% if let Some(iso) = at.iso %} datetime="{{ iso }}"{% endif %}>{{ at.at }} UTC</time>{% else %}{{ tr.msg("mailbox-never") }}{% endif %}</p>
+<p class="hint">{% if line.settings.enabled %}{{ tr.msg("mailbox-on") }}{% else %}{{ tr.msg("mailbox-off") }}{% endif %}</p>
+</div>
+<div>
+{%- if line.held %}
+<p><strong>{{ tr.msg("mailbox-held") }}</strong></p>
+{%- endif %}
+{%- if !ready %}
 {% include "mailbox_secret.html" %}
+{%- endif %}
+<dl class="passages">
+{%- for (label, when) in line.passed() %}
+<div><dt>{{ tr.msg(label) }}</dt> <dd>{% if let Some(at) = when %}<time dir="ltr" data-local{% if let Some(iso) = at.iso %} datetime="{{ iso }}"{% endif %}>{{ at.at }} UTC</time>{% else %}{{ tr.msg("mailbox-never") }}{% endif %}</dd></div>
+{%- endfor %}
+</dl>
+<div class="service-gestes">
 <form hx-post="/admin/mailboxes/test" hx-sync="this:drop" hx-target="#essai-{{ line.id }}" hx-swap="innerHTML">
 <input type="hidden" name="box" value="{{ line.id }}">
-<p><button class="btn-2" aria-describedby="boite-{{ line.id }} aide-essai-{{ line.id }}">{{ tr.msg("mailbox-test") }}</button></p>
-<p class="hint" id="aide-essai-{{ line.id }}">{{ tr.msg("mailbox-test-how") }}</p>
+<button class="btn-2" aria-describedby="boite-{{ line.id }} aide-essai-{{ line.id }}">{{ tr.msg("mailbox-test") }}</button>
 </form>
-<div id="essai-{{ line.id }}" role="status"></div>
 {%- if owner %}
-<p><a class="btn-2" href="/admin/mailboxes/edit?box={{ line.id }}" aria-describedby="boite-{{ line.id }}">{{ tr.msg("mailbox-edit") }}</a></p>
+<a class="btn-2" href="/admin/mailboxes/edit?box={{ line.id }}" aria-describedby="boite-{{ line.id }}">{{ tr.msg("mailbox-edit") }}</a>
 {%- endif %}
+</div>
+<p class="hint" id="aide-essai-{{ line.id }}">{{ tr.msg("mailbox-test-how") }}</p>
+<div id="essai-{{ line.id }}" role="status"></div>
+<details class="plus">
+<summary>{% if ready %}{{ tr.msg("mailbox-servers-secret") }}{% else %}{{ tr.msg("mailbox-servers") }}{% endif %} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+<p>{{ tr.msg("mailbox-f-imap_host") }} <bdi dir="ltr">{{ line.settings.imap_host }}</bdi></p>
+<p>{{ tr.msg("mailbox-f-smtp_host") }} <bdi dir="ltr">{{ line.settings.smtp_host }}:{{ line.settings.smtp_port }}</bdi></p>
+{%- if ready %}
+{% include "mailbox_secret.html" %}
+{%- endif %}
+</details>
+</div>
 </section>
 {%- endfor %}
 {% endblock %}

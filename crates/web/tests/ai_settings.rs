@@ -612,3 +612,54 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     assert!(get(&app, ask, &owner).await?.1.contains(ABROAD));
     Ok(())
 }
+
+/// P1-T27d : les limites se rangent sous un repli qui dit ce qui est en place ; un refus sur l'une d'elles l'ouvre. Ce qui
+/// protège (sujets réservés) ou manque (modèle absent d'une IA allumée) reste en vue, et chaque bouton dit ce qu'il montre.
+#[tokio::test]
+async fn ac_p1_t27_ai_limits_folded_with_their_value() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_at(&pool, Some(AiPlace::Ours), false, true)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let fold = |html: &str| -> R<(String, String)> {
+        let (before, rest) = html.split_once(r#"<details id="limites" class="plus""#).ok_or("repli absent")?;
+        let inside = rest.split_once("</details>").ok_or("fin")?.0.to_owned();
+        Ok((before.to_owned(), inside))
+    };
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    let (_, limits) = fold(&html)?;
+    assert!(limits.starts_with('>'), "fermé au repos : {limits}");
+    let (summary, fields) = limits.split_once("</summary>").ok_or("nom")?;
+    assert!(summary.contains("100 appels") && summary.contains("365 jours"), "{summary}");
+    assert!(fields.contains("ai_calls_a_day") && fields.contains("ai_fresh_days"), "{fields}");
+    let out = html.replace(&limits, "");
+    for kept in [r#"name="ai_on""#, r#"name="ai_use_drafts""#, r#"href="/admin/ai/topics""#, "Les horaires de prière"]
+    {
+        assert!(out.contains(kept), "{kept} : {html}");
+    }
+    assert!(
+        html.contains("Voir l&#39;effet sur l&#39;IA") && html.contains("Voir l&#39;effet sur le service"),
+        "{html}"
+    );
+
+    // Une limite refusée, ou trop basse pour une seule réponse, se corrige sans chercher où.
+    for (path, open) in [
+        ("?ai_on=1&ai_calls_a_day=1&ai_fresh_days=30", true),
+        ("?ai_on=1&ai_calls_a_day=100&ai_fresh_days=1", true),
+        ("?ai_on=1&ai_calls_a_day=3&ai_fresh_days=30", true),
+        ("?ai_on=1&ai_calls_a_day=100&ai_fresh_days=30&ai_use_summary=9", false),
+    ] {
+        let (status, html) = get(&app, &format!("{CONFIRM}{path}"), &owner).await?;
+        assert_eq!((status, fold(&html)?.1.starts_with(" open>")), (StatusCode::UNPROCESSABLE_ENTITY, open), "{path}");
+    }
+    sqlx::query("UPDATE service_settings SET ai_fresh_days = 0").execute(&pool).await?;
+    assert!(fold(&get(&app, PAGE, &owner).await?.1)?.1.contains("sans limite d’âge"));
+
+    // Allumée sans modèle : anormal, donc en haut et marqué. Éteinte, c'est l'état de départ.
+    let bare = app_at(&pool, None, false, true)?;
+    let marked = r#"<div id="sans-modele" class="a-regarder">"#;
+    assert!(!get(&bare, PAGE, &owner).await?.1.contains(marked));
+    sqlx::query("UPDATE service_settings SET ai_on = true").execute(&pool).await?;
+    let (_, html) = get(&bare, PAGE, &owner).await?;
+    assert!(fold(&html)?.0.contains(marked), "{html}");
+    Ok(())
+}

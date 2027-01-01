@@ -1,6 +1,9 @@
-<section id="service">
+<section id="service" class="reglage-bloc">
+<div>
 <h2>{{ tr.msg("ai-service-title") }}</h2>
-<p>{{ place.say(tr, "ai-service-intro") }}</p>
+<p class="hint">{{ place.say(tr, "ai-service-intro") }}</p>
+</div>
+<div>
 {%- if let Some(n) = s.notice %}
 {%- if n.is_error() %}
 <p role="alert" id="erreur-service" class="form-error" tabindex="-1" autofocus>{{ tr.msg(n.key()) }}</p>
@@ -21,6 +24,8 @@
 <p class="hint" id="aide-essai">{{ tr.msg("ai-service-test-help") }}</p>
 {%- endif %}
 {%- endif %}
+<details id="regler-service" class="plus"{% if s.unfolded() %} open{% endif %}>
+<summary>{% if s.saved.is_some() %}{{ tr.msg("ai-service-change") }}{% else %}{{ tr.msg("ai-service-add") }}{% endif %} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 <form id="choix-service" class="reglages-form" action="/admin/ai/service/confirm" method="get">
 <label>{{ tr.msg("ai-service-which") }}
 <select name="service"{% if !owner %} disabled{% endif %}>
@@ -47,7 +52,9 @@
 </fieldset>
 {%- endif %}
 {%- if owner %}
-<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("ai-service-check") }}</button></p>
 {%- endif %}
 </form>
+</details>
+</div>
 </section>

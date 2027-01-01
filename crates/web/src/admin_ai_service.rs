@@ -123,6 +123,14 @@ pub(crate) struct Section {
     pub(crate) model: String,
 }
 
+impl Section {
+    /// Le formulaire est ouvert quand on y revient corriger, ou quand une condition y reste à cocher.
+    pub(crate) fn unfolded(&self) -> bool {
+        self.notice.is_some_and(Notice::is_error)
+            || self.saved.as_ref().is_some_and(|saved| saved.contract.is_none() || saved.register.is_none())
+    }
+}
+
 /// Saisie refusée : service, adresse, modèle.
 pub(crate) struct Draft {
     service: String,

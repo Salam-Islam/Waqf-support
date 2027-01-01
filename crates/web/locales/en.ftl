@@ -3845,6 +3845,13 @@ mailbox-secret-how = To set it, log in to the server and run this command. It as
 mailbox-secret-how-cluster = To set it, run this command from the computer that has access to the cluster, in the project folder. It asks for the password without showing it; it reaches this page in about two minutes.
 mailbox-edit-intro = Your email provider gives these details in its help pages, often under “IMAP and SMTP”.
 mailbox-server-first = You will need the person who runs the server: the password is not typed here, it is set on the server. You can fill in and save this page first; the command to give them is shown afterwards.
+mailbox-part-servers = Address and servers
+mailbox-part-secret = Password and sender check
+mailbox-part-more = Optional settings
+mailbox-part-on = Start using it
+mailbox-check = See the effect on the mailbox
+mailbox-servers = Servers
+mailbox-servers-secret = Servers and password
 mailbox-more = Sending login and folders
 mailbox-wrong = To correct: { $v }. The help below that field says what is expected.
 mailbox-taken = This address already has its mailbox. Change it from the list.
@@ -3891,7 +3898,6 @@ mailbox-received = This mailbox has already received emails. Its incoming server
 
 # Bac à sable de l’IA, page /admin/ai/sandbox (P6-T7)
 ai-sandbox-title = Try the AI
-ai-sandbox-link = an invented question, and what it would reply.
 ai-sandbox-intro = Ask an invented question and see what the AI would suggest to an agent. Nothing is sent, nothing is added to the requests. It works even when the AI is off.
 ai-sandbox-intro-outside = Ask an invented question and see what the AI would suggest to an agent. { $v } will receive a multiple-choice form and your public texts, never your question. Nothing is added to the requests. It works even when the AI is off.
 ai-sandbox-bot = The website bot does not call the AI: it follows its plan, then hands the request to a person.
@@ -3933,7 +3939,6 @@ ai-check-14 = Rejected: on a second reading, the AI is not sure it is only about
 
 # Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
 ai-topics-title = Topics kept for a person
-ai-topics-link = what the AI never handles.
 ai-topics-intro = On these topics the AI suggests nothing: a person answers.
 ai-topics-always = Always kept
 ai-topics-prayer = Prayer times
@@ -3954,6 +3959,15 @@ ai-topics-too-common = Line { $v }: this word is in almost every request. Choose
 ai-topics-sign = Line { $v }: it contains an invisible sign. Type it again.
 
 # Service d'IA extérieur, page /admin/ai (P6-T11e2)
+ai-team = What the AI does for the team
+ai-check = See the effect on the AI
+ai-limits-calls = At most { $v } calls per day
+ai-limits-days = cards checked less than { $v } days ago
+ai-limits-any-age = cards of any age
+ai-topics-open = See or add topics
+ai-service-add = Save a service
+ai-service-change = Service, model, key and conditions
+ai-service-check = See the effect on the service
 ai-uses = One model per feature
 setting-ai_use_drafts = Suggest a reply
 setting-ai_use_translate = Translate a message or a reply

@@ -188,6 +188,9 @@ async function settings(page: Page, context: BrowserContext, info: TestInfo, lan
   const stored = () => sql("SELECT ai_on::text || ' ' || ai_calls_a_day FROM service_settings");
   for (const [press, state, calls] of [["Space", t.off, "40"], ["Space", t.back, "60"]] as const) {
     await on.press(press);
+    // Les limites sont rangées ; leur repli dit la valeur en place (P1-T27d).
+    if (state === t.back) await expect(page.locator("#limites > summary")).toContainText("40");
+    await page.locator("#limites > summary").press("Enter");
     await page.locator('input[name="ai_calls_a_day"]').fill(calls);
     await page.locator('input[name="ai_calls_a_day"]').press("Enter");
     await expect(page.locator("tbody tr").first().locator("td").last()).toHaveText(state);
