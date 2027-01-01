@@ -92,6 +92,8 @@ pub struct Tried {
     /// La question telle que le modèle la lit, une fois préparée : il peut ne pas avoir été appelé (aucune fiche).
     pub masked: Option<String>,
     pub question_cut: bool,
+    /// Le texte exact parti vers le service extérieur (P6-T12b) ; absent : rien n'est parti.
+    pub sent: Option<String>,
     /// La réponse du modèle, quand elle est refusée.
     pub raw: Option<String>,
     pub cards: Vec<Card>,
@@ -106,6 +108,7 @@ impl Tried {
             failed_check: None,
             masked: None,
             question_cut: false,
+            sent: None,
             raw: None,
             cards: Vec::new(),
         }
@@ -131,7 +134,7 @@ pub async fn finish(
     let done = sqlx::query(
         "UPDATE ai_sandbox SET finished_at = greatest('epoch'::timestamptz + $2 * interval '1 microsecond', started_at),
            proposal = $3, body = $4, reason = $5, failed_check = $6, masked = $7, question_cut = $8, raw = $9, cards = $10,
-           calls = $11, input_used = $12, output_used = $13
+           calls = $11, input_used = $12, output_used = $13, sent = $14
          WHERE id = $1::uuid AND started_at IS NOT NULL AND finished_at IS NULL",
     )
     .bind(id.as_uuid().to_string())
@@ -147,6 +150,7 @@ pub async fn finish(
     .bind(i64::from(used.calls))
     .bind(i64::from(used.input_tokens))
     .bind(i64::from(used.output_tokens))
+    .bind(&tried.sent)
     .execute(conn)
     .await?;
     Ok(done.rows_affected() > 0)
@@ -209,6 +213,7 @@ pub async fn latest(conn: &mut PgConnection, cap: &CanChangeSettings) -> Result<
         masked: Option<String>,
         question_cut: bool,
         body: Option<String>,
+        sent: Option<String>,
         raw: Option<String>,
         cards: Value,
         calls: i32,
@@ -217,7 +222,7 @@ pub async fn latest(conn: &mut PgConnection, cap: &CanChangeSettings) -> Result<
     }
     let row: Option<Row> = sqlx::query_as(
         "SELECT lang, question, started_at IS NOT NULL AS started, finished_at IS NOT NULL AS finished, proposal, reason, failed_check,
-                masked, question_cut, body, raw, cards, calls, input_used, output_used
+                masked, question_cut, body, sent, raw, cards, calls, input_used, output_used
          FROM ai_sandbox WHERE requested_by = $1::uuid ORDER BY requested_at DESC, id DESC LIMIT 1",
     )
     .bind(cap.agent().to_string())
@@ -246,6 +251,7 @@ pub async fn latest(conn: &mut PgConnection, cap: &CanChangeSettings) -> Result<
                 failed_check: row.failed_check.map(u8::try_from).transpose().map_err(|_| RepoError::Corrupt)?,
                 masked: row.masked,
                 question_cut: row.question_cut,
+                sent: row.sent,
                 raw: row.raw,
                 cards: cards.iter().map(read_card).collect::<Option<_>>().ok_or(RepoError::Corrupt)?,
             })

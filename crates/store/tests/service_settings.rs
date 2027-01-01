@@ -968,11 +968,15 @@ async fn ac_p6_t12_uses_saved_and_audited() -> R {
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
     let uses = AiUses::default().with(AiUse::Summary, UseModel::Off).with(AiUse::Drafts, UseModel::Off);
-    for (seen, uses) in [(0, uses), (1, uses.with(AiUse::Drafts, UseModel::Server))] {
+    let drafts = |model| uses.with(AiUse::Drafts, model);
+    for (seen, uses, emails) in [(0, uses, 0), (1, drafts(UseModel::Server), 0), (2, drafts(UseModel::Service), 1)] {
         reauthenticated(&pool).await?;
         let new = AiDrafts::default().with_uses(uses);
         assert_eq!(service_settings::save_ai_drafts(&mut conn, &cap, reauth, new, seen, at).await?, Saved::Changed);
         assert_eq!(service_settings::ai_drafts(&mut conn).await?, (new, seen + 1));
+        // Les responsables ne sont prévenus que si un service extérieur se met à écrire.
+        let told = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'ai_service_changed'";
+        assert_eq!(sqlx::query_scalar::<_, i64>(told).fetch_one(&pool).await?, emails, "{seen}");
     }
     let journal: Vec<String> = sqlx::query_scalar(
         "SELECT concat_ws('|', details->>'setting', details->>'from', details->>'to') FROM audit.audit_log
@@ -980,7 +984,15 @@ async fn ac_p6_t12_uses_saved_and_audited() -> R {
     )
     .fetch_all(&pool)
     .await?;
-    assert_eq!(journal, ["ai_use_drafts|server|off", "ai_use_summary|server|off", "ai_use_drafts|off|server"]);
+    assert_eq!(
+        journal,
+        [
+            "ai_use_drafts|server|off",
+            "ai_use_summary|server|off",
+            "ai_use_drafts|off|server",
+            "ai_use_drafts|server|service"
+        ]
+    );
     let set = async |line: &str| {
         sqlx::query("UPDATE service_settings SET ai_uses = ARRAY[$1]").bind(line).execute(&pool).await
     };

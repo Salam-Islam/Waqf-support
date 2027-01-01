@@ -271,3 +271,28 @@ mod tests {
         );
     }
 }
+
+/// Ce qui manque avant qu'une fonction puisse se servir du service (ADR 0031 §4). Le reste de cette liste est tenu par le code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// Aucun service enregistré.
+    Service,
+    /// Le relais n'est pas installé sur le serveur : rien ne peut sortir.
+    Relay,
+    Contract,
+    Register,
+    /// Pas d'essai réussi avec ces réglages exacts.
+    Test,
+    /// Aucun thème au catalogue : la fiche n'aurait pas de sujet à donner.
+    Topics,
+}
+
+impl Missing {
+    /// Celles que `met` ne dit pas réunies, dans l'ordre où une personne les remplit. Vide : le service peut servir.
+    pub fn among(met: impl Fn(Self) -> bool) -> Vec<Self> {
+        [Self::Service, Self::Relay, Self::Test, Self::Contract, Self::Register, Self::Topics]
+            .into_iter()
+            .filter(|one| !met(*one))
+            .collect()
+    }
+}
