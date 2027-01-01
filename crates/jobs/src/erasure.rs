@@ -42,7 +42,7 @@ use crate::reception::Pause;
 /// Nom du fichier de la liste, dans le dossier des bruts.
 pub const LIST_FILE: &str = "erasures.list";
 /// Noms rendus par `/tasksz` : dernier passage en échec (liste inutilisable ou pleine, lignes ignorées, base, contact en
-/// échec) ; message en service venu d'un brut effacé.
+/// échec), ou liste refaite il y a moins d'une heure ; message en service venu d'un brut effacé.
 pub const BROKEN: &str = "effacement_en_panne";
 pub const REVIVED: &str = "efface_revenu";
 
@@ -73,15 +73,21 @@ impl Verdict {
                 self.failures.fetch_add(1, Ordering::Relaxed);
             }
         }
-        let relisted = outcome.as_ref().is_ok_and(|done| done.relisted > 0);
-        let left = self.relisted.load(Ordering::Relaxed).saturating_sub(1);
-        self.relisted.store(if relisted { limits::ERASURE_RELIST_ALERT_PASSES } else { left }, Ordering::Relaxed);
+        self.relisted.store(self.relisted.load(Ordering::Relaxed).saturating_sub(1), Ordering::Relaxed);
+        if outcome.as_ref().is_ok_and(|done| done.relisted > 0) {
+            self.lost();
+        }
         self.broken.store(!outcome.as_ref().is_ok_and(Pass::sound), Ordering::Relaxed);
         if matches!(outcome, Ok(_) | Err(PassError::List { .. }))
             || self.failures.load(Ordering::Relaxed) >= limits::ERASURE_GATE_MAX_FAILURES
         {
             self.settled.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Une liste perdue vient d'être refaite : l'alarme reste, même si la suite du passage a échoué.
+    fn lost(&self) {
+        self.relisted.store(limits::ERASURE_RELIST_ALERT_PASSES, Ordering::Relaxed);
     }
 
     pub fn broken(&self) -> bool {
@@ -267,7 +273,18 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     now: Timestamp,
 ) -> Result<Pass, PassError> {
     let mut done = Pass::default();
-    let listing = match replay(pool, list, now, &mut done).await {
+    pass_into(pool, blobs, list, now, &mut done).await.map(|()| done)
+}
+
+/// Comme `pass`, mais `done` dit aussi ce qui était fait avant un échec.
+async fn pass_into<B: BlobStore + Clone + Send + 'static>(
+    pool: &sqlx::PgPool,
+    blobs: &B,
+    list: &ErasureList,
+    now: Timestamp,
+    done: &mut Pass,
+) -> Result<(), PassError> {
+    let listing = match replay(pool, list, now, done).await {
         Ok(shas) => sweep(pool, &shas, now).await.map(|revived| done.revived = revived),
         Err(PassError::List { error, .. }) => match sweep(pool, &[], now).await {
             Ok(revived) => Err(PassError::List { error, revived }),
@@ -275,7 +292,7 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
         },
         Err(error) => Err(error),
     };
-    follow(pool, now, &mut done).await?;
+    follow(pool, now, done).await?;
     for sha in erasure::due_blobs(pool).await? {
         match erasure::clean_blob(pool, sha, async |sha| remove(blobs, sha).await.map_err(PassError::from)).await {
             Ok(()) => done.cleaned += 1,
@@ -286,7 +303,7 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
             Err(error) => return Err(error),
         }
     }
-    listing.map(|()| done)
+    listing
 }
 
 /// Copie dans la liste ce qui n'y est pas, puis la rejoue : contacts d'abord, dans l'ordre de la liste (l'empreinte du
@@ -416,8 +433,13 @@ pub async fn run<B, C, P>(
 {
     let mut busy_passes: u32 = 0;
     loop {
-        let (timed, outcome) = pass_log::watch(Task::Erasure, pass(pool, blobs, list, clock.now())).await;
+        let mut done = Pass::default();
+        let (timed, ended) = pass_log::watch(Task::Erasure, pass_into(pool, blobs, list, clock.now(), &mut done)).await;
+        let outcome = ended.map(|()| done);
         verdict.set(&outcome);
+        if done.relisted > 0 {
+            verdict.lost();
+        }
         match outcome {
             Ok(done) => {
                 busy_passes = if done.busy > 0 { busy_passes.saturating_add(1) } else { 0 };

@@ -459,12 +459,14 @@ pub async fn mark_listed(pool: &PgPool, ids: &[ContactId], now: Timestamp) -> Re
 /// écrire ; rend le nombre d'entrées. Les empreintes ne se distinguent de celles des personnes rendues anonymes que s'il
 /// n'y en a aucune : sinon elles sont laissées, la liste est bornée.
 pub async fn relist(pool: &PgPool, ids: &[ContactId], shas: &[RawSha256]) -> Result<usize, RepoError> {
+    // Ensemble ou rien : une moitié faite puis un échec laisserait la perte sans alerte.
+    let mut tx = pool.begin().await?;
     let contacts = sqlx::query(
         "UPDATE contact_erasures e SET listed_at = NULL WHERE e.listed_at > e.erased_at
             AND NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) AS l(id) WHERE l.id = e.contact_id)",
     )
     .bind(texts(ids))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     let raws = sqlx::query(
@@ -473,9 +475,10 @@ pub async fn relist(pool: &PgPool, ids: &[ContactId], shas: &[RawSha256]) -> Res
             AND NOT EXISTS (SELECT 1 FROM contact_erasures WHERE listed_at = erased_at)",
     )
     .bind(shas.iter().map(|sha| sha.as_bytes().to_vec()).collect::<Vec<_>>())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
+    tx.commit().await?;
     usize::try_from(contacts.saturating_add(raws)).map_err(|_| RepoError::Corrupt)
 }
 

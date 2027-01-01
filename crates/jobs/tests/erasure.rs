@@ -172,6 +172,28 @@ async fn ac_p2_t8b_lost_erasure_list_is_rebuilt() -> TestResult {
     Ok(())
 }
 
+/// Le passage qui refait la liste échoue ensuite (ici, une table illisible) : l'alerte reste une heure quand même.
+#[tokio::test]
+async fn ac_p2_t8b_lost_list_alert_survives_a_failed_pass() -> TestResult {
+    let dir = dir("lost_then_failed")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    erase_by_admin(&pool).await?;
+    let list = signed(&dir)?;
+    pass(&pool, &blobs, &list, now()?).await?;
+    std::fs::remove_file(dir.join(LIST_FILE))?;
+    sqlx::query("ALTER TABLE erasure_followups RENAME TO ailleurs").execute(&pool).await?;
+    let clock = testkit::FakeClock::new(now()?);
+    let verdict = Verdict::default();
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &verdict, &mut Passes(1)).await;
+    sqlx::query("ALTER TABLE ailleurs RENAME TO erasure_followups").execute(&pool).await?;
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &verdict, &mut Passes(limits::ERASURE_RELIST_ALERT_PASSES - 1))
+        .await;
+    assert!(verdict.broken(), "une heure, échec compris");
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &verdict, &mut Passes(1)).await;
+    assert!(!verdict.broken(), "puis plus");
+    Ok(())
+}
+
 /// La question que la copie hors du serveur pose à la base (`ERASED` de `offsite.sh`, comparée à celle du cluster par
 /// `testkit`) : qui doit être dans la liste. L'effacement d'il y a moins d'une heure peut encore y manquer, et une personne
 /// rendue anonyme n'y est jamais.
