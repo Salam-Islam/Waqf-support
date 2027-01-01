@@ -28,10 +28,21 @@ fn profile() -> Result<Profile, ProfileError> {
 /// Envoie l'essai au service. Le texte de la réponse n'est ni rendu ni gardé.
 pub async fn run(relay: Relay, address: &ServiceAddress, model: &ModelName, key: &ApiKey) -> Result<(), TrialError> {
     let profile = profile()?;
+    let client = connect(relay, address, model, key, &profile)?;
+    Ok(ask(&client, &profile).await?)
+}
+
+/// Le service enregistré, joint par le relais, au format qu'il attend.
+pub fn connect(
+    relay: Relay,
+    address: &ServiceAddress,
+    model: &ModelName,
+    key: &ApiKey,
+    profile: &Profile,
+) -> Result<OpenAiCompatible, ConfigError> {
     let endpoint = Endpoint::parse(&address.to_string())?;
     let key = Some(key.expose().to_owned());
-    let client = OpenAiCompatible::new(&profile, endpoint, model.as_str(), key, Reach::Relay(relay), dialect(address))?;
-    Ok(ask(&client, &profile).await?)
+    OpenAiCompatible::new(profile, endpoint, model.as_str(), key, Reach::Relay(relay), dialect(address))
 }
 
 /// Le format commun, avec le champ de limite que ce service attend.

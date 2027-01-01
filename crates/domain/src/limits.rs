@@ -986,8 +986,8 @@ pub const AI_BORROWED_DRAFTS_MAX: i64 = 10;
 pub const AI_RUN_OPEN_MAX_AGE: Duration = Duration::from_hours(24);
 /// IA : pause entre deux regards sur les brouillons demandés.
 pub const AI_DRAFT_POLL_INTERVAL: Duration = Duration::from_secs(5);
-/// Durée au plus d'un passage : trois appels au plus long (`AI_CALL_TIMEOUT_MAX`) et une marge. Au-delà, il est bloqué.
-pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(35);
+/// Durée au plus d'un passage : quatre appels au plus long (`AI_CALL_TIMEOUT_MAX`) et une marge. Au-delà, il est bloqué.
+pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(45);
 /// IA : trace d'un passage (coût, issue, fiches citées), gardée 12 mois ; son texte, comme un brouillon (`DRAFT_KEEP`).
 pub const AI_RUN_KEEP: Duration = Duration::from_hours(365 * 24);
 /// Bac à sable de l'IA (P6-T7) : question tapée, en caractères au plus.
@@ -1248,6 +1248,8 @@ pub const AI_LANGUAGE_SURE_LETTERS: usize = 40;
 /// IA, fiche vers un modèle externe (ADR 0026) : choix par liste au plus ; code d'un choix, en octets au plus.
 pub const AI_FORM_CHOICES_MAX: usize = 100;
 pub const AI_FORM_CODE_MAX_BYTES: usize = 40;
+/// IA : jetons écrits pour une fiche, au plus.
+pub const AI_FORM_OUTPUT_TOKENS: u32 = 150;
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
 pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
 /// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).
@@ -1262,6 +1264,10 @@ pub const AI_TESTS_WINDOW: Duration = Duration::from_mins(15);
 /// Un essai : sortie en jetons (un modèle qui réfléchit en dépense avant son mot), et délai.
 pub const AI_TEST_OUTPUT_TOKENS: u32 = 1_000;
 pub const AI_TEST_TIMEOUT: Duration = Duration::from_secs(40);
+/// IA : attente d'une réponse écrite par le service extérieur.
+pub const AI_SERVICE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Appels au modèle qu'il faut au moins pour une réponse écrite par un service extérieur : choix des textes, fiche, rédaction.
+pub const AI_SERVICE_CALLS_MIN: u32 = 3;
 /// La confirmation du service : adresse, modèle et clé.
 pub const AI_SERVICE_FORM_MAX_BYTES: usize = 2 * KIB;
 /// Relais vers les services d'IA (ADR 0031) : demande d'ouverture, puis début du TLS, en octets au plus.
