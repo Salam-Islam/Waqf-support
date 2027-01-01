@@ -137,6 +137,13 @@ textes des réponses vivent dans la bibliothèque.
 | Annuler un changement | Remet le texte de la version en ligne | Ajoute une révision égale au texte de la version en ligne |
 | À la mise en ligne | Copié dans la version | La dernière révision de chaque langue servie est copiée dans la version |
 
+« En ligne » est la version désignée, même bot arrêté : il peut être relancé. Ce qui attend la mise en ligne : la révision (texte commun,
+texte d'email et titre) de chaque langue dont cette version montre un autre texte commun, et l'archivage (la macro reste proposée). Ce qui
+n'attend pas : le titre général, les actions, une langue que le bot ne sert pas, et un texte d'email changé quand le texte commun est déjà celui
+en ligne, puisque le bot ne montre jamais un email. Une version que le contrôle refuse (lien retiré de la liste, contenu altéré) ne retient
+rien : une correction sert tout de suite. La page de la réponse dit, langue par langue, qu'un changement attend. L'IA, elle,
+lit la bibliothèque (`store::sources`) : ses propositions sont relues par un agent. Code : `store::responses::macro_of` et `macros` (P5-T3h).
+
 Une réponse citée par aucune version en ligne (macro réservée aux agents, ou réponse pas encore utilisée par le bot) se comporte comme une macro
 ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la bibliothèque doit tenir est dans PLAN P1-T12.
 

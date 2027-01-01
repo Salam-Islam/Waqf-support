@@ -502,6 +502,7 @@ responses-languages = Langues
 responses-archived = Archivée
 responses-to-review = À relire
 responses-to-review-help = Réponse reprise d'un ancien outil. Relisez chaque langue, puis mettez-la en service : d'ici là, personne ne peut l'insérer dans une demande et le bot ne la montre pas.
+responses-waits-for-bot = Changement pas encore en ligne : le bot et les réponses insérées dans une demande gardent la version en ligne jusqu'à la prochaine mise en ligne du bot.
 responses-put-in-service = Mettre en service
 responses-in-service = Réponse en service : elle peut maintenant être insérée dans une demande.
 responses-official = Procédure officielle

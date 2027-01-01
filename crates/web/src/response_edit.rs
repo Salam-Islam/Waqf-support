@@ -137,6 +137,8 @@ struct EditPage<'a> {
     archived: bool,
     /// Reprise d'un ancien outil, pas encore en service (P4-T3c).
     to_review: bool,
+    /// Le bot en ligne la cite : sa macro garde l'ancien texte de cette langue, ou la réponse archivée, jusqu'à la mise en ligne.
+    waits: bool,
     /// Mise en service à l'instant : la page le dit.
     in_service: bool,
     can_edit: bool,
@@ -279,6 +281,7 @@ async fn show(
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         let response = responses::get(&mut conn, id).await?;
+        let used = responses::macro_of(&mut conn, id, &state.settings.allowed_links).await?.0;
         let owner = store::agents::display_name(&mut conn, response.owner).await?.unwrap_or_default();
         // Noms des comptes : choix du responsable (rédacteur) et assignation d'une macro (qui peut la modifier).
         let can_manage = rights.editor().may_edit(response.scope, response.official, response.owner);
@@ -288,9 +291,9 @@ async fn show(
         } else {
             Vec::new()
         };
-        Ok::<_, ResponsesError>((response, owner, agents, catalogue))
+        Ok::<_, ResponsesError>((response, used, owner, agents, catalogue))
     };
-    let (response, owner_name, agents, catalogue) = match read.await {
+    let (response, used, owner_name, agents, catalogue) = match read.await {
         Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
@@ -338,6 +341,8 @@ async fn show(
     let (common, long) = response.original().map(|r| written(&r.translation)).unwrap_or_default();
     let original = (authored_blocks(&common), authored_blocks(&long));
     let current = revisions.iter().find(|r| r.lang == lang).copied();
+    // Dit sur la langue qui attend, ou sur toutes quand c'est l'archivage.
+    let waits = used.state != response.state || used.revisions.iter().find(|r| r.lang == lang) != current;
     let mut passages = rows_of(&response, current);
     let still = current.map(|r| r.revision).zip(origin_revision);
     // Rien n'a bougé depuis la lecture : le texte refusé revient dans son champ. Sans champ (réponse archivée, droit
@@ -376,6 +381,7 @@ async fn show(
             after_action: response.after_action,
             archived: response.state == ResponseState::Archived,
             to_review: response.state == ResponseState::ToReview,
+            waits,
             in_service: in_service && response.state == ResponseState::Active,
             can_edit,
             origin_revision,

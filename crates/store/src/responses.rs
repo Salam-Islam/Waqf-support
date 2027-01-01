@@ -2,22 +2,24 @@
 //! révisions immuables par langue ; une traduction note la révision du français qu'elle traduit. Une réponse publique
 //! ne se crée et ne se modifie qu'avec `CanEditSharedResponses` ; une réponse réservée aux agents (non officielle), par son
 //! responsable ou un administrateur seulement.
-//! Chaque écriture est auditée dans la même transaction. Avant P5, la dernière révision sert tout de suite. Une
-//! réponse archivée ne change plus, sauf pour être restaurée.
+//! Chaque écriture est auditée dans la même transaction. La dernière révision sert tout de suite aux macros, sauf ce que cite la
+//! version en ligne du bot ([`macro_of`], [`macros`]). Une réponse archivée ne change plus, sauf pour être restaurée.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanAdministerBot, CanEditSharedResponses, CanReply};
 use domain::import_key::ImportKey;
-use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
+use domain::response::{AllowedLinks, LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageRow, Rewritten};
 use domain::source::Source;
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::CitedResponse;
 use kb::response_import::{SavedReply, SavedText};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
+use crate::bot::BotStoreError;
+use crate::bot_live;
 
 /// Qui écrit : un rédacteur (`CanEditSharedResponses` : D5 ou D10, P5-T14c2a) ou un agent, pour ses réponses réservées
 /// aux agents.
@@ -542,24 +544,125 @@ async fn latest(tx: &mut PgConnection, ids: &[String]) -> Result<Vec<(String, Re
             return Err(ResponsesError::Corrupt);
         }
     }
-    // Textes de l'original cités par les traductions (une révision au plus par langue lue).
-    let cited = revisions.iter().filter_map(|(id, r)| r.source.map(|(lang, n)| (id, lang, n)));
-    let (mut cited_ids, mut cited_langs, mut cited_numbers) = (Vec::new(), Vec::new(), Vec::new());
-    for (id, lang, n) in cited {
-        cited_ids.push(id.clone());
-        cited_langs.push(lang.as_str().to_owned());
-        cited_numbers.push(i64::from(n));
+    with_sources(tx, &mut revisions).await?;
+    Ok(revisions)
+}
+
+/// Les révisions (réponse, langue, numéro) qui existent parmi `wanted`, sans le texte de l'original qu'elles citent.
+async fn numbered(
+    tx: &mut PgConnection,
+    wanted: impl Iterator<Item = (String, Locale, u32)>,
+) -> Result<Vec<(String, Revision)>, ResponsesError> {
+    let (mut ids, mut langs, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, lang, n) in wanted {
+        ids.push(id);
+        langs.push(lang.as_str().to_owned());
+        numbers.push(i64::from(n));
     }
-    let sources: Vec<RevisionRow> =
-        sqlx::query_as(CITED).bind(&cited_ids).bind(&cited_langs).bind(&cited_numbers).fetch_all(&mut *tx).await?;
-    let sources: Vec<(String, Revision)> = sources.into_iter().map(revision).collect::<Result<_, _>>()?;
-    for (id, current) in &mut revisions {
+    let rows: Vec<RevisionRow> =
+        sqlx::query_as(CITED).bind(&ids).bind(&langs).bind(&numbers).fetch_all(&mut *tx).await?;
+    rows.into_iter().map(revision).collect()
+}
+
+/// Textes de l'original cités par les traductions (une révision au plus par langue lue).
+async fn with_sources(tx: &mut PgConnection, revisions: &mut [(String, Revision)]) -> Result<(), ResponsesError> {
+    let cited = revisions.iter().filter_map(|(id, r)| r.source.map(|(lang, n)| (id.clone(), lang, n)));
+    let sources = numbered(tx, cited).await?;
+    for (id, current) in revisions {
         let cited = current
             .source
             .and_then(|(lang, n)| sources.iter().find(|(of, s)| of == id && s.lang == lang && s.revision == n));
         current.source_text = cited.map(|(_, s)| s.translation.clone());
     }
-    Ok(revisions)
+    Ok(())
+}
+
+/// Réponse, langue, révision, texte commun et ses liens (hôtes, chemins).
+type CommonRow = (String, String, i64, String, Vec<String>, Vec<String>);
+
+/// Remet dans `revisions` ce que la version en ligne du bot cite (AC-BOT-3, F-MACRO-4) : pour chaque texte qu'elle montre, la
+/// dernière révision qui a ce texte commun, à la place d'une plus récente ; un texte d'email modifié seul n'attend donc pas, le
+/// bot ne le montre jamais. Rend les réponses citées, que la macro propose même archivées. « En ligne » : la version désignée, même bot arrêté (il peut être
+/// relancé). Une version que le contrôle refuse ne cite rien ([`bot_live::cited_texts`]).
+async fn hold_online(
+    tx: &mut Transaction<'_, Postgres>,
+    server: &AllowedLinks,
+    revisions: &mut [(String, Revision)],
+) -> Result<Vec<String>, ResponsesError> {
+    let online = bot_live::cited_texts(tx, server).await.map_err(|error| match error {
+        BotStoreError::Database { code } => ResponsesError::Database { code },
+        _ => ResponsesError::Corrupt,
+    })?;
+    let shown = |id: &str, lang: &str| {
+        let texts = online.iter().find(|(of, _)| of == id).map(|(_, texts)| texts)?;
+        texts.iter().find(|(l, _)| l.as_str() == lang).map(|(_, text)| text.as_str())
+    };
+    let (mut ids, mut langs) = (Vec::new(), Vec::new());
+    for (id, latest) in revisions.iter() {
+        let lang = latest.lang.as_str();
+        if shown(id, lang).is_some_and(|text| text != latest.translation.common().authored()) {
+            ids.push(id.clone());
+            langs.push(lang.to_owned());
+        }
+    }
+    if !ids.is_empty() {
+        let rows: Vec<CommonRow> = sqlx::query_as(
+            "SELECT v.response_id::text, v.lang, v.revision::bigint, v.body,
+                    ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(v.body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+                    ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(v.body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i)
+             FROM unnest($1::uuid[], $2::text[]) AS w(id, lang) CROSS JOIN LATERAL
+                  (SELECT * FROM response_revisions r WHERE r.response_id = w.id AND r.lang = w.lang
+                   ORDER BY r.revision DESC LIMIT $3) v
+             ORDER BY v.revision DESC",
+        )
+        .bind(&ids)
+        .bind(&langs)
+        .bind(i64::from(limits::RESPONSE_ONLINE_LOOKBACK_MAX))
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut kept: Vec<(String, Locale, u32)> = Vec::new();
+        for (id, lang, number, body, hosts, paths) in rows {
+            let locale = Locale::parse(&lang).map_err(|_| ResponsesError::Corrupt)?;
+            let same = |text: ResponseText| shown(&id, &lang) == Some(text.authored().as_str());
+            // Une ancienne révision que les règles du jour refusent n'est pas celle que montre une version lisible.
+            if !kept.iter().any(|(of, l, _)| *of == id && *l == locale)
+                && text(&body, hosts, paths, TextKind::Common).is_ok_and(same)
+            {
+                kept.push((id, locale, u32::try_from(number).map_err(|_| ResponsesError::Corrupt)?));
+            }
+        }
+        let mut held = numbered(tx, kept.into_iter()).await?;
+        with_sources(tx, &mut held).await?;
+        for (id, revision) in held {
+            if let Some((_, slot)) = revisions.iter_mut().find(|(of, r)| *of == id && r.lang == revision.lang) {
+                *slot = revision;
+            }
+        }
+    }
+    Ok(online.into_iter().map(|(id, _)| id).collect())
+}
+
+/// La réponse `id` telle que sa macro l'insère : comme [`get`], mais ce que cite la version en ligne du bot attend la mise en
+/// ligne (texte, et archivage : elle reste active). Avec elle, ses traductions à revoir : celles qui ne traduisent ni l'original
+/// inséré, ni le dernier.
+pub async fn macro_of(
+    conn: &mut PgConnection,
+    id: ResponseId,
+    server: &AllowedLinks,
+) -> Result<(Response, Vec<Locale>), ResponsesError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let mut response = read(&mut tx, &[id]).await?.pop().ok_or(ResponsesError::UnknownResponse)?;
+    let before = response.clone();
+    let id = id.as_uuid().to_string();
+    let mut revisions: Vec<_> = response.revisions.drain(..).map(|r| (id.clone(), r)).collect();
+    if hold_online(&mut tx, server, &mut revisions).await?.contains(&id) {
+        response.state = ResponseState::Active;
+    }
+    tx.commit().await?;
+    response.revisions = revisions.into_iter().map(|(_, r)| r).collect();
+    let late = response.revisions.iter().filter(|r| response.late(r) && before.late(r)).map(|r| r.lang).collect();
+    Ok((response, late))
 }
 
 /// Traduction d'un texte commun en retard sur l'original (BOT §4, V3).
@@ -1356,6 +1459,15 @@ type SummaryRow = (String, String, String, bool, bool, String, String, String, V
 /// Toutes les réponses, actives d'abord, puis à relire, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`, lues dans un même
 /// état de la base ; les traductions à revoir suivent la règle de `Response::late`.
 pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
+    listed(conn, None).await
+}
+
+/// Comme [`list`], pour les macros : même règle que [`macro_of`].
+pub async fn macros(conn: &mut PgConnection, server: &AllowedLinks) -> Result<Listed, ResponsesError> {
+    listed(conn, Some(server)).await
+}
+
+async fn listed(conn: &mut PgConnection, online: Option<&AllowedLinks>) -> Result<Listed, ResponsesError> {
     let max = i64::try_from(limits::RESPONSE_LIST_MAX).unwrap_or(i64::MAX);
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
@@ -1371,9 +1483,20 @@ pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     let truncated = rows.len() > limits::RESPONSE_LIST_MAX;
     let rows: Vec<SummaryRow> = rows.into_iter().take(limits::RESPONSE_LIST_MAX).collect();
     let ids: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
-    let revisions = latest(&mut tx, &ids).await?;
+    let mut revisions = latest(&mut tx, &ids).await?;
+    let latest = revisions.clone();
+    let cited = match online {
+        Some(server) => hold_online(&mut tx, server, &mut revisions).await?,
+        None => Vec::new(),
+    };
     tx.commit().await?;
-    let rows = rows.into_iter().map(|row| summary(row, &revisions)).collect::<Result<_, _>>()?;
+    let mut rows: Vec<Summary> =
+        rows.into_iter().map(|row| summary(row, &revisions, &latest)).collect::<Result<_, _>>()?;
+    for row in &mut rows {
+        if cited.contains(&row.id.as_uuid().to_string()) {
+            row.state = ResponseState::Active;
+        }
+    }
     Ok(Listed { rows, truncated })
 }
 
@@ -1389,12 +1512,19 @@ pub async fn public_titles(conn: &mut PgConnection) -> Result<Vec<(ResponseId, S
     rows.into_iter().map(|(id, title)| Ok((ResponseId::parse(&id)?, title))).collect()
 }
 
-fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary, ResponsesError> {
+/// `latest` : les dernières révisions, quand `revisions` en retient d'autres ; même règle que [`macro_of`].
+fn summary(
+    row: SummaryRow,
+    revisions: &[(String, Revision)],
+    latest: &[(String, Revision)],
+) -> Result<Summary, ResponsesError> {
     let (id, title, scope, official, after_action, owner, state, source_lang, languages) = row;
     let origin = Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?;
     let own: Vec<&Revision> = revisions.iter().filter(|(of, _)| *of == id).map(|(_, r)| r).collect();
     let original = own.iter().find(|r| r.lang == origin).copied();
-    let late = own.iter().filter(|r| late_against(origin, original, r)).map(|r| r.lang).collect();
+    let newest = latest.iter().find(|(of, r)| *of == id && r.lang == origin).map(|(_, r)| r);
+    let is_late = |r: &&&Revision| late_against(origin, original, r) && late_against(origin, newest, r);
+    let late = own.iter().filter(is_late).map(|r| r.lang).collect();
     let titles = own.iter().filter_map(|r| r.title.clone().map(|t| (r.lang, t))).collect();
     let locales = |codes: Vec<String>| {
         codes.iter().map(|l| Locale::parse(l)).collect::<Result<Vec<_>, _>>().map_err(|_| ResponsesError::Corrupt)
@@ -1426,7 +1556,7 @@ pub struct InsertContext {
 
 /// Note que la réponse `id`, dans la langue `lang`, a été insérée dans la demande `number` (F-REPORT-3.2) : événement
 /// `ResponseInserted`, identifiant et langue seulement, jamais de texte. La demande ne change pas (ni statut ni version).
-/// `false` : rien de noté (demande, réponse active ou langue inconnue, ou
+/// `false` : rien de noté (demande, langue ou réponse inconnue, réponse archivée que le bot en ligne ne cite pas, ou
 /// `limits::RESPONSE_INSERTS_PER_CONVERSATION_MAX` atteint).
 pub async fn record_insert(
     conn: &mut PgConnection,
@@ -1442,7 +1572,9 @@ pub async fn record_insert(
          SELECT c.id, 'ResponseInserted', jsonb_build_object('response_id', r.id::text, 'language', $3::text), 'agent',
                 $4::uuid, 'epoch'::timestamptz + $5 * interval '1 microsecond'
          FROM conversations c, responses r
-         WHERE c.number = $1 AND r.id = $2::uuid AND r.archived_at IS NULL
+         WHERE c.number = $1 AND r.id = $2::uuid
+           AND (r.archived_at IS NULL OR EXISTS (SELECT 1 FROM bot_live l JOIN bot_versions b ON b.number = l.version
+                                                 WHERE strpos(b.texts, r.id::text) > 0))
            AND EXISTS (SELECT 1 FROM response_revisions v WHERE v.response_id = r.id AND v.lang = $3)
            AND (SELECT count(*) FROM conversation_events e
                 WHERE e.conversation_id = c.id AND e.type = 'ResponseInserted') < $6",

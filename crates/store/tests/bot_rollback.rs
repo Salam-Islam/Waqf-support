@@ -32,7 +32,7 @@ use store::bot_review::{self, ContentDigest, Rules};
 use store::bot_rollback::{self, Rollback};
 use store::bot_take_back;
 use store::bot_undo::{self, Way};
-use store::responses::{Editor, ResponsesError};
+use store::responses::{self, Editor, Listed, Response, ResponseState, ResponsesError};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -612,12 +612,8 @@ async fn ac_p5_t3_discarded_response_marked_once() -> R {
     Ok(())
 }
 
-/// Une langue ajoutée par la version quittée est marquée : elle ne repart que confirmée, et ne plus la servir l'annule.
-/// Le texte d'une réponse dans cette langue attend de même.
-#[tokio::test]
-async fn ac_p5_t3_discarded_language_marked() -> R {
-    let (pool, _db) = testkit::db::fresh().await?;
-    setup(&pool).await?;
+/// Après [`setup`], le même bot servi aussi en anglais, en ligne sous le numéro 3.
+async fn served_in_english(pool: &PgPool) -> R<[Locale; 2]> {
     let (fr, en) = (fr()?, Locale::parse("en")?);
     let both = [fr, en];
     let button = |text, next| {
@@ -627,16 +623,102 @@ async fn ac_p5_t3_discarded_language_marked() -> R {
         })
     };
     let buttons = vec![button("Mot de passe", 3)?, button("Autre", 4)?];
-    edit(&pool, 4, 2, BlockKind::Buttons { text: testkit::bot::message(&both, "Quel souci ?")?, buttons }).await?;
+    edit(pool, 4, 2, BlockKind::Buttons { text: testkit::bot::message(&both, "Quel souci ?")?, buttons }).await?;
     sqlx::query(
         "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, author_id, created_at)
          VALUES ($1::uuid, 'en', 1, 'Read the page.', '[]', 2, $2::uuid, now())",
     )
     .bind(R1)
     .bind(KB)
+    .execute(pool)
+    .await?;
+    assert_eq!(publish_in(pool, 5, &both).await, Ok(3));
+    Ok(both)
+}
+
+/// AC-BOT-3, F-MACRO-4 : chaque langue citée garde, pour les macros, la révision que montre la version en ligne, et la règle
+/// « à revoir » se lit entre ces textes-là ; un lien changé seul attend aussi. Un retour arrière rend l'ancien texte aux macros.
+#[tokio::test]
+async fn ac_p5_t3_macros_keep_each_language_online() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    served_in_english(&pool).await?;
+    // Une autre réponse, que le bot ne cite pas.
+    let other = "0193b5f0-0000-7000-8000-0000000000a9";
+    for sql in [
+        "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+         SELECT $2::uuid, 'Autre', 'public', owner_id, now(), now() FROM responses WHERE id = $1::uuid",
+        // Même texte que la version en ligne, autre adresse.
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
+         SELECT CASE WHEN v.n = 3 THEN $1::uuid ELSE $2::uuid END, 'fr', v.n, 'Lisez [la page](lien:1).',
+                jsonb_build_array(jsonb_build_object('host', 'aide.example.org', 'path', '/' || v.n)), r.owner_id, now()
+         FROM responses r, (VALUES (1), (2), (3)) AS v(n) WHERE r.id = $1::uuid",
+    ] {
+        sqlx::query(sql).bind(R1).bind(other).execute(&pool).await?;
+    }
+    let mut conn = pool.acquire().await?;
+    let (cited, other) = (ResponseId::parse(R1)?, ResponseId::parse(other)?);
+    let read = |r: &Response| r.revisions.iter().map(|v| (v.lang.as_str().to_owned(), v.revision, r.late(v))).collect();
+    let said = |lang: &str, revision, late| (lang.to_owned(), revision, late);
+    let used = |(r, late): &(Response, Vec<Locale>)| {
+        r.revisions.iter().map(|v| (v.lang.as_str().to_owned(), v.revision, late.contains(&v.lang))).collect::<Vec<_>>()
+    };
+    let links = allowed()?;
+    let mut rows: Vec<(String, u32, bool)> = read(&responses::get(&mut conn, cited).await?);
+    assert_eq!(rows, [said("en", 1, true), said("fr", 3, false)], "la bibliothèque");
+    rows = used(&responses::macro_of(&mut conn, cited, &links).await?);
+    assert_eq!(rows, [said("en", 1, false), said("fr", 2, false)], "la macro");
+    rows = used(&responses::macro_of(&mut conn, other, &links).await?);
+    assert_eq!(rows, [said("fr", 2, false)], "pas citée");
+    let late = |listed: &Listed| listed.rows.iter().map(|r| (r.id, r.late.len())).collect::<Vec<_>>();
+    assert_eq!(late(&responses::list(&mut conn).await?), [(other, 0), (cited, 1)]);
+    assert_eq!(late(&responses::macros(&mut conn, &links).await?), [(other, 0), (cited, 0)]);
+    // Le lien du texte en ligne retiré de la liste : le bot ne peut plus le montrer, la macro non plus.
+    rows = used(&responses::macro_of(&mut conn, cited, &AllowedLinks::default()).await?);
+    assert_eq!(rows, [said("en", 1, true), said("fr", 3, false)], "lien retiré");
+    // L'anglais change aussi : chaque langue garde la sienne.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, author_id, created_at)
+         VALUES ($1::uuid, 'en', 2, 'See the page.', '[]', 3, $2::uuid, now())",
+    )
+    .bind(R1)
+    .bind(KB)
     .execute(&pool)
     .await?;
-    assert_eq!(publish_in(&pool, 5, &both).await, Ok(3));
+    rows = used(&responses::macro_of(&mut conn, cited, &links).await?);
+    assert_eq!(rows, [said("en", 1, false), said("fr", 2, false)]);
+    // Retour à la version 2, en français seulement : l'anglais n'est plus cité ; à jour, puisqu'il traduit le dernier français.
+    assert_eq!(rollback_with(&pool, 6, 2, digest_of(&pool, 2).await?, &allowed()?).await?, 4);
+    rows = used(&responses::macro_of(&mut conn, cited, &links).await?);
+    assert_eq!(rows, [said("en", 2, false), said("fr", 2, false)]);
+    assert_eq!(late(&responses::macros(&mut conn, &links).await?), [(other, 0), (cited, 0)]);
+    Ok(())
+}
+
+/// Une nouvelle version qui ne cite plus une réponse rend sa macro à la bibliothèque : dernier texte, et archivée pour de bon.
+#[tokio::test]
+async fn ac_p5_t3_macro_freed_by_a_version_without_it() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    revise(&pool, 3, "Lisez [la nouvelle page](lien:1).").await?;
+    sqlx::query("UPDATE responses SET archived_at = now()").execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let (id, links) = (ResponseId::parse(R1)?, allowed()?);
+    let shape = |(r, _): (Response, Vec<Locale>)| (r.state, r.revisions.iter().map(|v| v.revision).collect::<Vec<_>>());
+    assert_eq!(shape(responses::macro_of(&mut conn, id, &links).await?), (ResponseState::Active, vec![2]));
+    edit(&pool, 4, 3, BlockKind::Team).await?;
+    assert_eq!(publish(&pool, 5).await, Ok(3));
+    assert_eq!(shape(responses::macro_of(&mut conn, id, &links).await?), (ResponseState::Archived, vec![3]));
+    Ok(())
+}
+
+/// Une langue ajoutée par la version quittée est marquée : elle ne repart que confirmée, et ne plus la servir l'annule.
+/// Le texte d'une réponse dans cette langue attend de même.
+#[tokio::test]
+async fn ac_p5_t3_discarded_language_marked() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let both = served_in_english(&pool).await?;
     assert_eq!(rollback(&pool, 6, 2).await?, 4);
     let mut conn = pool.acquire().await?;
     let marks = bot_rollback::discarded(&mut conn).await?;
