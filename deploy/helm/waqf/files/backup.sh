@@ -204,6 +204,9 @@ watch)
 	[[ ${WAQF_OFFSITE:-} != true ]] || pause=$ANSWER_SECONDS
 	trap '[[ -z $child ]] || kill "$child" 2>/dev/null || true; exit 0' TERM INT
 	while true; do
+		# PostgreSQL pas encore prêt : au prochain passage.
+		! pg_isready -q || bash "${0%/*}/restore.sh" expire ||
+			echo "backup.sh : sauvegarde chargée puis abandonnée pas vérifiée, nouvel essai dans $WATCH_SECONDS s" >&2
 		# Processus à part : son échec se dit et se réessaie.
 		if app_up && due; then
 			bash "$0" now &

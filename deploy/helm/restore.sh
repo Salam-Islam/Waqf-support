@@ -186,7 +186,13 @@ wait_ready() {
 }
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+loaded="" # sauvegarde chargée dont l'échange n'est pas encore demandé
+# Terminal fermé, Ctrl-C ou échec avant la demande : la base chargée ne reste pas dans le cluster.
+cleanup() {
+	[[ -z $loaded ]] || inside forget "$loaded" >/dev/null 2>&1 || true
+	rm -rf "$tmp"
+}
+trap cleanup EXIT
 from="" passwords=""
 if [[ ${2:-} == --from ]]; then
 	[[ $# -eq 3 ]] || usage
@@ -303,6 +309,7 @@ aucune | chargee | retenue)
 	fi
 	echo "Chargement et vérification, à côté de la base en service…"
 	summary=$(inside load "$dump") || die "sauvegarde refusée (raison plus haut)"
+	loaded=$dump
 	lacking=$(lacking_passwords) || die "mots de passe des boîtes illisibles ; rien n'a été changé"
 	for name in $lacking; do
 		summary+=$'\n'"ATTENTION : mot de passe « $name » absent, l'application ne démarrera pas sur cette base. S'arrêter ici et le poser : create-secrets.sh $NAMESPACE --mailbox $name"
@@ -320,22 +327,18 @@ Les emails restent dans la boîte mail. Une sauvegarde de la base en service est
 Aucune réponse ne partira avant « restore.sh $NAMESPACE --resume ».
 TXT
 	read -r -p "Pour continuer, écrivez l'adresse du site ($domain) : " answer || answer=""
-	if [[ $answer != "$domain" ]]; then
-		inside undo "$dump" || true
-		die "rien n'a été changé"
-	fi
+	[[ $answer == "$domain" ]] || die "rien n'a été changé"
 	if [[ -n $from ]]; then
 		# Avant l'échange : une base ne sert jamais sans ses fichiers. Un fichier en trop ne gêne pas, et une personne effacée le reste.
 		if ! send_files || { [[ -s $from/blobs/erasures.list ]] && ! send "$from/blobs/erasures.list" files files.sh erasures; }; then
-			inside undo "$dump" || true
 			die "fichiers des emails pas tous envoyés (raison plus haut) ; la base n'a pas changé. Relancer cette commande reprend l'envoi ; les fichiers déjà arrivés restent sur le disque"
 		fi
 		if ! bring_secrets; then
-			inside undo "$dump" || true
 			settle_secrets back || true
 			die "secrets pas enregistrés ; relancer cette commande"
 		fi
 	fi
+	loaded=""
 	if ! inside want "$dump" || ! restart; then
 		# Une demande oubliée s'appliquerait à un redémarrage que personne n'attend.
 		inside undo "$dump" && settle_secrets back && die "redémarrage ou demande impossible (accès, réseau) ; rien n'a été changé"
