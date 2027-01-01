@@ -3,7 +3,8 @@
 //! langue du contact, sinon l'anglais, sinon la langue d'origine de la réponse (`fallback` pour l'avertissement), le texte d'email s'il
 //! existe, variables remplacées (`empty` : variables restées vides). Rien n'est écrit : l'agent relit le texte dans
 //! le champ de réponse avant d'envoyer. `actions` : les actions de la macro (P1-T12e4), champs du formulaire de réponse
-//! libellés dans la langue de l'agent, montrés sous le champ et retirables avant l'envoi.
+//! libellés dans la langue de l'agent, montrés sous le champ et retirables avant l'envoi. Une réponse que cite le bot en ligne garde
+//! son texte en ligne, même archivée, jusqu'à la mise en ligne suivante (F-MACRO-4).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -103,7 +104,9 @@ pub(crate) async fn list(
         match responses::insert_context(&mut conn, number).await? {
             Some(context) => {
                 let unknown = responses::team_unknown_lang(&mut conn).await?;
-                responses::list(&mut conn).await.map(|listed| Some((context, listed, unknown)))
+                responses::macros(&mut conn, &state.settings.allowed_links)
+                    .await
+                    .map(|listed| Some((context, listed, unknown)))
             }
             None => Ok(None),
         }
@@ -174,7 +177,7 @@ pub(crate) async fn insert(
         let Some(context) = responses::insert_context(&mut conn, number).await? else {
             return Err(ResponsesError::UnknownResponse);
         };
-        let response = responses::get(&mut conn, id).await?;
+        let macro_of = responses::macro_of(&mut conn, id, &state.settings.allowed_links).await?;
         let agent = store::agents::display_name(&mut conn, rights.agent()).await?;
         let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
             tracing::error!(%error, "réponse : catalogue des étiquettes illisible");
@@ -182,9 +185,9 @@ pub(crate) async fn insert(
         })?;
         let agents = store::agents::assignable(&mut conn).await?;
         let unknown = responses::team_unknown_lang(&mut conn).await?;
-        Ok((context, response, agent, catalogue, agents, unknown))
+        Ok((context, macro_of, agent, catalogue, agents, unknown))
     };
-    let (context, response, agent, catalogue, agents, unknown) = match read.await {
+    let (context, (response, late), agent, catalogue, agents, unknown) = match read.await {
         Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
@@ -215,7 +218,7 @@ pub(crate) async fn insert(
         return internal(&ResponsesError::Corrupt);
     };
     // Traduction qui ne traduit pas le texte en vigueur de l'original : « à revoir », dit à l'agent (ADR 0022).
-    let late = response.late(revision);
+    let late = late.contains(&lang);
     // Demande email : le texte d'email s'il existe (formule de politesse, variables), sinon le texte commun.
     let common = revision.translation.common();
     let text = if context.email { revision.translation.email().unwrap_or(common) } else { common };
