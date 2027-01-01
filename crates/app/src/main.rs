@@ -4179,6 +4179,19 @@ mod tests {
         Ok(())
     }
 
+    /// P1-T25b et c : « Demander » lit et écrit avec le modèle de `[ai]` ; sans lui, ni l'un ni l'autre.
+    #[tokio::test]
+    async fn ac_p1_t25_orders_follow_the_local_model() -> anyhow::Result<()> {
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        let pool = sqlx::PgPool::connect_lazy("postgres://127.0.0.1/rien")?;
+        let (read, write) = crate::ai_orders(&parse_config(dev)?.0, &pool)?;
+        assert!(read.is_none() && write.is_none(), "rien d'allumé");
+        let with = format!("{dev}\n[ai]\nurl = \"http://llm:8080/v1\"\nmodel = \"modele-essai\"\n");
+        let (read, write) = crate::ai_orders(&parse_config(&with)?.0, &pool)?;
+        assert!(read.is_some() && write.is_some(), "lecture et écriture branchées");
+        Ok(())
+    }
+
     /// P6-T5b2b : sans `[ai]`, aucun modèle ; avec, seulement un modèle de la machine ou de la pile.
     #[tokio::test]
     async fn ac_p6_t5_only_a_local_model() -> anyhow::Result<()> {
