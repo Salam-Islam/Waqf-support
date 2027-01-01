@@ -65,17 +65,17 @@ fn texts(locale: &Locale) -> (&'static str, &'static str) {
     match locale.as_str() {
         "fr" => (
             "Nous avons bien reçu votre message [{n}]",
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n{h}\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}. Une personne de l'équipe vous répondra par email.\r\n\r\n{h}\
              Pour ajouter une précision, répondez simplement à cet email.\r\n\r\n{d}\r\n\r\nCeci est un message automatique.",
         ),
         "ar" => (
             "لقد وصلتنا رسالتكم [{n}]",
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n{h}\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}. سيرد عليكم شخص من الفريق بالبريد الإلكتروني.\r\n\r\n{h}\
              لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\n{d}\r\n\r\nهذه رسالة آلية.",
         ),
         _ => (
             "We have received your message [{n}]",
-            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n{h}\
+            "Hello,\r\n\r\nWe have received your message. Your request number is {n}. A person from the team will reply to you by email.\r\n\r\n{h}\
              To add anything, simply reply to this email.\r\n\r\n{d}\r\n\r\nThis is an automatic message.",
         ),
     }
@@ -87,17 +87,17 @@ fn form_texts(locale: &Locale) -> (&'static str, &'static str) {
     let (subject, _) = texts(locale);
     let body = match locale.as_str() {
         "fr" => {
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n{h}\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}. Une personne de l'équipe vous répondra par email.\r\n\r\n{h}\
              Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
              {d}\r\n\r\nSi vous n'avez rien demandé, ignorez cet email.\r\n\r\nCeci est un message automatique."
         }
         "ar" => {
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n{h}\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}. سيرد عليكم شخص من الفريق بالبريد الإلكتروني.\r\n\r\n{h}\
              لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
              {d}\r\n\r\nإذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية."
         }
         _ => {
-            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n{h}\
+            "Hello,\r\n\r\nWe have received your message. Your request number is {n}. A person from the team will reply to you by email.\r\n\r\n{h}\
              To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
              {d}\r\n\r\nIf you did not ask for anything, ignore this email.\r\n\r\nThis is an automatic message."
         }

@@ -26,7 +26,8 @@ enum View {
     /// La demande confirmée ; `draft` : le texte refusé, rendu à la personne (à copier si la demande est fermée).
     Talk {
         messages: Vec<TrackedMessage>,
-        closed: bool,
+        /// Où en est la demande, dit en premier.
+        stage: Stage,
         draft: String,
     },
     /// « Ce n'est pas moi » vient d'être dit.
@@ -34,6 +35,29 @@ enum View {
     Gone,
     /// Refus passager, sans rien dire de la demande.
     Later,
+}
+
+/// Où en est une demande confirmée, vue par la personne.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Son message attend notre réponse.
+    Waiting,
+    /// Notre réponse est partie en dernier.
+    Answered,
+    /// L'équipe la tient pour réglée ; un message la rouvre.
+    Resolved,
+    Closed,
+}
+
+impl Stage {
+    fn of(tracked: &Tracked) -> Self {
+        match tracked {
+            Tracked { closed: true, .. } => Self::Closed,
+            Tracked { resolved: true, .. } => Self::Resolved,
+            _ if tracked.messages.last().is_some_and(|message| message.ours) => Self::Answered,
+            _ => Self::Waiting,
+        }
+    }
 }
 
 #[derive(Template)]
@@ -53,6 +77,15 @@ impl Page<'_> {
     /// Date ISO 8601 (UTC) de l'attribut `datetime`.
     fn iso(&self, message: &TrackedMessage) -> String {
         message.at.replace(' ', "T") + "Z"
+    }
+
+    /// Le jour seul : l'heure du serveur (UTC) tromperait une personne qui n'est pas à cette heure (P3-T6b).
+    fn date<'m>(&self, message: &'m TrackedMessage) -> &'m str {
+        message.at.split(' ').next().unwrap_or_default()
+    }
+
+    fn hour<'m>(&self, message: &'m TrackedMessage) -> &'m str {
+        message.at.split(' ').nth(1).unwrap_or_default()
     }
 
     /// Le texte de l'équipe, mis en forme comme dans l'outil et dans l'email.
@@ -86,8 +119,9 @@ impl Shown {
 
     fn of(state: &AppState, tracked: Tracked) -> Result<Self, RepoError> {
         let number = ConversationNumber::new(tracked.number).map_err(|_| RepoError::Corrupt)?;
-        let Tracked { confirmed, closed, messages, .. } = tracked;
-        let view = if confirmed { View::Talk { messages, closed, draft: String::new() } } else { View::Ask(messages) };
+        let stage = Stage::of(&tracked);
+        let Tracked { confirmed, messages, .. } = tracked;
+        let view = if confirmed { View::Talk { messages, stage, draft: String::new() } } else { View::Ask(messages) };
         Ok(Self { number: number.to_text(&state.settings.conversation_prefix), view, notice: None })
     }
 }

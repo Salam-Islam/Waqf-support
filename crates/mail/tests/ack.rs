@@ -94,7 +94,7 @@ fn ac_p1_t16_ack_texts_fr_ar_en() -> R<()> {
         (
             "fr",
             "Nous avons bien reçu votre message [WS-12]",
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12. Une personne de l'équipe vous répondra par email.\r\n\r\n\
              Pour ajouter une précision, répondez simplement à cet email.\r\n\r\n\
              Les informations envoyées avec cette demande servent à la traiter. \
              Pour en demander une copie ou leur effacement, répondez à cet email.\r\n\r\n\
@@ -103,14 +103,14 @@ fn ac_p1_t16_ack_texts_fr_ar_en() -> R<()> {
         (
             "ar",
             "لقد وصلتنا رسالتكم [WS-12]",
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12. سيرد عليكم شخص من الفريق بالبريد الإلكتروني.\r\n\r\n\
              لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\nتُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.\r\n\r\n\
              هذه رسالة آلية.\r\nدعم الوقف",
         ),
         (
             "en",
             "We have received your message [WS-12]",
-            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
+            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12. A person from the team will reply to you by email.\r\n\r\n\
              To add anything, simply reply to this email.\r\n\r\n\
              The information sent with this request is used to handle it. \
              To ask for a copy of it or to have it erased, reply to this email.\r\n\r\n\
@@ -216,7 +216,7 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
         (
             "fr",
             "Nous avons bien reçu votre message [WS-12]",
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12. Une personne de l'équipe vous répondra par email.\r\n\r\n\
              Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
              Les informations envoyées avec cette demande servent à la traiter. \
              Pour en demander une copie ou leur effacement, répondez à cet email.\r\n\r\n\
@@ -225,7 +225,7 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
         (
             "ar",
             "لقد وصلتنا رسالتكم [WS-12]",
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12. سيرد عليكم شخص من الفريق بالبريد الإلكتروني.\r\n\r\n\
              لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
              تُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.\r\n\r\n\
              إذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية.\r\nدعم الوقف",
@@ -233,7 +233,7 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
         (
             "tr",
             "We have received your message [WS-12]",
-            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
+            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12. A person from the team will reply to you by email.\r\n\r\n\
              To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
              The information sent with this request is used to handle it. \
              To ask for a copy of it or to have it erased, reply to this email.\r\n\r\n\

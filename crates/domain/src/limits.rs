@@ -1557,6 +1557,8 @@ pub const HELP_RENDERS_MAX: usize = 2;
 /// Attente d'une place (lecture, rendu ou image) au plus, puis 503.
 pub const HELP_PLACE_WAIT: Duration = Duration::from_secs(2);
 pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;
+/// Articles montrés sous chaque sujet de l'accueil public (P4-T6) ; au-delà, un lien mène à tout le sujet.
+pub const HELP_HOME_ARTICLES_MAX: usize = 5;
 /// Une liste sert aussi longtemps sans relire la base : un article dépublié en part après ce délai.
 pub const HELP_LISTS_KEPT: Duration = Duration::from_secs(10);
 /// Attente de la base par l'accueil du cadre (P3-T5), en tout : au-delà, la page part sans bulletin ni recherche.
