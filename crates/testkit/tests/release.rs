@@ -352,7 +352,7 @@ fn release_info(name: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Erro
     script(
         &dir.join("bin/gh"),
         &format!(
-            "case \"$2\" in *check-runs*) printf 'check\\tcompleted\\t%s\\t1\\nimage\\tcompleted\\tsuccess\\t2\\nmutants\\tcompleted\\tskipped\\t3\\n' \"${{FAKE_CHECK:-success}}\"; [ -n \"${{FAKE_UNPUBLISHED:-}}\" ] || printf 'publish\\tcompleted\\tsuccess\\t4\\n';; */jobs/4/logs) echo '2026   REF: ghcr.io/salam-islam/waqf-support@{DIGEST}';; */pulls\\?*) echo 7;; */pulls/7/files*page=1) echo \"${{FAKE_FILE:-README.md}}\";; */pulls/7/files*) ;; *) exit 1;; esac"
+            "case \"$2\" in *check-runs*) printf 'check (1)\\tcompleted\\tsuccess\\t5\\ncheck (2)\\tcompleted\\t%s\\t1\\ne2e (1)\\tcompleted\\tsuccess\\t6\\n%s\\tcompleted\\tsuccess\\t7\\nimage\\tcompleted\\tsuccess\\t2\\nmutants\\tcompleted\\tskipped\\t3\\n' \"${{FAKE_CHECK:-success}}\" \"${{FAKE_PART:-e2e (2)}}\"; [ -n \"${{FAKE_UNPUBLISHED:-}}\" ] || printf 'publish\\tcompleted\\tsuccess\\t4\\n';; */jobs/4/logs) echo '2026   REF: ghcr.io/salam-islam/waqf-support@{DIGEST}';; */pulls\\?*) echo 7;; */pulls/7/files*page=1) echo \"${{FAKE_FILE:-README.md}}\";; */pulls/7/files*) ;; *) exit 1;; esac"
         ),
     )?;
     let setup = "set -e
@@ -386,6 +386,8 @@ fn ac_p2_t22k_release_info_gives_the_exact_command() -> TestResult {
     assert!(release_info("apres", &later)?.status.success());
     let refused = [
         ("FAKE_CHECK", "failure", "pas verte"),
+        ("FAKE_CHECK", "skipped", "« check (2) » absent ou sauté"),
+        ("FAKE_PART", "autre", "« e2e (2) » absent ou sauté"),
         ("FAKE_UNPUBLISHED", "1", "publish"),
         ("FAKE_SUPER", "50", "superutilisateur"),
         ("FAKE_FILE", "crates/store/migrations/0049_c.sql", "renuméroter"),

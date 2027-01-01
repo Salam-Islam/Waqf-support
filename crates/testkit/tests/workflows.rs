@@ -800,6 +800,10 @@ fn ac_p2_t22o_tests_split_without_losing_any() -> TestResult {
         assert!(!job.contains("exclude:") && !job.contains("include:"), "{name} : aucune part retirée");
         assert!(!job.contains("continue-on-error"), "{name} : aucun échec toléré");
     }
+    // La livraison exige chaque part par son nom : en ajouter une ici sans elle la bloquerait, ou la laisserait sans contrôle.
+    let release = fs::read_to_string(root.join("deploy/release-info.sh"))?;
+    let named = "for name in \"check (1)\" \"check (2)\" \"e2e (1)\" \"e2e (2)\" image publish; do\n";
+    assert!(release.contains(named), "release-info.sh attend les mêmes parts que ci.yml");
     let publish = job(&ci, "publish").ok_or("job publish absent")?;
     assert!(publish.contains("\n    needs: [check, gitleaks, kani, e2e, image]\n"), "publish attend toutes les parts");
     let check = job(&ci, "check").ok_or("job check absent")?;
