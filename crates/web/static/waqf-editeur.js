@@ -26,6 +26,18 @@
   const follow = (id) => document.querySelector("iframe[name=apercu]")?.contentWindow.postMessage(id, "*");
   // Gardés quand un geste remplace la page (`waqf-gestes.js`) : bloc choisi, vue ouverte, mots cherchés, défilements.
   let kept = null;
+  // Toutes les touches, derrière « ? » (P5-T18b) : la barre du dessin les écrivait par-dessus les blocs.
+  const keys = byId("touches");
+  document.body.append(keys);
+  document.addEventListener("click", ({ target }) => {
+    if (target.closest("#touches-ouvre")) keys.showModal();
+  });
+  byId("main").addEventListener("keydown", (event) => {
+    if (!["?", "؟"].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey || !event.target.matches(".bloc, [role=treeitem]")) return;
+    event.preventDefault();
+    keys.showModal();
+  });
+  document.addEventListener("waqf:dessin", () => byId("main").querySelector("#touches")?.remove());
   let [remember, open, voice, judge] = [() => {}, () => {}, () => {}, () => {}];
 
   const mount = () => {

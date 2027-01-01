@@ -51,6 +51,26 @@ pub(crate) struct Input {
     pub(crate) control: Control,
 }
 
+impl Input {
+    /// Le texte que le bloc montre : son message, son libellé, ou la description de son image.
+    pub(crate) fn is_told(&self) -> bool {
+        self.code.starts_with("text-") || self.code.starts_with("label-")
+    }
+}
+
+/// Parmi les langues d'un même texte, celle que le dessin montre (`bot_canvas::spoken`) : celle de l'écran, sinon le français, sinon une
+/// langue écrite ; rien d'écrit : la première, à remplir.
+pub(crate) fn shown(inputs: &[Input]) -> Option<&Input> {
+    let written = |input: &&Input| !input.value.is_empty();
+    let french = |input: &&Input| input.lang.as_ref().is_some_and(|lang| lang.code == "fr");
+    let first = inputs.first();
+    first
+        .filter(written)
+        .or_else(|| inputs.iter().filter(written).find(french))
+        .or_else(|| inputs.iter().find(written))
+        .or(first)
+}
+
 /// Ce que dit le bloc, sous un titre ; aucun texte : encore à écrire.
 pub(crate) struct Fact {
     pub(crate) label: String,
@@ -65,6 +85,8 @@ pub(crate) struct Fact {
 pub(crate) struct Go {
     pub(crate) id: u32,
     pub(crate) title: String,
+    /// Ce qu'il dit, sans sa sorte : une liste étroite montrerait sinon « Boutons : » et rien d'autre.
+    pub(crate) short: String,
 }
 
 /// Une sortie, son nom dans chaque langue (aucun pour une suite seule), et le bloc où elle mène.
@@ -83,6 +105,7 @@ pub(crate) struct Sheet {
     pub(crate) id: u32,
     pub(crate) icon: &'static str,
     pub(crate) title: String,
+    pub(crate) short: String,
     pub(crate) told: Told,
     pub(crate) facts: Vec<Fact>,
     /// Réponse de la bibliothèque et sous-parcours, à ouvrir ailleurs.
@@ -173,7 +196,7 @@ fn written(text: &str) -> Vec<Part> {
 
 impl Reader<'_> {
     pub(crate) fn go(&self, block: &Block) -> Go {
-        Go { id: block.id.get(), title: self.title(block) }
+        Go { id: block.id.get(), title: self.title(block), short: self.short(block) }
     }
 
     fn lang(&self, locale: &Locale) -> Lang {
@@ -384,6 +407,7 @@ impl Reader<'_> {
                 id: block.id.get(),
                 icon,
                 title: self.title(block),
+                short: self.short(block),
                 told: faults.blocks.get(&block.id).cloned().unwrap_or_default(),
                 facts: self.facts(block, edits),
                 response: kind.response().filter(|id| self.names.responses.contains_key(id)),
