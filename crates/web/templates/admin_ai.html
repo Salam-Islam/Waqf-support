@@ -28,11 +28,25 @@
 {%- for u in uses %}
 <label>{{ tr.msg(&format!("setting-{}", u.of.setting())) }}
 <select name="{{ u.of.setting() }}" aria-describedby="lit-{{ u.of.code() }}"{% if !owner %} disabled{% endif %}>
-{%- for (value, key, chosen) in u.choices %}
-<option value="{{ value }}"{% if *chosen %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- for c in u.choices %}
+<option value="{{ c.value }}"{% if c.chosen %} selected{% endif %}{% if c.closed %} disabled{% endif %}>{{ self.model_name(*c.model) }}</option>
 {%- endfor %}
 </select></label>
 <p class="hint" id="lit-{{ u.of.code() }}">{% if u.of == AiUse::Drafts %}{{ place.say(tr, "ai-use-drafts-reads") }}{% else %}{{ tr.msg(&format!("ai-use-{}-reads", u.of.code())) }}{% endif %}</p>
+{%- if u.of == AiUse::Drafts %}
+{%- if let Some(s) = service %}
+{%- if s.saved.is_none() %}
+<p class="hint">{{ tr.msg("ai-outside-how") }} <a href="#service">{{ tr.msg("ai-service-title") }}</a></p>
+{%- else if !s.missing.is_empty() %}
+<div id="manque"><p>{% if self.outside() %}{{ tr.msg("ai-missing-chosen") }}{% else %}{{ tr.msg("ai-missing") }}{% endif %}</p>
+<ul>
+{%- for one in s.missing %}
+<li>{{ tr.msg(crate::admin_ai_service::missing_key(**one)) }}</li>
+{%- endfor %}
+</ul></div>
+{%- endif %}
+{%- endif %}
+{%- endif %}
 {%- endfor %}
 <p>{{ tr.msg("ai-use-bot") }}</p>
 <p>{{ tr.msg("ai-use-voice") }}</p>

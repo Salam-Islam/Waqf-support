@@ -296,3 +296,77 @@ async fn ac_p6_t11_trial_only_counts_for_these_settings() -> R {
     assert_eq!(tries, 1);
     Ok(())
 }
+
+/// P6-T12b : le service ne s'ouvre que choisi, essayé et déclaré, et `still` voit tout changement. Le remplacer ou l'oublier rend
+/// l'écriture au modèle du serveur, au journal, et la politique change de date.
+#[tokio::test]
+async fn ac_p6_t12_service_opens_only_with_every_condition() -> R {
+    let b = bench().await?;
+    let mut one = wanted("https://ia.example.org/v1", Some(API_KEY))?;
+    b.save(&one).await?;
+    (one.key, one.contract, one.register) = (None, true, true);
+    let saved = b.save(&one).await?;
+    let open = async || -> R<Option<ai_service::Open>> {
+        let mut conn = b.pool.acquire().await?;
+        sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+        let open = ai_service::open(&mut conn, &b.sealing).await;
+        let writer = ai_service::writer(&mut conn).await;
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+        let chosen: bool = sqlx::query_scalar(
+            "SELECT 'drafts:service' = ANY (ai_uses) AND EXISTS (SELECT 1 FROM ai_service) FROM service_settings",
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        assert_eq!(writer?.is_some(), chosen);
+        Ok(open?)
+    };
+    assert!(open().await?.is_none(), "ni choisi, ni essayé");
+    assert!(b.passed(&saved.revision).await?);
+    assert!(open().await?.is_none(), "pas choisi");
+    let choose =
+        "UPDATE service_settings SET ai_on = true, ai_uses = '{drafts:service}', privacy_updated_at = to_timestamp(0)";
+    sqlx::query(choose).execute(&b.pool).await?;
+    let first = open().await?.ok_or("toutes les conditions")?;
+    assert_eq!(
+        (first.address.host(), first.model.as_str(), first.key.expose()),
+        ("ia.example.org", "modele-1", API_KEY)
+    );
+    let still = async || -> R<bool> { Ok(ai_service::still(&mut *b.pool.acquire().await?, &first).await?) };
+    assert!(still().await?);
+    one.contract = false;
+    b.save(&one).await?;
+    assert!(open().await?.is_none() && !still().await?, "déclaration retirée");
+    one.contract = true;
+    b.save(&one).await?;
+    assert!(open().await?.is_some() && !still().await?, "les réglages ont changé depuis");
+
+    let mut elsewhere = wanted("https://autre.example.org/v1", Some(API_KEY))?;
+    elsewhere.contract = true;
+    b.save(&elsewhere).await?;
+    let read = "SELECT cardinality(ai_uses), ai_version, privacy_updated_at > to_timestamp(0) FROM service_settings";
+    let after: (i32, i64, bool) = sqlx::query_as(read).fetch_one(&b.pool).await?;
+    assert_eq!(after, (0, 2, true), "un accord ne passe pas d'un service à l'autre");
+    let back = serde_json::json!({"setting": "ai_use_drafts", "from": "service", "to": "server"});
+    assert_eq!(b.lines().await?.iter().filter(|line| **line == back).count(), 1);
+
+    sqlx::query("UPDATE service_settings SET ai_on = false, ai_uses = '{drafts:service,summary:off}', privacy_updated_at = to_timestamp(0)")
+        .execute(&b.pool)
+        .await?;
+    let seen = b.stored().await?.ok_or("service")?.revision;
+    b.signed(ReauthPurpose::SensitiveSettings).await?;
+    b.save_at(None, &seen, NOW).await??;
+    let left: (Vec<String>, bool) =
+        sqlx::query_as("SELECT ai_uses, privacy_updated_at = to_timestamp(0) FROM service_settings")
+            .fetch_one(&b.pool)
+            .await?;
+    assert_eq!(left, (vec!["summary:off".to_owned()], true), "éteinte, l'IA ne change pas la politique");
+    // Pas encore choisi : une confirmation ouverte avant le changement ne vaut plus, elle nommait l'ancien service.
+    let version =
+        async || sqlx::query_scalar::<_, i64>("SELECT ai_version FROM service_settings").fetch_one(&b.pool).await;
+    b.save(&wanted("https://ia.example.org/v1", Some(API_KEY))?).await?;
+    let before = version().await?;
+    b.save(&wanted("https://autre.example.org/v1", Some(API_KEY))?).await?;
+    assert_eq!(version().await?, before + 1);
+    assert_eq!(b.lines().await?.iter().filter(|line| **line == back).count(), 2);
+    Ok(())
+}
