@@ -218,6 +218,15 @@ async fn ac_p6_t5_settings_turned_on_with_the_key() -> R {
     );
     assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
 
+    // Une réponse demande quatre appels : en dessous, il n'y en aurait jamais. Éteinte, l'IA garde n'importe quelle limite.
+    let few = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=3&ai_fresh_days=";
+    let (status, html) = get(&app, few, &owner).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("au moins 4 appels par jour"), "{html}");
+    assert_eq!(get(&app, &few.replace("day=3", "day=4"), &owner).await?.0, StatusCode::OK);
+    assert_eq!(get(&app, &few.replace("ai_on=1&", ""), &owner).await?.0, StatusCode::OK);
+    key(&pool).await?;
+    assert_eq!(save(&app, &owner, [1, 1, 3, 0], true).await?, StatusCode::UNPROCESSABLE_ENTITY);
+
     // Une limite changée seule n'annonce rien de plus ; éteindre, si.
     let (_, html) = get(&app, "/admin/ai/confirm?ai_on=1&ai_calls_a_day=50&ai_fresh_days=", &owner).await?;
     assert!(html.contains("<td>40</td><td>50</td>") && !html.contains("L’IA lira"), "{html}");

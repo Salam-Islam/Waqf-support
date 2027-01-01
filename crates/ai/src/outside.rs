@@ -425,10 +425,10 @@ mod tests {
     fn ac_p6_t12_rules_keep_the_same_contract() -> R {
         let contract = |rules: &'static str| rules.find("{\"decision\"").and_then(|at| rules.get(at..));
         assert_eq!(contract(RULES).ok_or("contrat")?, contract(draft::RULES).ok_or("contrat")?);
-        let print = [RULES, FILL].concat();
+        let print = [RULES, FILL, crate::opinion::ON_QUESTION, crate::opinion::ON_REPLY].concat();
         let print =
             print.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        assert_eq!((RULES_VERSION, print), (1_002, 2_233_698_178_494_851_129));
+        assert_eq!((RULES_VERSION, print), (1_002, 9_367_838_257_543_872_600));
         Ok(())
     }
 }

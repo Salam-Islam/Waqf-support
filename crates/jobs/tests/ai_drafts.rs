@@ -1272,6 +1272,24 @@ async fn ac_p6_t12_service_writes_from_the_form_only() -> R {
     Ok(())
 }
 
+/// P6-T10d : le modèle du serveur relit la réponse du service. Il y voit un avis religieux : l'agent ne reçoit rien, aucun texte
+/// n'est gardé, et la demande attend une personne.
+#[tokio::test]
+async fn ac_p6_t10_service_reply_refused_by_the_second_opinion() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.service_chosen().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let local = vec![tool(), chosen(), reply(FORM), subject("religion")];
+    let (local, outside) = b.both(local, vec![written_outside(card)]).await?;
+    assert_eq!((local.len(), outside.len()), (4, 1));
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Religious)));
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_drafts").fetch_one(&b.pool).await?;
+    assert_eq!(kept, 0);
+    Ok(())
+}
+
 /// Sans fiche possible, rien ne part et le modèle du serveur écrit.
 #[tokio::test]
 async fn ac_p6_t12_without_a_form_the_server_writes() -> R {

@@ -56,7 +56,7 @@ extérieur des réponses proposées et ce qu'il reçoit (la fiche à choix ferm�
    (sujets et produits du catalogue, langue de la réponse).
 2. Dehors : nos consignes, les trois réponses types, articles ou bulletins publics choisis au plus, et la fiche. Rien d'autre : `ChatRequest::from_form` n'accepte que des
    consignes d'un type fermé (`context::Instructions`), faites de phrases du code et de fiches publiques.
-3. Chez nous : les mêmes vérifications V1 à V13. Aucun repère de masquage n'est parti : une réponse qui en porte un est refusée.
+3. Chez nous : les mêmes vérifications V1 à V14 (V14 : le second avis, au §4). Aucun repère de masquage n'est parti : une réponse qui en porte un est refusée.
 - **Conditions** (`domain::ai_service::Missing`) : relais, essai réussi avec ces réglages exacts, contrat, registre, un thème au catalogue. L'écran dit celles qui manquent et le
   serveur refuse le choix. La tâche les relit avant chaque passage (`store::ai_service::open`), juste avant **chaque** envoi (`still`, avec la demande et l'IA allumée) et toutes les quelques secondes pendant l'appel.
 - **Jamais de repli silencieux** : une condition perdue donne « l'IA ne répond pas ». Seule exception, sans envoi : aucune fiche possible (sujet hors du catalogue, langue autre que
@@ -245,10 +245,10 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - **Ce qui annule un acte de culte** (P6-T10e) : « annule », « rompt », « break », « يبطل », « ينقض »… liés à la prière, au jeûne ou aux ablutions sont un avis, même avec un mot de
   l'outil dans la phrase (« le vernis rouge annule-t-il les ablutions ? »), dans la question et dans la réponse. « The update breaks the prayer times » passe.
 - **Second avis : existe (P6-T10d)** (`ai::opinion`). Avant le choix des fiches, puis sur la réponse ou la question proposée (V14), un appel court demande
-  au modèle local deux mots de nos listes : `religion` (oui, doute, non), puis `sujet` (heure, compte, outil, autre). Seul « non, outil » laisse continuer. Un
+  au modèle local deux mots de nos listes : `avis_religieux` (oui, doute, non), puis `sujet` (heure, compte, outil, autre). Seul « non, outil » laisse continuer. Un
   sujet réservé, un doute, une réponse hors liste, une panne ou un budget épuisé laisse la demande à une personne. Il passe **après** les gardes et ne
   lève aucun de leurs refus : une question déjà retenue ne lui est même pas envoyée. Il lit le message masqué **en entier**, y compris la fin que la
-  rédaction ne lit pas ; trop long pour être lu en entier (`Profile::redact_max_chars`), il va à une personne. Rien ne l'éteint à l'écran : c'est une
+  rédaction ne lit pas (l'objet de l'email n'est lu ni par les gardes, ni par lui, ni par la rédaction) ; trop long pour être lu en entier (`Profile::redact_max_chars`), il va à une personne. Rien ne l'éteint à l'écran : c'est une
   protection. Il lit le message, donc reste sur un modèle local (ADR 0026) : `ChatRequest` refuse tout autre lieu. Une réponse écrite par un
   service extérieur (P6-T12) passe par lui aussi, sur le modèle du serveur, avant que quelqu'un la voie.
   **Mesuré le 31 déc. 2026** avec le vrai modèle (Gemma 4 E4B, Q4_K_M, llama.cpp), sur des phrases inventées par une IA qui ne connaissait pas les
@@ -300,7 +300,7 @@ l'IA avait recopiée, insérée à la main ensuite, en laisse une.
 
 **Tâche `brouillons_ia` : existe (P6-T5b2b), éteinte au départ** (`jobs::ai_drafts`). Elle n'existe qu'avec la
 section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé). Un brouillon à la fois, le plus ancien demandé d'abord :
-- réglages (`service_settings.ai_*`) et dépense du jour relus en base avant chaque passage ; éteinte ou moins de quatre appels restants : pas d'appel,
+- réglages (`service_settings.ai_*`) et dépense du jour relus en base avant chaque passage ; éteinte ou moins de quatre appels restants (cinq avec un service extérieur ; l'écran refuse un jour plus court) : pas d'appel,
   la raison est notée ;
 - message masqué avec le nom et les adresses de la personne, **avant** toute lecture de fiche ; lecture et découpage des fiches sur un fil à part ;
 - le modèle est appelé sans connexion à la base retenue ; ce qu'il propose est gardé par `store::ai_runs`, la dépense réelle remplace le pire ;

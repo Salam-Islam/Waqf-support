@@ -113,10 +113,17 @@ impl AiDrafts {
         self.uses.get(AiUse::Drafts) == UseModel::Service
     }
 
-    /// Assez d'appels par jour pour au moins une réponse : le service extérieur en demande un de plus.
+    /// Appels par jour qui manqueraient pour proposer une seule réponse : combien il en faut au moins. `None` : il y en a assez, ou
+    /// aucune réponse n'est demandée (IA éteinte, ou éteinte pour les réponses).
     #[must_use]
-    pub fn enough_calls(self) -> bool {
-        !self.outside() || self.calls() >= limits::AI_SERVICE_CALLS_MIN
+    pub fn calls_wanted(self) -> Option<u32> {
+        let least = match self.uses.get(AiUse::Drafts) {
+            _ if !self.on => return None,
+            UseModel::Off => return None,
+            UseModel::Server => limits::AI_DRAFT_CALLS_MIN,
+            UseModel::Service => limits::AI_SERVICE_CALLS_MIN,
+        };
+        (self.calls() < least).then_some(least)
     }
 
     #[must_use]

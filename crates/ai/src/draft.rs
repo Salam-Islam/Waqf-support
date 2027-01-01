@@ -44,7 +44,7 @@ answer : answer_markdown et au moins une citation. ask_clarification : clarifyin
 
 /// Appels d'un brouillon : le second avis sur la demande, le choix, la rédaction, le second avis sur la réponse ; un de plus si la
 /// rédaction est redemandée.
-pub const CALLS_MIN: u32 = 4;
+pub const CALLS_MIN: u32 = limits::AI_DRAFT_CALLS_MIN;
 const CALLS_MAX: u32 = 5;
 
 /// Dépense d'un brouillon, au pire : deux avis, un choix, puis deux rédactions.

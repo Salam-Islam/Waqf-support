@@ -1274,6 +1274,9 @@ pub const AI_TEST_OUTPUT_TOKENS: u32 = 1_000;
 pub const AI_TEST_TIMEOUT: Duration = Duration::from_secs(40);
 /// IA : attente d'une réponse écrite par le service extérieur.
 pub const AI_SERVICE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Appels au modèle qu'il faut au moins pour une réponse écrite par le modèle du serveur : second avis sur la demande, choix des
+/// textes, rédaction, second avis sur la réponse.
+pub const AI_DRAFT_CALLS_MIN: u32 = 4;
 /// Appels au modèle qu'il faut au moins pour une réponse écrite par un service extérieur : second avis sur
 /// la demande, choix des textes, fiche, rédaction, second avis sur la réponse.
 pub const AI_SERVICE_CALLS_MIN: u32 = 5;

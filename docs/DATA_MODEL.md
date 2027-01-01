@@ -843,7 +843,7 @@ CREATE TABLE service_settings (
   -- Brouillons de l'IA (migration 0163, P6-T5b2b), avec leur propre version. Éteints au départ.
   ai_version         bigint NOT NULL DEFAULT 0,
   ai_on              boolean NOT NULL DEFAULT false,
-  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 4 ou 5)
+  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 4 à 6 ; l'écran en exige 4, ou 5 avec un service extérieur)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
   ai_uses            text[] NOT NULL DEFAULT '{}',   -- migration 0207 (P6-T12), sous ai_version : « fonction:choix », seulement ce qui n'est pas le modèle du serveur
   ai_topics_version  bigint NOT NULL DEFAULT 0,      -- migration 0203 (P6-T10), avec sa propre version
@@ -1271,7 +1271,7 @@ CREATE TABLE tracking_tokens (
 -- ai_sandbox : (migration 0201, P6-T7, `store::ai_sandbox`) un essai de l'IA sur une question inventée, demandé par un administrateur ; aussi sa
 --           file d'attente. id, requested_by → agents, requested_at, lang, question, puis comme `ai_runs` (started_at, finished_at, calls,
 --           input_used, output_used, comptés dans le même budget du jour, model, rules_version, proposal ou reason, question_cut), et le
---           chemin : masked (question lue par le modèle), failed_check (1 à 12, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON),
+--           chemin : masked (question lue par le modèle), failed_check (1 à 14, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON),
 --           sent (migration 0215 : le dernier texte parti vers le service extérieur ; nul, rien n'est parti, sauf arrêt brutal de l'application pendant l'essai).
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
