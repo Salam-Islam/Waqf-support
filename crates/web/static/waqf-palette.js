@@ -588,11 +588,12 @@
         });
       }
       // `guess` : le modèle l'a choisi, la page le dit.
-      function propose(says, act, guess) {
+      // `over` : le geste ne change rien de lui-même, il place le curseur ; la suite est à la personne.
+      function propose(says, act, guess, over) {
         settle("");
         requestAnimationFrame(() => (heard.textContent = `${guess ? bar.dataset.guess : bar.dataset.understood} ${says}`));
         confirm.hidden = false;
-        awaiting = { says, act };
+        awaiting = { says, act, over };
         // Le focus ne saute à Valider que si l'agent est resté dans la barre : ailleurs, sa frappe suivante ne
         // doit pas valider un geste à son insu. Jamais pour le modèle, qui répond quand il veut : une Entrée d'impatience validerait.
         if (document.activeElement === said && !guess) validate.focus();
@@ -691,9 +692,10 @@
             const there = now && (now.dataset.run === "go" || document.querySelector(now.dataset.target));
             if (there) run(now);
             return !!there;
-          }, guess);
+          }, guess, option.dataset.run === "focus");
         }
-        settle(`${bar.dataset.done} ${label(option)}`);
+        // Rien n'a changé : le curseur attend la personne au bon endroit. Une vue s'ouvre, elle se voit.
+        settle(option.dataset.run === "go" ? "" : `${bar.dataset.over} ${label(option)}`);
         run(option);
         // Le curseur est parti dans la page (répondre) : sur un écran étroit, le panneau le cacherait.
         if (narrow.matches && !bar.contains(document.activeElement)) hide();
@@ -756,8 +758,9 @@
         // Quelqu'un d'autre a touché la demande depuis : l'agent la relit et redit son ordre.
         if (spoken !== version()) return settle(bar.dataset.changed ?? "");
         const did = order.act();
-        settle(did ? `${bar.dataset.asked} ${order.says}` : (bar.dataset.absent ?? ""));
-        if (did && narrow.matches) show(false);
+        settle(did ? `${order.over ? bar.dataset.over : bar.dataset.asked} ${order.says}` : (bar.dataset.absent ?? ""));
+        // Parti dans la page, le curseur y reste ; sinon il revient où il était.
+        if (did && narrow.matches) bar.contains(document.activeElement) ? show(false) : hide();
       });
       const cancel = () => {
         drop();

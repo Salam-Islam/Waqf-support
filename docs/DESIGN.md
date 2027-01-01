@@ -86,7 +86,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   est sous la navigation, sur toute la largeur. Sous 62 rem, il se retire dès que l'ordre est fait. Fermé, il rend le focus là où il était. Ce n'est pas une fenêtre : la page reste lisible et utilisable. Un titre, un champ à trait, puis des exemples, que la réponse
   remplace. Entrée envoie la phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état (`role="status"`) l'annonce. Un geste qui
   change la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule, puis
-  ferme) ; aller se fait tout de suite (« Fait : … »), un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en
+  ferme) ; aller se fait tout de suite, sans message ; un geste à finir à la main (priorité, langue, étiquette, répondre, assigner) place le curseur et dit
+  « À vous de continuer : … », même choisi par le modèle puis validé (sous 62 rem, le panneau se retire : le curseur seul le montre) ; un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en
   proposition, sur sa propre ligne ; envoyer est refusé en mots.
   Phrase lue par le modèle (P1-T25b) : « L'IA lit votre phrase… », puis « L'IA propose : <geste> » avec les mêmes boutons ; aucun autre signe.
 - Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
