@@ -700,15 +700,22 @@ async fn ac_p5_t3_macros_keep_each_language_online() -> R {
 async fn ac_p5_t3_macro_freed_by_a_version_without_it() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
-    revise(&pool, 3, "Lisez [la nouvelle page](lien:1).").await?;
+    // Même texte que la version en ligne (un email changé, par exemple) : la macro prend la plus récente des deux.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
+         SELECT response_id, lang, 3, body, body_links, author_id, now() FROM response_revisions WHERE revision = 2",
+    )
+    .execute(&pool)
+    .await?;
+    revise(&pool, 4, "Lisez [la nouvelle page](lien:1).").await?;
     sqlx::query("UPDATE responses SET archived_at = now()").execute(&pool).await?;
     let mut conn = pool.acquire().await?;
     let (id, links) = (ResponseId::parse(R1)?, allowed()?);
     let shape = |(r, _): (Response, Vec<Locale>)| (r.state, r.revisions.iter().map(|v| v.revision).collect::<Vec<_>>());
-    assert_eq!(shape(responses::macro_of(&mut conn, id, &links).await?), (ResponseState::Active, vec![2]));
+    assert_eq!(shape(responses::macro_of(&mut conn, id, &links).await?), (ResponseState::Active, vec![3]));
     edit(&pool, 4, 3, BlockKind::Team).await?;
     assert_eq!(publish(&pool, 5).await, Ok(3));
-    assert_eq!(shape(responses::macro_of(&mut conn, id, &links).await?), (ResponseState::Archived, vec![3]));
+    assert_eq!(shape(responses::macro_of(&mut conn, id, &links).await?), (ResponseState::Archived, vec![4]));
     Ok(())
 }
 

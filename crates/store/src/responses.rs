@@ -5,6 +5,8 @@
 //! Chaque écriture est auditée dans la même transaction. La dernière révision sert tout de suite aux macros, sauf ce que cite la
 //! version en ligne du bot ([`macro_of`], [`macros`]). Une réponse archivée ne change plus, sauf pour être restaurée.
 
+use std::collections::BTreeMap;
+
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanAdministerBot, CanEditSharedResponses, CanReply};
 use domain::import_key::ImportKey;
@@ -613,25 +615,28 @@ async fn hold_online(
              FROM unnest($1::uuid[], $2::text[]) AS w(id, lang) CROSS JOIN LATERAL
                   (SELECT * FROM response_revisions r WHERE r.response_id = w.id AND r.lang = w.lang
                    ORDER BY r.revision DESC LIMIT $3) v
-             ORDER BY v.revision DESC",
+             ORDER BY v.revision ASC",
         )
         .bind(&ids)
         .bind(&langs)
         .bind(i64::from(limits::RESPONSE_ONLINE_LOOKBACK_MAX))
         .fetch_all(&mut **tx)
         .await?;
-        let mut kept: Vec<(String, Locale, u32)> = Vec::new();
+        // De la plus ancienne à la plus récente : la dernière qui a ce texte reste.
+        let mut kept: BTreeMap<(String, String), i64> = BTreeMap::new();
         for (id, lang, number, body, hosts, paths) in rows {
-            let locale = Locale::parse(&lang).map_err(|_| ResponsesError::Corrupt)?;
             let same = |text: ResponseText| shown(&id, &lang) == Some(text.authored().as_str());
             // Une ancienne révision que les règles du jour refusent n'est pas celle que montre une version lisible.
-            if !kept.iter().any(|(of, l, _)| *of == id && *l == locale)
-                && text(&body, hosts, paths, TextKind::Common).is_ok_and(same)
-            {
-                kept.push((id, locale, u32::try_from(number).map_err(|_| ResponsesError::Corrupt)?));
+            if text(&body, hosts, paths, TextKind::Common).is_ok_and(same) {
+                kept.insert((id, lang), number);
             }
         }
-        let mut held = numbered(tx, kept.into_iter()).await?;
+        let wanted = kept.into_iter().map(|((id, lang), number)| {
+            let lang = Locale::parse(&lang).map_err(|_| ResponsesError::Corrupt)?;
+            Ok((id, lang, u32::try_from(number).map_err(|_| ResponsesError::Corrupt)?))
+        });
+        let wanted: Vec<_> = wanted.collect::<Result<_, ResponsesError>>()?;
+        let mut held = numbered(tx, wanted.into_iter()).await?;
         with_sources(tx, &mut held).await?;
         for (id, revision) in held {
             if let Some((_, slot)) = revisions.iter_mut().find(|(of, r)| *of == id && r.lang == revision.lang) {
