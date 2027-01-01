@@ -572,7 +572,7 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
   couches « Traductions », « Changements », « Chiffres », erreurs marquées par un texte et une forme, jamais par la couleur seule.
 - **Vue Plan** : le même graphe en Tree View, un bloc à plusieurs entrées montré une fois puis en renvoi ; tous les gestes logiques y existent.
 - **Clavier** : un seul arrêt de tabulation ; les flèches suivent les liens (pas la géométrie) ; Alt + flèche déplace d'une case ; Ctrl L
-  « Relier à… » (liste cherchable) ; Entrée ou F2 ouvre le panneau ; Ctrl K, Ctrl Z, Ctrl Maj Z, Ctrl C / V / D, Suppr ; aucune touche-lettre
+  « Relier à… » (liste cherchable) ; Entrée ouvre le panneau, F2 écrit sur le bloc ; Ctrl K, Ctrl Z, Ctrl Maj Z, Ctrl C / V / D, Suppr, Ctrl Entrée ; aucune touche-lettre
   seule. Une table d'équivalence des gestes (souris, clavier, menu) est vérifiée par un test bout en bout.
 - **Arabe** : le canevas suit le sens de l'interface (Début à droite) ; positions stockées en coordonnées logiques, miroir à l'affichage.
 - **Téléphone** (sous 60 rem) : vue Plan par défaut ; le canevas se lit (pincer, deux doigts) sans glisser-déposer ; les gestes de la §13
@@ -882,13 +882,16 @@ autorisés se remplit avant l'import.
   | Déplacer un bloc | Glisser | Flèches « Place dans le dessin » | Alt et une flèche |
   | Rendre toutes les places | « Ranger » | « Ranger » | « Ranger » |
   | Relier une sortie | Glisser son « + » | « Mène à » | « Mène à » |
-  | Ajouter un bloc | « + » du bloc | « Ajouter un bloc ici » | « Ajouter un bloc ici » |
+  | Écrire le texte d'un bloc | Double clic sur le texte | Champ du panneau | F2, Tab vers le texte suivant, Entrée |
+  | Insérer un bloc entre deux | « + » de la flèche | « Ajouter un bloc ici » | « Ajouter un bloc ici » |
+  | Défaire un lien | Clic droit sur la flèche | « Mène à » | « Mène à » |
+  | Ajouter un bloc | « + » du bloc | « Ajouter un bloc ici » | Ctrl Entrée, ou « Ajouter un bloc ici » |
   | Dupliquer un bloc | « Dupliquer » | « Dupliquer » | Ctrl D, ou « Dupliquer » |
   | Copier, coller un bloc | « Copier », puis « Coller la copie » de la palette | Les mêmes boutons | Ctrl C, Ctrl V, ou les mêmes boutons |
   | Choisir plusieurs blocs | Un cadre tracé avec Maj | Maj et un clic | Maj et Espace, Ctrl A |
   | Déplacer, copier, retirer plusieurs blocs | Glisser l'un d'eux ; boutons de leur fiche | Boutons de leur fiche | Alt et une flèche, Ctrl C, Ctrl D, ou les boutons |
   | Faire un sous-parcours de plusieurs blocs | Bouton de leur fiche | Bouton de leur fiche | Le nom, puis Entrée |
-  | Retirer un bloc | « Retirer ce bloc » | « Retirer ce bloc » | « Retirer ce bloc » |
+  | Retirer un bloc | « Retirer », ou clic droit | « Retirer » | Suppr, ou « Retirer » |
   | Ajouter, monter, descendre, retirer un bouton | Boutons du panneau | Boutons du panneau | Boutons du panneau |
   | Annuler, rétablir | Boutons en tête | Boutons en tête | Ctrl Z, Ctrl Maj Z, ou les boutons |
   | Agrandir, tout voir | Ctrl et molette | « + », « − », « Tout voir » | « + », « − », « Tout voir » |
@@ -906,7 +909,7 @@ autorisés se remplit avant l'import.
   suivant (le dernier pris) ; vers l'arrière, celui d'où l'on vient ; haut et bas, les autres sorties du même bloc ; Début (Home), le premier bloc ;
   un bloc que rien n'atteint se trouve, au clavier, à côté du Début ; avant et arrière s'inversent en arabe. Un lecteur d'écran lit tout le bloc et où mène chaque
   sortie. Pas encore : positions enregistrées.
-- **Existe** (P5-T5a) : **panneau du bloc choisi** (clic, Entrée, Espace ou F2) : ce qu'il dit dans chaque langue, ses réglages, où mène chaque
+- **Existe** (P5-T5a) : **panneau du bloc choisi** (clic, Entrée ou Espace) : ce qu'il dit dans chaque langue, ses réglages, où mène chaque
   sortie et d'où l'on vient, chaque voisin étant un bouton (la langue de l'écran d'abord ; un lien d'une réponse par son
   libellé, suivi du site où il mène) ; « Fermer » ou Échap ramène au bloc. **Vue Plan** (« Liste ») : les blocs qui se
   suivent restent au même niveau, chaque sortie nommée en ouvre un ; toujours dépliée. **Recherche** dans tous les textes du parcours affiché ;
@@ -930,6 +933,12 @@ autorisés se remplit avant l'import.
   comprises ; le détail est dans le panneau du bloc, et ce qu'aucun bloc ne montre (langues, parcours, blocs retirés) en tête de page.
   « Chiffres ». **Existe** (P5-T8b5, `web::bot_figures`), pour la version en ligne et pour les changements en attente : les visites de chaque
   écran sur les quatre dernières semaines entières, et ce qu'en perdent les écrans « à regarder » (§11) ; le détail est dans le panneau du bloc.
+- **Gestes sur le dessin** (P5-T18, `waqf-ecrire.js`, `waqf-menu.js`, **existe**), pour qui modifie le bot (D10) : un double clic sur un texte du bloc
+  l'écrit sur place ; le texte passe par le champ du panneau (`data-ecrit`), donc par les mêmes contrôles. Un clic droit ouvre les actions du bloc,
+  ou de la flèche (insérer, défaire). Dupliquer, copier et retirer sont en haut du panneau. « ? » montre les touches. Rien de tout cela n'est
+  le seul chemin : chaque geste a son bouton ou son champ dans le panneau. Sur téléphone, un bloc ouvert réduit l'en-tête à l'essentiel.
+  La palette s'ouvre à côté du « + » (au milieu sur un petit écran) ; quelques lettres ou les flèches y mènent à une sorte. Entrée dans le texte
+  d'un bouton va au suivant, en ajoute un après le dernier, et retire le dernier resté vide.
 - **Avant et après** (P5-T12c, `web::bot_editor`, `web::bot_changes::show_drawn`, **existe**), pour qui suit le bot (D8) : dans la couche « Changements », « Avant »
   dessine la version en ligne, avec ce qui va disparaître (« Retiré ») et ce qui change ; « Après », les changements en attente. Une version de
   l'historique se dessine pareil (`/bot?version=12`), telle qu'elle a été mise en ligne (texte des réponses compris, titres du jour), à côté de celle d'avant.

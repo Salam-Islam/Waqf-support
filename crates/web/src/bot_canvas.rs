@@ -129,11 +129,12 @@ pub(crate) struct Card {
     pub(crate) next: String,
 }
 
-/// Un lien dessiné : ses deux blocs, la hauteur de son départ dans le premier, et son tracé (attribut `d`).
+/// Un lien dessiné : ses deux blocs, le rang de la sortie d'où il part, la hauteur de son départ dans le premier, et son tracé (attribut `d`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Wire {
     pub(crate) from: u32,
     pub(crate) to: u32,
+    pub(crate) rank: usize,
     pub(crate) out: usize,
     pub(crate) path: String,
 }
@@ -334,11 +335,20 @@ impl<'a> Reader<'a> {
     /// Un bloc en une ligne : sa sorte, puis le début de ce qu'il dit.
     pub(crate) fn title(&self, block: &Block) -> String {
         let kind = self.face(&block.kind).1;
-        let Some(said) = self.said(block) else { return kind };
-        match said.char_indices().nth(EXCERPT) {
-            Some((end, _)) => format!("{kind} : {}…", said.get(..end).unwrap_or_default().trim_end()),
-            None => format!("{kind} : {said}"),
-        }
+        self.excerpt(block).map_or_else(|| kind.clone(), |said| format!("{kind} : {said}"))
+    }
+
+    /// Le début de ce qu'il dit, ou sa sorte s'il ne dit rien.
+    pub(crate) fn short(&self, block: &Block) -> String {
+        self.excerpt(block).unwrap_or_else(|| self.face(&block.kind).1)
+    }
+
+    fn excerpt(&self, block: &Block) -> Option<String> {
+        let said = self.said(block)?;
+        Some(match said.char_indices().nth(EXCERPT) {
+            Some((end, _)) => format!("{}…", said.get(..end).unwrap_or_default().trim_end()),
+            None => said,
+        })
     }
 
     fn leads(&self, target: Option<BlockId>) -> String {
@@ -458,6 +468,7 @@ fn unsigned(n: i32) -> usize {
 /// Un lien en cours de tracé, d'une colonne à la suivante ; tout est compté de gauche à droite, le miroir vient à l'écriture.
 struct Link {
     source: BlockId,
+    rank: usize,
     /// Hauteur du départ dans son bloc.
     out: usize,
     from: usize,
@@ -678,7 +689,7 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offset
             let Some((target, &(to, end))) = target.and_then(|id| Some((id, entry.get(&id)?))) else { continue };
             let y = card.y + port(card, rank);
             let path = format!("M{} {}", mirror(card.x + WIDTH), y + sy);
-            links.push(Link { source: block.id, out: y - card.y, from: cell.column, to, target, y, end, path });
+            links.push(Link { source: block.id, rank, out: y - card.y, from: cell.column, to, target, y, end, path });
         }
     }
     // Un lien va toujours vers une colonne suivante (`layout`) ; celles qu'il traverse se passent entre deux blocs.
@@ -715,7 +726,7 @@ pub(crate) fn draw(reader: &Reader<'_>, faults: &Faults, shades: &Shades, offset
         } else {
             link.path
         };
-        Wire { from: link.source.get(), to: link.target.get(), out: link.out, path }
+        Wire { from: link.source.get(), to: link.target.get(), rank: link.rank, out: link.out, path }
     });
     let links = links.collect();
     let cards = placed.into_iter().map(|(_, card, block)| {
@@ -947,7 +958,7 @@ mod tests {
     fn ac_p5_t11_long_link_takes_the_nearest_gap() -> R {
         let target = BlockId::new(9)?;
         for (y, end, told) in [(110, 110, 88), (135, 135, 152), (110, 300, 152)] {
-            let link = Link { source: target, out: 0, from: 0, to: 2, target, y, end, path: String::new() };
+            let link = Link { source: target, rank: 0, out: 0, from: 0, to: 2, target, y, end, path: String::new() };
             assert_eq!(lanes(&[&link], &[(0, 100), (140, 300)]).get(&target), Some(&told));
         }
         let fr = [domain::Locale::parse("fr")?];

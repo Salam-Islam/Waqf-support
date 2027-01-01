@@ -742,6 +742,31 @@ async fn ac_p5_t12_refused_sub_flow_keeps_what_was_typed() -> R {
     Ok(())
 }
 
+/// Deux sous-parcours de même nom ne se distingueraient pas dans l'éditeur : ni créé, ni renommé ainsi, et la saisie reste.
+#[tokio::test]
+async fn ac_p5_t18_sub_paths_have_distinct_names() -> R {
+    let bench = Bench::with("admin", &plan_with_subs()).await?;
+    let says_why = "un autre sous-parcours porte déjà ce nom";
+    let refused = StatusCode::UNPROCESSABLE_ENTITY;
+    for (name, from) in [("numéro", ""), ("Libre", "2")] {
+        let form = [("kind", "sub"), ("op", OP), ("name", name), ("from", from), ("exit", "Fini")];
+        let (status, _, html) = bench.post("create", &form).await?;
+        assert!(status == refused && says(&html).contains(says_why), "{name} : {status} {}", says(&html));
+        assert!(html.contains(&format!(r#"value="{name}""#)), "{html}");
+    }
+    let (_, html) = bench.get("/bot/flows").await?;
+    let seen = was(&html, 3, "edit")?;
+    let edit = |name| [("flow", "3"), ("was", seen.as_str()), ("name", name), ("exit", "Fini")];
+    let (status, _, html) = bench.post("edit", &edit("Numéro")).await?;
+    assert!(status == refused && says(&html).contains(says_why), "{status} {}", says(&html));
+    assert_eq!(bench.gestures().await?, Vec::<String>::new());
+    // Son propre nom, écrit autrement, reste permis ; celui d'un parcours aussi.
+    assert_eq!(bench.post("edit", &edit("LIBRE")).await?.0, StatusCode::OK);
+    let form = [("kind", "sub"), ("op", OP), ("name", "Accueil"), ("from", ""), ("exit", "Fini")];
+    assert_eq!(bench.post("create", &form).await?.0, StatusCode::OK);
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p5_t12_sub_flow_and_its_exits_renamed() -> R {
     let bench = Bench::with("admin", &plan_with_subs()).await?;

@@ -469,9 +469,14 @@
       if (!byId("etat").hasAttribute("data-attention")) byId("etat").textContent = byId("etat").dataset[what];
     };
     const later = () => {
-      if (postponed !== detail) tell("later");
+      if (postponed !== detail) tell({ refus: "barred", session: "ended" }[detail] ?? "later");
       postponed = detail;
     };
+    // Session finie : la relire mènerait à la connexion. Le dire suffit, avant que la personne n'écrive pour rien.
+    if (detail === "session") {
+      later();
+      return;
+    }
     if (immersed()) {
       later();
       return;

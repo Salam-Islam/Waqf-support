@@ -36,11 +36,13 @@ async function open(page: Page, lang = "fr", counted = true) {
     document.dispatchEvent(new Event("visibilitychange"));
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
   });
-  return { sent, bodies, problems, shown, block, tap, hide };
+  // Une demande de plus, vue à son tour : tout ce que la page avait envoyé avant elle l'a été aussi.
+  const settled = () => page.evaluate(() => fetch("/healthz").then((answer) => answer.text()));
+  return { sent, bodies, problems, shown, block, tap, hide, settled };
 }
 
 test("ac_p5_t8_page_tells_screens_and_exits", async ({ page }) => {
-  const { sent, bodies, problems, shown, block, tap, hide } = await open(page);
+  const { sent, bodies, problems, shown, block, tap, hide, settled } = await open(page);
   await hide();
   expect(sent, "choix de la langue : aucun écran du bot n'est encore vu").toEqual([]);
   await shown.getByRole("link", { name: "Français" }).click();
@@ -58,7 +60,7 @@ test("ac_p5_t8_page_tells_screens_and_exits", async ({ page }) => {
   // Rien de neuf : rien ne repart.
   const before = bodies.length;
   await hide();
-  await page.waitForTimeout(200);
+  await settled();
   expect(bodies.length).toBe(before);
   expect(bodies[0]).toEqual({ version: VERSION, lang: "fr", channel: "site", events: expect.any(Array) });
   expect(problems).toEqual([]);
@@ -122,10 +124,10 @@ test("ac_p5_t8_removed_frame_still_tells", async ({ page }) => {
 });
 
 test("ac_p5_t8_example_page_sends_nothing", async ({ page }) => {
-  const { sent, shown, tap, hide } = await open(page, "fr", false);
+  const { sent, shown, tap, hide, settled } = await open(page, "fr", false);
   await shown.getByRole("link", { name: "Français" }).click();
   await tap("w");
   await hide();
-  await page.waitForTimeout(200);
+  await settled();
   expect(sent).toEqual([]);
 });

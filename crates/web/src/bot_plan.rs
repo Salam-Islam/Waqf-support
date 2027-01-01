@@ -90,7 +90,7 @@ impl Walk<'_> {
     }
 
     fn block(&mut self, block: &Block, level: usize, note: Option<Note>) {
-        let Go { id, title } = self.reader.go(block);
+        let Go { id, title, .. } = self.reader.go(block);
         let icon = self.reader.face(&block.kind).0;
         self.lines.push(Line { level, row: Row::Block { id, title, icon, note } });
     }

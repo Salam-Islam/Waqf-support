@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::{
-    AnswerKind, Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange, PathPrefix,
-    compare,
+    AnswerKind, Block, BlockId, BlockKind, Button, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange,
+    PathPrefix, compare,
 };
 use domain::bot::{Piece, Texts};
 use domain::{Locale, ResponseId};
@@ -103,6 +103,11 @@ fn told(before: Fact, after: Fact) -> (String, String) {
     if before.value == after.value { (before.exact, after.exact) } else { (before.value, after.value) }
 }
 
+/// Entre guillemets ; l'arabe n'y met pas d'espaces.
+pub(crate) fn quoted(tr: &Tr<'_>, text: &str) -> String {
+    if tr.lang() == "ar" { format!("«{text}»") } else { format!("« {text} »") }
+}
+
 /// Séparateurs d'une liste et de deux phrases, dans la langue de l'écran.
 pub(crate) fn separators(tr: &Tr<'_>) -> (&'static str, &'static str) {
     match tr.lang() {
@@ -180,6 +185,49 @@ fn identity(kind: &BlockKind) -> String {
     }
 }
 
+/// Le rang d'aujourd'hui de chaque bouton d'avant. Un bouton ajouté ou retiré décale les suivants sans les changer : ceux
+/// de même libellé se retrouvent d'abord (plus longue suite commune), les autres vont ensemble dans l'ordre. Un bouton
+/// retiré prend un rang qu'aucun autre n'a.
+fn became(old: &[Button], new: &[Button]) -> Vec<usize> {
+    if old.len() == new.len() {
+        return (0..old.len()).collect();
+    }
+    let same = |i: usize, j: usize| old.get(i).zip(new.get(j)).is_some_and(|(a, b)| a.label == b.label);
+    // `best[i][j]` : combien se retrouvent à partir de `i` et `j` ; rien au-delà des bords.
+    let mut best = vec![vec![0_usize; new.len()]; old.len()];
+    let at = |best: &[Vec<usize>], i: usize, j: usize| best.get(i).and_then(|row| row.get(j)).copied().unwrap_or(0);
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            let found =
+                if same(i, j) { at(&best, i + 1, j + 1) + 1 } else { at(&best, i + 1, j).max(at(&best, i, j + 1)) };
+            if let Some(cell) = best.get_mut(i).and_then(|row| row.get_mut(j)) {
+                *cell = found;
+            }
+        }
+    }
+    // Les retrouvés, dans l'ordre : un bouton d'avant est laissé de côté quand le passer ne fait perdre personne.
+    let (mut kept, mut next) = (Vec::new(), 0);
+    for i in 0..old.len() {
+        let needed = at(&best, i, next) > at(&best, i + 1, next);
+        if let Some(j) = (next..new.len()).find(|j| same(i, *j)).filter(|j| *j == next || needed) {
+            kept.push((i, j));
+            next = j + 1;
+        }
+    }
+    let mut out: Vec<usize> = (0..old.len()).map(|i| new.len() + i).collect();
+    let (mut from, mut into) = (0, 0);
+    // La fin des deux listes ferme le dernier écart, comme un bouton retrouvé.
+    for (i, j) in kept.into_iter().chain([(old.len(), new.len())]) {
+        for (was, is) in (from..i).zip(into..j).chain([(i, j)]) {
+            if let Some(rank) = out.get_mut(was) {
+                *rank = is;
+            }
+        }
+        (from, into) = (i + 1, j + 1);
+    }
+    out
+}
+
 /// Un côté de la comparaison.
 struct Side<'a> {
     graph: &'a Graph,
@@ -212,8 +260,10 @@ impl Side<'_> {
         let said = self.held(flow, kind).replace('\n', " ");
         match said.char_indices().nth(EXCERPT_CHARS) {
             _ if said.is_empty() => sort,
-            Some((end, _)) => format!("{sort} « {}… »", said.get(..end).unwrap_or_default()),
-            None => format!("{sort} « {said} »"),
+            Some((end, _)) => {
+                format!("{sort} {}", quoted(self.tr, &format!("{}…", said.get(..end).unwrap_or_default())))
+            }
+            None => format!("{sort} {}", quoted(self.tr, &said)),
         }
     }
 
@@ -229,7 +279,8 @@ impl Side<'_> {
         Fact::new(about, self.tr.msg(label), value, key)
     }
 
-    fn block_facts(&self, id: BlockId) -> Option<Vec<Fact>> {
+    /// `other` : l'autre côté, quand `self` est celui d'avant. Un bouton y garde le rang de celui qu'il est devenu.
+    fn block_facts(&self, id: BlockId, other: Option<&Side<'_>>) -> Option<Vec<Fact>> {
         let (flow, block) = self.block(id)?;
         let (kind, reader, tr) = (&block.kind, self.reader(flow), self.tr);
         let mut facts = vec![
@@ -269,16 +320,19 @@ impl Side<'_> {
             let held = self.held(flow, kind);
             facts.extend((!held.is_empty()).then(|| self.keyed(About::Held, "bot-log-held", held, identity(kind))));
         }
+        let now = other.and_then(|side| side.block(id)).map(|(_, block)| block.kind.buttons()).unwrap_or_default();
+        let became = became(kind.buttons(), now);
+        let place = |rank: usize| became.get(rank).copied().unwrap_or(rank);
         for (rank, button) in kind.buttons().iter().enumerate() {
             let label = tr.with("bot-log-button", rank + 1);
-            facts.extend(each(|l| About::Button(rank, l), &label, &button.label, |t| t.as_str().to_owned()));
+            facts.extend(each(|l| About::Button(place(rank), l), &label, &button.label, |t| t.as_str().to_owned()));
         }
         let mut named = reader.exits(kind).into_iter();
         for (rank, target) in kind.exits().into_iter().enumerate() {
             let label = named.next().map_or_else(|| tr.msg("bot-log-next"), |exit| tr.with("bot-log-exit", exit));
             let value = target.and_then(|id| self.block_title(id)).unwrap_or_else(|| tr.msg("bot-log-nowhere"));
             let key = target.map_or_else(String::new, |id| id.get().to_string());
-            facts.push(Fact::new(About::Exit(rank), label, value, key));
+            facts.push(Fact::new(About::Exit(place(rank)), label, value, key));
         }
         Some(facts)
     }
@@ -288,7 +342,7 @@ impl Side<'_> {
     fn flow_facts(&self, id: FlowId, other: Option<&Graph>) -> Option<Vec<Fact>> {
         let (rank, flow) = self.flow(id)?;
         let ahead = self.graph.flows().iter().take(rank);
-        let names: Vec<String> = ahead.clone().map(|flow| format!("« {} »", flow.name.as_str())).collect();
+        let names: Vec<String> = ahead.clone().map(|flow| quoted(self.tr, flow.name.as_str())).collect();
         let shared = |id: FlowId| other.is_none_or(|graph| graph.flows().iter().any(|flow| flow.id == id));
         let common = ahead.filter(|flow| shared(flow.id)).count();
         let place = self.keyed(About::Rank, "bot-log-rank", (rank + 1).to_string(), common.to_string());
@@ -312,7 +366,7 @@ pub(crate) fn seen(tr: &Tr<'_>, kind: &FlowKind) -> String {
     let trigger = match kind {
         FlowKind::Default => return tr.msg("bot-log-seen-default"),
         FlowKind::Sub { exits } => {
-            let exits: Vec<String> = exits.iter().map(|exit| format!("« {} »", exit.as_str())).collect();
+            let exits: Vec<String> = exits.iter().map(|exit| quoted(tr, exit.as_str())).collect();
             return tr.with("bot-log-seen-sub", exits.join(comma));
         }
         FlowKind::Main(trigger) => trigger,
@@ -420,7 +474,11 @@ pub(crate) fn changes(before: Option<Shown<'_>>, after: Shown<'_>, names: &Names
             Target::Languages | Target::Response(_) => continue,
             Target::Block(id) => {
                 let title = new.block_title(id).or_else(|| old.as_ref().and_then(|side| side.block_title(id)));
-                (title.unwrap_or_default(), old.as_ref().and_then(|side| side.block_facts(id)), new.block_facts(id))
+                (
+                    title.unwrap_or_default(),
+                    old.as_ref().and_then(|side| side.block_facts(id, Some(&new))),
+                    new.block_facts(id, None),
+                )
             }
         };
         let found = change(tr, target, title, was, is);
@@ -459,7 +517,7 @@ mod tests {
     use store::bot_history::Content;
     use store::bot_review::ContentDigest;
 
-    use super::{Change, changes};
+    use super::{Button, Change, became, changes};
     use crate::bot_canvas::Names;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -526,6 +584,48 @@ mod tests {
         Ok(())
     }
 
+    /// Un bouton par lettre : où va chacun quand on en ajoute, retire, récrit ou déplace. Un rang au-delà de la nouvelle
+    /// liste veut dire « retiré ».
+    #[test]
+    fn ac_p5_t18_each_button_is_found_again() -> R {
+        let buttons = |letters: &str| -> R<Vec<Button>> {
+            // Un bloc d'une autre sorte n'a pas de bouton.
+            if letters.is_empty() {
+                return Ok(Vec::new());
+            }
+            let button = |letter: char| format!(r#"{{"label":{{"fr":"{letter}"}},"next":3}}"#);
+            let list = letters.chars().map(button).collect::<Vec<_>>().join(",");
+            let blocks = format!(
+                r#"{{"id":1,"type":"start","next":2}},{{"id":2,"type":"buttons","text":{{"fr":"Quoi ?"}},"buttons":[{list}]}},{{"id":3,"type":"team"}}"#
+            );
+            let graph = content(&flow(1, "Un", DEFAULT, &blocks), "")?.graph;
+            let block = graph.flows().iter().flat_map(|flow| &flow.blocks).find(|block| block.id.get() == 2);
+            Ok(block.ok_or("bloc")?.kind.buttons().to_vec())
+        };
+        for (old, new, wanted) in [
+            ("ab", "xy", vec![0, 1]),
+            ("ab", "xab", vec![1, 2]),
+            ("ab", "axb", vec![0, 2]),
+            ("ab", "", vec![0, 1]),
+            ("abc", "bc", vec![2, 0, 1]),
+            ("abc", "ac", vec![0, 3, 1]),
+            ("abc", "xy", vec![0, 1, 4]),
+            ("aqb", "azwb", vec![0, 1, 3]),
+            ("abcz", "acy", vec![0, 4, 1, 2]),
+            // Deux du même nom : le premier reste le premier.
+            ("aab", "ab", vec![0, 3, 1]),
+            // Déplacé : on garde ce qui en retrouve le plus.
+            ("ab", "bax", vec![3, 0]),
+            ("abc", "cxab", vec![2, 3, 6]),
+            ("ab", "baa", vec![3, 0]),
+            ("axb", "bayz", vec![4, 5, 0]),
+            ("aa", "bac", vec![0, 1]),
+        ] {
+            assert_eq!(became(&buttons(old)?, &buttons(new)?), wanted, "{old} > {new}");
+        }
+        Ok(())
+    }
+
     /// Deux listes de même nom restent deux listes, et le bloc dit laquelle il remplit.
     #[test]
     fn ac_p5_t16_history_names_the_list() -> R {
@@ -548,6 +648,37 @@ mod tests {
         let [line] = same.as_slice() else { return Err(format!("{same:?}").into()) };
         let (old, new) = line.split_once("Liste : ").and_then(|(_, said)| said.split_once(" > ")).ok_or("écart")?;
         assert!(old != new && old.contains("Idées") && new.contains("Idées"), "{line}");
+        Ok(())
+    }
+
+    /// Un bouton retiré ou ajouté au milieu ne fait pas croire que les suivants ont changé.
+    #[test]
+    fn ac_p5_t18_removed_button_leaves_the_others_alone() -> R {
+        let with = |buttons: &[&str]| {
+            let buttons = buttons.iter().map(|said| format!(r#"{{"label":{{"fr":"{said}"}},"next":3}}"#));
+            let blocks = format!(
+                r#"{{"id":1,"type":"start","next":2}},{{"id":2,"type":"buttons","text":{{"fr":"Quoi ?"}},"buttons":[{}]}},{{"id":3,"type":"team"}}"#,
+                buttons.collect::<Vec<_>>().join(",")
+            );
+            content(&flow(1, "Un", DEFAULT, &blocks), "")
+        };
+        let lines = |before: &[&str], after: &[&str]| -> R<Vec<String>> {
+            let found = flat(&said(&with(before)?, &with(after)?)?);
+            Ok(found.iter().filter_map(|line| line.rsplit_once(" / ").map(|(_, said)| said.to_owned())).collect())
+        };
+        let team = "Écrire à l’équipe";
+        let (all, less) = (["Compte", "Horaires", "Son", "Autre"], ["Compte", "Horaires", "Autre"]);
+        assert_eq!(lines(&all, &less)?, ["Bouton 3 (fr) : Son > -".to_owned(), format!("« Son » mène à : {team} > -")]);
+        assert_eq!(lines(&less, &all)?, ["Bouton 3 (fr) : - > Son".to_owned(), format!("« Son » mène à : - > {team}")]);
+        // Un retiré, un autre réécrit : chacun sa ligne.
+        assert_eq!(
+            lines(&all, &["Compte", "Heures", "Autre"])?,
+            [
+                "Bouton 2 (fr) : Horaires > Heures".to_owned(),
+                "Bouton 3 (fr) : Son > -".to_owned(),
+                format!("« Son » mène à : {team} > -"),
+            ]
+        );
         Ok(())
     }
 

@@ -27,6 +27,7 @@ use crate::bot::{self, BotStoreError};
 use crate::bot_approval::{self, SecondPersonPolicy};
 use crate::bot_key::{self, BotKey};
 use crate::bot_rollback;
+use crate::bot_rollback::blocking;
 use crate::bot_rules;
 use crate::responses::{self, LateTranslation, ResponsesError};
 use crate::sessions::ReauthPurpose;
@@ -154,8 +155,10 @@ pub struct Checked {
     pub version: Option<u64>,
     /// Les siennes, sinon `first`.
     pub languages: Vec<Locale>,
-    /// `None` : un texte cité de la bibliothèque ne se lit plus ; le bot se montre quand même.
+    /// `None` : un texte cité de la bibliothèque, ou la version en ligne, ne se lit plus ; le bot se montre quand même.
     pub findings: Option<Vec<GraphFinding>>,
+    /// Changements écartés que la mise en ligne refuserait ; aucun compté quand `findings` manque.
+    pub aside: usize,
 }
 
 /// `None` : aucun changement en attente. `first` : les langues d'un bot jamais mis en ligne.
@@ -187,8 +190,17 @@ pub async fn check_draft(
         Err(BotStoreError::Corrupt) => None,
         Err(error) => return Err(error),
     };
+    // Version en ligne illisible : ce qui reste écarté ne se compte pas, donc rien n'est dit juste.
+    let (findings, aside) = match findings {
+        None => (None, 0),
+        found => match blocking(&mut tx, &languages).await {
+            Ok(waiting) => (found, waiting.len()),
+            Err(BotStoreError::Corrupt) => (None, 0),
+            Err(error) => return Err(error),
+        },
+    };
     tx.commit().await?;
-    Ok(Some(Checked { draft, version, languages, findings }))
+    Ok(Some(Checked { draft, version, languages, findings, aside }))
 }
 
 /// Étiquettes de l'encodage de l'empreinte : le fichier d'échange canonique, une par format. Changer de format ou de mise en

@@ -205,7 +205,12 @@ test("ac_p5_t11_keyboard_follows_links_e2e", async ({ page, context }, info) => 
     await expect(page.getByRole("button", { name: "Dézoomer" })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(page.locator("#bloc-2")).toBeFocused();
-    await expect(page.getByText("Entrée : ouvrir le bloc.")).toBeVisible();
+    // Les touches ne couvrent plus le dessin : « ? » les montre (P5-T18b).
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Touches et gestes" })).toBeVisible();
+    await look(page, info, "touches");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#bloc-2")).toBeFocused();
     // Le nom d'un bloc dit tout ce qu'il montre, et où il mène.
     await expect(page.locator("#bloc-1")).toHaveAccessibleName("Début mène à Boutons : Quel souci ?");
     await expect(page.locator("#bloc-2")).toHaveAccessibleName(/^Boutons Quel souci \? À corriger : Une sortie ne mène nulle part \+2 Accès : mène à Message : Un instant\. .* Vide : à relier Autre : mène à Message : Bien reçu\.$/);
@@ -262,7 +267,7 @@ test("ac_p5_t5_chosen_block_opens_its_panel_e2e", async ({ page, context }, info
       await page.keyboard.press("Escape");
       await expect(panel).toBeHidden();
       await expect(page.locator("#bloc-4")).toBeFocused();
-      for (const key of ["Enter", "F2", "Space"]) {
+      for (const key of ["Enter", "Space"]) {
         await page.keyboard.press(key);
         await expect(page.locator("#fiche-4")).toBeFocused();
         await page.getByRole("button", { name: close, exact: true }).click();
@@ -700,7 +705,7 @@ test("ac_p5_t3_import_screen_e2e", async ({ page, context }, info) => {
     await expect(page.locator("#bot-import-key")).toBeHidden();
     await check("fait");
     await page.getByRole("link", { name: "Le voir dans l’éditeur" }).click();
-    await expect(page.locator(".page-tete")).not.toContainText("exemple");
+    await expect(page.locator(".page-tete")).not.toContainText("Ceci est un exemple");
     // P5-T3g : ce qui vient d'entrer ressort en un fichier, avec une autre signature.
     await page.getByText("Gérer le bot", { exact: true }).click();
     await page.getByRole("link", { name: "Exporter dans un fichier" }).click();

@@ -147,6 +147,29 @@ test("ac_p5_t12_text_being_typed_never_moves_e2e", async ({ browser }) => {
   expect(sql("SELECT plan FROM bot_draft")).toContain("Le sien");
 });
 
+// Écrire sur le bloc (P5-T18b) : ouvert sans rien taper, le texte suit celui du collègue, qu'une première lettre n'écrase donc pas.
+test("ac_p5_t18_write_on_the_block_follows_a_colleague_e2e", async ({ browser }) => {
+  const [mine, hers] = [await open(browser, 0), await open(browser, 1)];
+  const area = mine.page.locator(".ecrire textarea");
+  await mine.page.locator("#bloc-2 [data-ecrit]").dblclick();
+  await expect(area).toHaveValue("Bienvenue.");
+  await hers.page.locator("#bloc-2").click();
+  await field(hers.page, 2).fill("Bonjour à tous");
+  await hers.page.keyboard.press("Tab");
+  await expect(area).toHaveValue("Bonjour à tous");
+  // Un mot se choisit d'un double clic, sans refermer.
+  await area.dblclick({ position: { x: 14, y: 10 } });
+  await expect(area).toBeFocused();
+  expect(await area.evaluate((at) => (at as HTMLTextAreaElement).selectionEnd - (at as HTMLTextAreaElement).selectionStart)).toBeGreaterThan(0);
+  await area.press("End");
+  await area.press("Control+End");
+  await area.pressSequentially(" !");
+  await area.press("Control+Enter");
+  await expect(mine.page.locator("#etat")).toHaveText("Enregistré");
+  expect(sql("SELECT plan FROM bot_draft")).toContain("Bonjour à tous !");
+  expect([...mine.problems, ...hers.problems]).toEqual([]);
+});
+
 // Ce qu'un collègue change pendant que l'on écrit : dit une seule fois ; et la page demandée juste avant n'arrive pas sous les doigts.
 test("ac_p5_t12_late_page_never_lands_on_a_text_e2e", async ({ browser }) => {
   const [mine, hers] = [await open(browser, 0), await open(browser, 1)];
@@ -206,6 +229,25 @@ test("ac_p5_t12_right_withdrawn_seen_on_the_page_e2e", async ({ browser }) => {
     await expect(page.locator("body")).toHaveAttribute("data-meme-page", "");
   } finally {
     sql(`UPDATE agents SET role = 'admin' WHERE id = '${people[0].id}';`);
+  }
+});
+
+// Au milieu d'un texte, la page ne se relit pas : elle dit pourquoi ce texte ne pourra pas être gardé, avant de quitter le champ.
+test("ac_p5_t18_typing_without_the_right_or_session_is_told_e2e", async ({ browser }) => {
+  const { page } = await open(browser, 0);
+  await page.locator("#bloc-2").click();
+  const text = field(page, 2);
+  const session = createHash("sha256").update(people[0].token).digest("hex");
+  try {
+    sql(`UPDATE agents SET role = 'viewer' WHERE id = '${people[0].id}';`);
+    await text.fill("Un texte en cours.");
+    await expect(page.locator("#etat")).toHaveText("Vous ne pouvez plus modifier ce bot. Copiez votre texte, puis rechargez la page.", { timeout: 15_000 });
+    await expect(text).toHaveValue("Un texte en cours.");
+    sql(`UPDATE agents SET role = 'admin' WHERE id = '${people[0].id}'; UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE id_hash = decode('${session}', 'hex');`);
+    await expect(page.locator("#etat")).toHaveText("Votre session est finie. Reconnectez-vous dans un autre onglet avant de continuer.", { timeout: 15_000 });
+    await expect(text).toHaveValue("Un texte en cours.");
+  } finally {
+    sql(`UPDATE agents SET role = 'admin' WHERE id = '${people[0].id}'; UPDATE sessions SET expires_at = now() + interval '1 day' WHERE id_hash = decode('${session}', 'hex');`);
   }
 });
 

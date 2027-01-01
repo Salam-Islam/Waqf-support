@@ -635,10 +635,9 @@ test("ac_p2_t12_phone_navigation_is_one_row", async ({ browser }, info) => {
     await expect(tab.locator("#rail-plus")).toBeHidden();
     // La relecture en arrière-plan de la file ne ferme pas le menu ouvert.
     await tab.locator("#rail-menu").click();
-    const reread = tab.waitForResponse((r) => r.request().headers()["x-waqf-background"] === "1");
+    const reread = await liveRead(tab, "volet");
     sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
-    await (await reread).finished();
-    await tab.waitForTimeout(200);
+    await reread();
     await expect(tab.locator("#rail-plus")).toBeVisible();
     // La palette ouverte au clavier depuis le menu rend le focus à « Menu », profil replié.
     await tab.locator(".profile-menu > summary").press("Enter");
@@ -1015,6 +1014,12 @@ test("ac_p1_t8d_shortcuts_do_not_fire_in_inputs", async () => {
   // Une touche tapée dans un champ reste du texte ; Ctrl, Alt ou Méta ne déclenchent rien.
   const number = urgentConversation("Raccourcis : champs de saisie");
   await page.goto(`/c/WS-${number}`);
+  // Sans réponse, « Résoudre » demande d'abord une confirmation : l'état en base ne change pas, même si la touche agit. On compte donc
+  // les clics que le raccourci donne au bouton.
+  await page.locator('button[data-shortcut="e"]').evaluate((button) =>
+    button.addEventListener("click", () => (document.body.dataset.clics = String(Number(document.body.dataset.clics ?? 0) + 1))),
+  );
+  const pressed = () => page.evaluate(() => Number(document.body.dataset.clics ?? 0));
   await page.locator("#reply-body").click();
   await page.keyboard.type("jerk? a");
   await expect(page.locator("#reply-body")).toHaveValue("jerk? a");
@@ -1031,6 +1036,14 @@ test("ac_p1_t8d_shortcuts_do_not_fire_in_inputs", async () => {
   await page.locator("#triage-priority").focus();
   await page.keyboard.press("e");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  expect(await pressed(), "ni dans un champ, ni avec Ctrl, ni dans un menu déroulant").toBe(0);
+  // Hors d'un champ, elle agit, une seule fois même si elle reste enfoncée.
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.down("e");
+  await page.keyboard.down("e");
+  await page.keyboard.up("e");
+  expect(await pressed()).toBe(1);
+  await expect(page.getByRole("button", { name: "Résoudre sans répondre" })).toBeFocused();
 });
 
 test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
@@ -2310,6 +2323,26 @@ function consoleErrors(tab: Page) {
   return errors;
 }
 
+/**
+ * Fin d'une relecture en direct, fusion dans la page comprise : la réponse du réseau, elle, arrive avant, et « rien n'a bougé » serait
+ * vrai pour rien. À appeler avant ce qui la provoque ; rend l'attente.
+ */
+async function liveRead(tab: Page, target: "main" | "volet") {
+  await tab.evaluate((id) => {
+    const page = window as unknown as { relue?: Promise<void> };
+    page.relue = new Promise((done) => {
+      const end = (event: Event) => {
+        const ctx = (event as CustomEvent).detail?.ctx;
+        if (ctx?.target?.id !== id || !ctx.request?.headers?.["X-Waqf-Background"]) return;
+        document.removeEventListener("htmx:finally:request", end);
+        setTimeout(done);
+      };
+      document.addEventListener("htmx:finally:request", end);
+    });
+  }, target);
+  return () => tab.evaluate(() => (window as unknown as { relue?: Promise<void> }).relue);
+}
+
 const onePixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 test("ac_p1_t7_reply_waits_for_the_upload_e2e", async ({ browser }, info) => {
@@ -2509,10 +2542,9 @@ test("ac_p1_t7_attach_refusals_stay_readable_e2e", async ({ browser }, info) => 
     await expect(status.locator("p").nth(1)).toContainText("lourd.png");
     await expect(status.locator("p").nth(1)).toContainText(big);
     await readable(status);
-    const live = tab.waitForResponse((r) => r.url().includes(`/c/WS-${number}`) && r.request().headers()["x-waqf-background"] === "1");
+    const live = await liveRead(tab, "main");
     sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
-    await live;
-    await tab.waitForTimeout(300);
+    await live();
     await expect(status.locator("p")).toHaveCount(2);
     // Six fichiers d'un coup : cinq au plus sont essayés, le reste est dit.
     await input.setInputFiles(["1", "2", "3", "4", "5", "6"].map((n) => image(`${n}.png`)));
@@ -4075,7 +4107,7 @@ test("ac_p2_t5_search_normalized_and_filter_error", async ({ browser }, info) =>
   await expect(tab.getByRole("alert")).toHaveCount(0);
   await field.fill(`${word} lang:arabe`);
   await field.press("Enter");
-  await expect(tab.getByRole("alert")).toContainText("المرشح lang: غير صحيح");
+  await expect(tab.getByRole("alert")).toContainText("المرشح \u2066lang:\u2069 غير صحيح");
   await expect(field).toHaveValue(`${word} lang:arabe`);
   await expect(field).toHaveAttribute("aria-invalid", "true");
   await expect(tab.locator("a.res")).toHaveCount(0);
@@ -4668,11 +4700,10 @@ test("ac_p1_t22_live_reread_keeps_what_is_true", async ({ browser }, info) => {
   tab.on("pageerror", (err) => errors.push(err.message));
   const row = (column: string) => sql(`SELECT ${column} FROM conversations WHERE number = ${number}`);
   const reread = async (change = "") => {
-    const live = tab.waitForResponse((r) => r.url().includes(`/c/WS-${number}`) && r.request().headers()["x-waqf-background"] === "1");
+    const live = await liveRead(tab, "main");
     if (change) sql(`UPDATE conversations SET ${change}, version = version + 1 WHERE number = ${number}`);
     sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
-    await (await live).finished();
-    await tab.waitForTimeout(150);
+    await live();
   };
   const resolved = "status = 'resolved', status_by_agent = NULL, status_by_kind = 'system'";
   const reopened = "status = 'open', status_by_agent = NULL, status_by_kind = NULL";

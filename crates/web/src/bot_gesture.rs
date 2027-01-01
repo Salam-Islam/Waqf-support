@@ -24,12 +24,13 @@ use store::bot::{self, BotStoreError};
 use store::bot_layout::{self, Offset, Offsets};
 use store::bot_notes;
 use store::bot_undo::{self, Outcome, Way};
+use store::responses;
 
-use crate::bot_canvas::named_exit;
+use crate::bot_canvas::{Names, named_exit};
 use crate::bot_choices::{offered, sub_end};
 use crate::bot_fields::{Field, NOT_OFFERED, Questions, Refused, Rework, changed, content_seal, reworked, seal, value};
 use crate::bot_new::New;
-use crate::bot_subs::exits_after;
+use crate::bot_subs::{exits_after, named};
 use crate::i18n::Tr;
 use crate::session::Signed;
 use crate::{AppState, bot_editor, no_store};
@@ -270,7 +271,7 @@ fn same_ways(graph: &Graph, seen: &[(BlockId, String)]) -> Result<(), Refusal> {
 fn plan(
     draft: &GraphDraft,
     asked: &Asked,
-    (allowed, tr): (&AllowedLinks, &Tr<'_>),
+    (allowed, names, tr): (&AllowedLinks, &Names, &Tr<'_>),
 ) -> Result<Option<GraphOp>, Refusal> {
     let graph = draft.graph();
     match asked {
@@ -336,12 +337,15 @@ fn plan(
             if seen.iter().any(|(id, _)| kind_of(graph, *id).is_some_and(|kind| kind.called().is_some())) {
                 return Err(Refused("into-call").into());
             }
+            if named(graph, &name, None) {
+                return Err(Refused("flows-same-name").into());
+            }
             let ids = seen.iter().map(|(id, _)| *id).collect();
             let ways = graph.ways_out(&ids);
             if ways.is_empty() {
                 return Err(Refused("into-ends").into());
             }
-            let exits = exits_after(graph, &ways, tr)?;
+            let exits = exits_after(graph, &ways, names, tr)?;
             Ok(Some(GraphOp::IntoSub { ids, name, exits }))
         }
     }
@@ -427,7 +431,12 @@ async fn write(
         }
     }
     let links = state.links(conn).await?;
-    let plan = |draft: &GraphDraft| plan(draft, asked, (&links, tr));
+    let mut names = Names::default();
+    if let Asked::Into(..) = asked {
+        let titles = responses::public_titles(conn).await.map_err(BotStoreError::Response)?;
+        names.responses = titles.into_iter().collect();
+    }
+    let plan = |draft: &GraphDraft| plan(draft, asked, (&links, &names, tr));
     let after = decided(conn, (state, cap), op, plan).await.map_err(|refusal| match (asked, refusal) {
         // Un appel compte pour tout son sous-parcours, donc parfois plus que ce que suit un visiteur.
         (Asked::Into(..), Refusal(_, "gesture-long-path" | "gesture-questions")) => Refused("into-long").into(),

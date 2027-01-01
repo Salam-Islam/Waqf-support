@@ -17,7 +17,7 @@ use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
-use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{ContactForm, CsrfKey, IpHashKey, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -27,7 +27,15 @@ fn app(pool: &PgPool) -> R<Router> {
     app_serving(pool, web::BotSource::Off, None)
 }
 
+/// Avec le formulaire ouvert, comme un site en service.
 fn app_serving(pool: &PgPool, bot: web::BotSource, reports: Option<PgPool>) -> R<Router> {
+    let from = domain::EmailAddress::parse("aide@example.org")?;
+    let (origins, level) = (ContactForm::origins(&[])?, domain::proof_of_work::Difficulty::default());
+    let form = ContactForm::new(origins, domain::contact_form::DisposableDomains::default(), level, from, None);
+    app_with(pool, Some(form), bot, reports)
+}
+
+fn app_with(pool: &PgPool, form: Option<ContactForm>, bot: web::BotSource, reports: Option<PgPool>) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -41,7 +49,7 @@ fn app_serving(pool: &PgPool, bot: web::BotSource, reports: Option<PgPool>) -> R
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router_with_bot(settings, pool.clone(), clock, None, (bot, reports))?)
+    Ok(web::router_with_bot(settings, pool.clone(), clock, form, (bot, reports))?)
 }
 
 async fn signed_in(pool: &PgPool, role: &str) -> R<(AgentId, String)> {
@@ -171,7 +179,11 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     seed(&pool, agent).await?;
     let (status, html) = get(&app, "/bot", &cookie, "fr").await?;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Les visiteurs voient la version en ligne.") && !html.contains("version=example"), "{html}");
+    assert!(
+        html.contains("Rien n’est encore en ligne : les visiteurs voient le formulaire.")
+            && !html.contains("version=example"),
+        "{html}"
+    );
     for (id, wanted) in [
         (1, vec!["<span>Début</span>"]),
         (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu</span><span", ">Passé</span><span"]),
@@ -631,16 +643,20 @@ async fn ac_p5_t11_errors_told_on_the_block() -> R {
     assert!(!block(&html, 10)?.contains("bloc-faute") && !sheet(&html, 10)?.contains("fautes"), "{html}");
     assert!(sheet(&html, 6)?.contains("Aucun chemin n’arrive ici"), "{html}");
     // 2, 3, 4, 5, 6, 9, 15, 16 et 17 ; l'autre parcours : 12.
-    assert!(html.contains("</svg> À corriger : 9</summary>"), "{html}");
+    assert!(html.contains("</svg> À corriger : 10</summary>"), "tout le bot : {html}");
     assert!(html.contains("(1 à corriger)") && html.contains("(9 à corriger)"), "{html}");
     let list =
         html.split(r#"id="a-corriger""#).nth(1).and_then(|rest| rest.split("</details>").next()).ok_or("liste")?;
     assert_eq!(list.matches("data-vers=").count(), 9, "{list}");
+    assert!(
+        list.contains(r#"<a href="/bot?flow=2">"#) && list.contains("</a> (1 à corriger)"),
+        "l'autre parcours : {list}"
+    );
     let plan = html.split(r#"<div id="plan""#).nth(1).and_then(|rest| rest.split("<aside").next()).ok_or("plan")?;
     assert_eq!(plan.matches("plan-faute").count(), 9, "un renvoi ne se répète pas : {plan}");
     let (_, sub) = get(&app, "/bot?flow=2", &cookie, "fr").await?;
     assert!(
-        sub.contains("</svg> À corriger : 1</summary>") && sub.contains("Ce sous-parcours ne sert qu’une fois"),
+        sub.contains("</svg> À corriger : 10</summary>") && sub.contains("Ce sous-parcours ne sert qu’une fois"),
         "{sub}"
     );
     // Un texte de la bibliothèque qui ne se lit plus : le bot se montre, et la page dit qu'elle ne sait pas.
@@ -668,6 +684,76 @@ async fn ac_p5_t11_errors_follow_the_served_languages() -> R {
     assert!(block(&html, 3)?.contains("Réponse archivée</span></p>"), "une seule erreur : {html}");
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
     assert!(!live.contains("a-corriger") && !live.contains("Réponse archivée"), "{live}");
+    Ok(())
+}
+
+/// Ce que voient les visiteurs, dit sans se tromper pendant que l'équipe prépare la suite : la version en ligne seulement si le bot
+/// tourne et que le site la sert.
+#[tokio::test]
+async fn ac_p5_t18_pending_page_tells_what_visitors_see() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let public = app_serving(&pool, web::BotSource::Live, Some(pool.clone()))?;
+    let (agent, cookie) = signed_in(&pool, "agent").await?;
+    seed(&pool, agent).await?;
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    online(&pool, agent).await?;
+    let (_, html) = get(&public, "/bot", &cookie, "fr").await?;
+    assert!(html.contains("Le bot est arrêté : les visiteurs voient le formulaire."), "{html}");
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
+    assert!(html.contains("Le bot n’est pas ouvert sur le site : les visiteurs voient le formulaire."), "{html}");
+    let (_, html) = get(&public, "/bot", &cookie, "fr").await?;
+    assert!(html.contains("Les visiteurs voient la version en ligne."), "{html}");
+    // Le bot d'exemple passe devant ; sans page publique, personne ne voit rien, même en ligne.
+    let example = app_serving(&pool, web::BotSource::Example, Some(pool.clone()))?;
+    let closed = app_with(&pool, None, web::BotSource::Live, Some(pool.clone()))?;
+    for (site, said) in [
+        (&example, "Le site montre le bot d’exemple aux visiteurs."),
+        (&closed, "La page publique est fermée : les visiteurs ne voient ni le bot ni le formulaire."),
+    ] {
+        for state in ["running", "stopped"] {
+            sqlx::query("UPDATE bot_live SET state = $1").bind(state).execute(&pool).await?;
+            let (_, html) = get(site, "/bot", &cookie, "fr").await?;
+            assert!(html.contains(said), "{state} : {html}");
+            let (_, live) = get(site, "/bot?version=live", &cookie, "fr").await?;
+            assert!(live.contains("Les visiteurs ne la voient pas encore"), "{state} : {live}");
+        }
+    }
+    let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
+    assert!(live.contains("Le bot est arrêté : les visiteurs voient le formulaire."), "{live}");
+    Ok(())
+}
+
+/// Un texte s'écrit là où on le lit : le dessin nomme le champ de la langue qu'il montre, pour qui modifie le bot seulement.
+#[tokio::test]
+async fn ac_p5_t18_drawn_text_names_its_field() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "admin").await?;
+    let (_, reader) = signed_in(&pool, "agent").await?;
+    let blocks = r#"[{"id":1,"type":"start","next":2},
+        {"id":2,"type":"buttons","text":{"fr":"Quel souci ?"},"buttons":[{"label":{"ar":"نعم","fr":"Oui"},"next":3},{"label":{"ar":"لا"},"next":4}]},
+        {"id":3,"type":"team"},
+        {"id":4,"type":"question","name":"Prénom","answer":"short_text","text":{"fr":"Votre prénom ?"},"fallback":{},"received":3,"skipped":3}]"#;
+    let plan = format!(
+        r#"{{"format":3,"flows":[{{"id":1,"name":"Essai","kind":"default","blocks":{blocks}}}],"responses":[]}}"#
+    );
+    sqlx::query("INSERT INTO bot_draft (id, format, revision, next_id, next_flow, plan, updated_by, updated_at) VALUES (1, 3, 0, 200, 2, $1, $2::uuid, now())")
+        .bind(&plan)
+        .bind(agent.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, "/bot", &cookie, "en").await?;
+    for field in ["champ-2-text-fr", "champ-2-button-0-fr", "champ-2-button-1-ar", "champ-4-text-fr"] {
+        assert!(html.contains(&format!(r#"data-ecrit="{field}""#)), "{field} : {html}");
+    }
+    assert_eq!(html.matches("data-ecrit=").count(), 4, "rien à écrire sur l'équipe ni le Début");
+    // La fiche se nomme par ce que dit le bloc, et par sa sorte quand il ne dit rien.
+    assert!(html.contains(r#"<h2 id="fiche-2-nom" data-court="Quel souci ?">"#), "{html}");
+    assert!(!html.contains(r#"data-court="""#) && html.contains(r#"<h2 id="fiche-3-nom" data-court=""#), "{html}");
+    let (_, html) = get(&app, "/bot", &reader, "fr").await?;
+    assert!(!html.contains("data-ecrit=") && !html.contains("bloc-menu") && html.contains(r#"id="touches""#), "{html}");
     Ok(())
 }
 
@@ -853,6 +939,11 @@ async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
     assert!(panel.contains("Ouvrez") && !panel.contains("Texte du jour"), "le texte d'alors : {panel}");
     assert!(before.contains(r#"<a href="/bot?layer=changes&#38;flow=1">Après</a>"#), "{before}");
     assert!(before.contains("La dernière version mise en ligne, avant les changements"), "{before}");
+    // P5-T18 : un parcours né depuis n'existe pas « Avant ». La page le dit, et « Après » y ramène.
+    let (_, newer) = get(&app, "/bot?layer=changes&side=before&flow=7", &cookie, "fr").await?;
+    assert!(newer.contains("Le parcours demandé n’existe pas de ce côté : voici"), "{newer}");
+    assert!(newer.contains(r#"<a href="/bot?layer=changes&#38;flow=7">Après</a>"#), "{newer}");
+    assert!(!before.contains("n’existe pas de ce côté"), "{before}");
     for never in ["data-deplace", "waqf-gestes", "waqf-collegues", r#"name="apercu""#, r#"id="a-corriger""#] {
         assert!(!before.contains(never), "{never} : {before}");
     }

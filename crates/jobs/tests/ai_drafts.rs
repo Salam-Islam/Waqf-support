@@ -295,6 +295,81 @@ async fn ac_p6_t5_task_masks_before_any_call() -> R {
     Ok(())
 }
 
+/// Un nom que rien n'annonce dans le message (ni « je m'appelle », ni « signé »), ou écrit en minuscules : seule la fiche du
+/// contact le dit. Il ne part ni au choix des fiches, ni à la rédaction, et l'agent le retrouve.
+#[tokio::test]
+async fn ac_p6_t9_task_masks_the_name_only_the_file_knows() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    b.asked("Mon écran est noir depuis hier, pouvez-vous aider Zubayr svp ? zubayr").await?;
+    let requests = b.pass(vec![chosen(), answer(card)]).await;
+    assert_eq!(requests.len(), 2);
+    for sent in requests.iter().map(ChatRequest::data) {
+        assert!(sent.contains("écran est noir"), "{sent}");
+        assert!(!sent.to_lowercase().contains("zubayr"), "{sent}");
+    }
+    let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
+    assert!(written.body.starts_with("Bonjour Zubayr,"), "{}", written.body);
+    Ok(())
+}
+
+/// Le modèle désobéit : heure inventée, avis religieux, compte de mosquée, lien hors liste, adresse ou repère inventés. La vraie
+/// tâche ne montre rien à l'agent, ne garde aucun texte, et le journal ne porte ni la demande ni la réponse.
+#[tokio::test]
+async fn ac_p6_t5_task_keeps_no_trace_of_a_refused_reply() -> R {
+    for (said, reason) in [
+        ("La prière est à 17:30.", Reason::Refused),
+        ("La musique est haram.", Reason::Religious),
+        ("Voici le compte de votre mosquée.", Reason::MosqueAccount),
+        ("Voir [l'aide](https://pirate.example.net/aide).", Reason::Refused),
+        ("Écrivez à karim@example.com.", Reason::Refused),
+        ("Demandez à [PERSONNE_7].", Reason::Refused),
+    ] {
+        let b = bench().await?;
+        b.turned_on().await?;
+        let card = b.card(0).await?;
+        b.asked(QUESTION).await?;
+        let mut bad = answer(card)?;
+        bad.text = bad.text.replace("puis rebranchez-le.", &format!("puis rebranchez-le. {said}"));
+        assert!(bad.text.contains(said), "{said}");
+        let (capture, _guard) = support::Capture::install();
+        assert_eq!(b.pass(vec![chosen(), Ok(bad)]).await.len(), 2, "{said}");
+        assert_eq!(b.state().await?, Some(State::Nothing(reason)), "{said}");
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_drafts").fetch_one(&b.pool).await?;
+        assert_eq!(kept, 0, "{said}");
+        wordless(&capture, &[said]);
+    }
+    Ok(())
+}
+
+/// Un brouillon réussi, puis un essai du bac à sable : le journal compte les passages, sans un mot du message ni du texte.
+#[tokio::test]
+async fn ac_p6_t5_task_journal_holds_no_words() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let (capture, _guard) = support::Capture::install();
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert!(matches!(b.state().await?, Some(State::Written(_))));
+    wordless(&capture, &[]);
+    b.trial(QUESTION).await?;
+    b.pass(vec![chosen(), answer(card)]).await;
+    assert!(b.tried().await?.outcome.is_ok());
+    wordless(&capture, &[]);
+    Ok(())
+}
+
+/// Le journal a parlé, et rien de la demande, du brouillon ni de `also` n'y est.
+fn wordless(capture: &support::Capture, also: &[&str]) {
+    let journal = format!("{:?}", capture.all());
+    assert!(journal.contains("passage"), "{journal}");
+    for hidden in ["Yacine", "est noir", "PERSONNE", "rebranchez"].iter().chain(also) {
+        assert!(!journal.contains(hidden), "{hidden} : {journal}");
+    }
+}
+
 /// Une question à poser au contact est un brouillon aussi, sans fiche.
 #[tokio::test]
 async fn ac_p6_t5_task_keeps_a_question_to_ask() -> R {
@@ -332,6 +407,22 @@ async fn ac_p6_t5_task_calls_no_model_without_leave() -> R {
     b.asked(QUESTION).await?;
     b.pass(vec![chosen(), answer(card)]).await;
     assert!(matches!(b.state().await?, Some(State::Written(_))), "0 jour : sans limite d'âge");
+    Ok(())
+}
+
+/// IA éteinte avant le passage : c'est l'arrêt du début qui parle, pas la vérification faite pendant l'appel, trop rare en
+/// service pour empêcher le message de partir.
+#[tokio::test]
+async fn ac_p6_t5_task_turned_off_sends_nothing_even_unchecked() -> R {
+    let b = bench().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let model = ScriptedLlm::new(vec![chosen(), answer(card)]);
+    let drafter = Drafter { recheck: Duration::from_secs(3_600), ..b.drafter(model) };
+    run(&drafter, &b.clock, &mut OnePass(true)).await;
+    assert_eq!(drafter.client.requests(), []);
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)), "éteinte comme au départ");
+    assert_eq!(b.spent().await?, Usage::default());
     Ok(())
 }
 

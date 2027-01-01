@@ -22,17 +22,17 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
   projects: [
-    { name: "chromium", testIgnore: ["aide.spec.ts", "incidents.spec.ts", "issue-envoi.spec.ts", "classement.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts"], use: desktop },
+    { name: "chromium", testIgnore: ["aide.spec.ts", "incidents.spec.ts", "issue-envoi.spec.ts", "classement.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts", "clavier.spec.ts", "composeur.spec.ts", "gestes-bot.spec.ts"], use: desktop },
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
     { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
     // Même raison ; ce serveur lit le journal d'audit, que celui du formulaire n'a pas.
-    { name: "chiffres-ecran", testMatch: ["chiffres-ecran.spec.ts", "incidents.spec.ts", "classement.spec.ts", "issue-envoi.spec.ts"], dependencies: ["aide"], use: desktop },
+    { name: "chiffres-ecran", testMatch: ["chiffres-ecran.spec.ts", "incidents.spec.ts", "classement.spec.ts", "issue-envoi.spec.ts", "clavier.spec.ts", "composeur.spec.ts"], dependencies: ["aide"], use: desktop },
     // Son propre serveur : le formulaire du site allumé (P3-T2a).
     { name: "formulaire", testMatch: ["formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts"], use: { ...desktop, baseURL: "http://localhost:8081" },
       // Un fichier à la fois : `editeur`, `historique`, `publier` et `listes` changent la version en ligne et l'état du bot, uniques dans la base.
       workers: 1 },
     // Après « formulaire » : les mêmes changements en attente du bot, que l'on modifie ici.
-    { name: "modifier", testMatch: ["modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts"], dependencies: ["formulaire"], use: { ...desktop, baseURL: "http://localhost:8081" }, workers: 1 },
+    { name: "modifier", testMatch: ["modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "gestes-bot.spec.ts"], dependencies: ["formulaire"], use: { ...desktop, baseURL: "http://localhost:8081" }, workers: 1 },
   ],
   webServer: [{
     command: "bash e2e/prepare-db.sh && cargo run --locked -q -p app -- e2e/config.toml",

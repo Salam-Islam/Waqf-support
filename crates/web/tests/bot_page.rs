@@ -174,7 +174,7 @@ async fn ac_p5_t4_public_ignores_session() -> R {
     let app = app(true, BotSource::Example)?;
     let (status, _, unknown) = get(&app, BOT, "").await?;
     assert_eq!(status, StatusCode::OK);
-    let cookies = format!("__Host-waqf-session={}; __Host-waqf-lang=ar", "ab".repeat(32));
+    let cookies = format!("__Host-sid={}; __Host-waqf-lang=ar", "ab".repeat(32));
     let (_, headers, agent) = get(&app, BOT, &cookies).await?;
     assert!(unknown == agent, "même page");
     assert!(!headers.contains_key(header::SET_COOKIE));

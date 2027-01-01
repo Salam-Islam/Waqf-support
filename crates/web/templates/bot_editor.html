@@ -9,6 +9,8 @@
 <script src="/static/{{ assets::GESTURES_SCRIPT.name }}" integrity="{{ assets::GESTURES_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::SHAPES_SCRIPT.name }}" integrity="{{ assets::SHAPES_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::GROUP_SCRIPT.name }}" integrity="{{ assets::GROUP_SCRIPT.integrity }}" defer></script>
+<script src="/static/{{ assets::WRITE_SCRIPT.name }}" integrity="{{ assets::WRITE_SCRIPT.integrity }}" defer></script>
+<script src="/static/{{ assets::MENU_SCRIPT.name }}" integrity="{{ assets::MENU_SCRIPT.integrity }}" defer></script>
 <script src="/static/{{ assets::COLLEAGUES_SCRIPT.name }}" integrity="{{ assets::COLLEAGUES_SCRIPT.integrity }}" defer></script>
 {%- endif %}
 {%- endif %}
@@ -19,7 +21,7 @@
 <div class="bot-tete">
 <div class="bot-titre">
 <h1>{% if example %}{{ tr.msg("canvas-example-name") }}{% else %}{{ tr.msg("canvas-title") }}{% endif %}</h1>
-<p>{{ says }}{% if let Some(number) = held %} <a href="/bot/history/{{ number }}">{{ tr.msg("drawn-list") }}</a>{% endif %}</p>
+<p{% if edits && !live %} class="bot-dit"{% endif %}>{{ says }}{% if let Some(number) = held %} <a href="/bot/history/{{ number }}">{{ tr.msg("drawn-list") }}</a>{% endif %}</p>
 {%- if vacant %}
 <p><a href="/bot?version=example">{{ tr.msg("canvas-see-example") }}</a></p>
 {%- endif %}
@@ -51,7 +53,7 @@
 {%- when Check::No %}
 {%- when Check::Failed %}
 <p>{{ tr.msg("fault-unchecked") }}</p>
-{%- when Check::Done { count, told, languages } %}
+{%- when Check::Done { count, told, aside, languages } %}
 <details id="a-corriger" class="menu a-corriger" data-menu>
 <summary>{% if *count > 0 %}<svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg> {{ tr.with("fault-count", *count) }}{% else %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg> {{ tr.msg("fault-none") }}{% endif %}</summary>
 <div class="menu-choix">
@@ -64,6 +66,14 @@
 <li><button type="button" class="button-link" data-vers="{{ block.id }}"><bdi>{{ block.title }}</bdi></button></li>
 {%- endfor %}
 </ul>
+{%- endif %}
+{%- for flow in flows %}
+{%- if !flow.here && flow.wrong > 0 %}
+<p><a href="/bot?flow={{ flow.id }}{{ keep }}"><bdi>{{ flow.name }}</bdi></a> ({{ tr.with("fault-flow", flow.wrong) }})</p>
+{%- endif %}
+{%- endfor %}
+{%- if *aside > 0 %}
+<p><a href="/bot/review">{{ tr.with("fault-aside", *aside) }}</a></p>
 {%- endif %}
 <p>{{ tr.with("fault-languages", languages.as_str()) }}</p>
 </div>
@@ -117,7 +127,7 @@
 {%- if let Some(sides) = sides %}
 <nav class="bascule" aria-label="{{ tr.msg("drawn-sides") }}">
 {%- for (key, other) in sides.links() %}
-{% if other.is_none() %}<span class="ici" aria-current="page">{{ tr.msg(key) }}</span>{% else if let Some(other) = other %}<a href="{{ other }}{% for flow in flows %}{% if flow.here %}&#38;flow={{ flow.id }}{% endif %}{% endfor %}">{{ tr.msg(key) }}</a>{% endif %}
+{% if other.is_none() %}<span class="ici" aria-current="page">{{ tr.msg(key) }}</span>{% else if let Some(other) = other %}<a href="{{ other }}{% if let Some(flow) = across %}&#38;flow={{ flow }}{% endif %}">{{ tr.msg(key) }}</a>{% endif %}
 {%- endfor %}
 </nav>
 {%- endif %}
@@ -125,7 +135,7 @@
 {%- if edits %}
 {%- let [undo, redo] = steps %}
 {#- Après l'état : son texte change au moment du clic, et pousserait les boutons sous la souris. #}
-<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}" data-elsewhere="{{ tr.msg("save-elsewhere") }}" data-later="{{ tr.msg("save-later") }}"></p>
+<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}" data-elsewhere="{{ tr.msg("save-elsewhere") }}" data-later="{{ tr.msg("save-later") }}" data-barred="{{ tr.msg("save-barred") }}" data-ended="{{ tr.msg("save-ended") }}"></p>
 <button type="button" id="etat-voir" class="button-link" hidden>{{ tr.msg("save-see") }}</button>
 <button type="button" id="etat-encore" class="button-link" hidden>{{ tr.msg("save-retry") }}</button>
 <div class="reculer">
@@ -168,7 +178,7 @@
 {%- let canvas = &drawn.canvas %}
 <div class="etabli"{% if edits %} data-flow="{% for flow in flows %}{% if flow.here %}{{ flow.id }}{% endif %}{% endfor %}" data-layer="{{ layer.code() }}" data-empreinte="{{ stamp }}"{% if let Some(open) = open %} data-ouvre="{{ open }}"{% endif %}{% endif %}>
 {%- if edits %}
-<p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}" data-plusieurs="{{ tr.msg("group-title") }}" data-sous="{{ tr.msg("into-done") }}"></p>
+<p id="copie" role="status" data-fait="{{ tr.msg("copy-done") }}" data-fixe="{{ tr.msg("copy-fixed") }}" data-rien="{{ tr.msg("paste-nothing") }}" data-ou="{{ tr.msg("paste-where") }}" data-fin="{{ tr.msg("paste-after-end") }}" data-debut="{{ tr.msg("start-stays") }}" data-retire="{{ tr.msg("block-removed") }}" data-plus="{{ tr.msg("new-where") }}" data-delie="{{ tr.msg("wire-cut-done") }}" data-plusieurs="{{ tr.msg("group-title") }}" data-sous="{{ tr.msg("into-done") }}"></p>
 <p id="groupe-dit" class="visually-hidden" role="status"></p>
 {%- endif %}
 <div class="canevas">
@@ -179,7 +189,7 @@
 <svg class="liens" aria-hidden="true" data-arrivee="{{ canvas.into }}">
 <defs>{% for id in ["fleche", "fleche-liee"] %}<marker id="{{ id }}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><polyline points="1 1 6 4 1 7"/></marker>{% endfor %}</defs>
 <g marker-end="url(#fleche)">
-{%- for link in canvas.links %}<path d="{{ link.path }}" data-de="{{ link.from }}" data-vers="{{ link.to }}" data-depart="{{ link.out }}"/>{% endfor -%}
+{%- for link in canvas.links %}<path d="{{ link.path }}" data-de="{{ link.from }}" data-vers="{{ link.to }}" data-depart="{{ link.out }}"{% if edits %} data-rang="{{ link.rank }}"{% endif %}/>{% endfor -%}
 </g></svg>
 <ol role="list">
 {%- for card in canvas.cards %}
@@ -187,7 +197,7 @@
 <p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
 {%- if card.has_body %}
 <div class="bloc-texte">
-<p dir="auto">{% for part in card.body %}{% if let Look::Cited = part.look %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}{% if card.body.is_empty() %}{{ tr.msg("canvas-to-write") }}{% endif %}</p>
+<p dir="auto"{% if let Some(field) = drawn.writes(&card.id, None) %} data-ecrit="{{ field }}" title="{{ tr.msg("write-here") }}"{% endif %}>{% for part in card.body %}{% if let Look::Cited = part.look %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}{% if card.body.is_empty() %}{{ tr.msg("canvas-to-write") }}{% endif %}</p>
 {%- if let Some(address) = card.address %}
 <p class="bloc-adresse" dir="ltr">{{ address }}</p>
 {%- endif %}
@@ -205,7 +215,7 @@
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
-<li><span dir="auto">{{ exit.name }}</span><span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-or-link") }}"></span>{% endif %}</li>
+<li><span dir="auto"{% if let Some(field) = drawn.writes(&card.id, Some(loop.index0)) %} data-ecrit="{{ field }}" title="{{ tr.msg("write-here") }}"{% endif %}>{{ exit.name }}</span><span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-or-link") }}"></span>{% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
@@ -227,7 +237,8 @@
 {%- if edits %}
 <button type="button" id="ranger" class="button-link"{% if !canvas.moved() %} hidden{% endif %}>{{ tr.msg("canvas-tidy") }}</button>
 {%- endif %}
-<p id="aide-toile">{{ tr.msg("canvas-keys") }}{% if edits %} {{ tr.msg("canvas-keys-move") }} <span>{{ tr.msg("canvas-keys-group") }} {{ tr.msg("canvas-keys-copy") }}</span>{% endif %}</p>
+<button type="button" id="touches-ouvre" class="icon-button" aria-label="{{ tr.msg("keys-title") }}" title="{{ tr.msg("keys-title") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#help"/></svg></button>
+<p id="aide-toile" class="visually-hidden">{{ tr.msg("canvas-keys") }}</p>
 </div>
 <svg id="mini-carte" class="mini-carte" viewBox="0 0 {{ canvas.width }} {{ canvas.height }}" aria-hidden="true" hidden>
 {%- for card in canvas.cards %}<rect x="{{ card.x }}" y="{{ card.y }}" width="{{ canvas.card_width }}" height="{{ card.height }}"/>{% endfor -%}
@@ -259,7 +270,14 @@
 {%- endif %}
 {%- for sheet in drawn.sheets %}
 <section id="fiche-{{ sheet.id }}"{% if sheet.starts %} data-debut{% endif %}{% if let Some(seal) = &sheet.seal %} data-sceau="{{ seal }}"{% endif %} tabindex="-1" aria-labelledby="fiche-{{ sheet.id }}-nom" hidden>
-<h2 id="fiche-{{ sheet.id }}-nom"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>
+<h2 id="fiche-{{ sheet.id }}-nom" data-court="{{ sheet.short }}"><svg class="icon{% if sheet.icon == "block-start" || sheet.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ sheet.icon }}"/></svg><bdi data-dit>{{ sheet.title }}</bdi></h2>
+{%- if edits && !sheet.starts %}
+<div class="fiche-gestes">
+<button type="button" id="double-{{ sheet.id }}" class="button-link" data-double="{{ sheet.id }}" aria-keyshortcuts="Control+D"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#double"/></svg>{{ tr.msg("block-duplicate") }}</button>
+<button type="button" id="copie-{{ sheet.id }}" class="button-link" data-copie="{{ sheet.id }}" aria-keyshortcuts="Control+C"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#copy"/></svg>{{ tr.msg("block-copy") }}</button>
+<button type="button" id="retire-{{ sheet.id }}" class="button-link danger" data-retire data-de="{{ sheet.id }}" data-etait="{{ sheet.next }}" aria-keyshortcuts="Delete"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#trash"/></svg>{{ tr.msg("block-remove") }}</button>
+</div>
+{%- endif %}
 {%- let told = &sheet.told %}
 {% include "bot_faults.html" %}
 {%- if let Some(changes) = drawn.changes(&sheet.id) %}
@@ -318,22 +336,13 @@
 <h3>{{ tr.msg("panel-ways") }}</h3>
 <ul>
 {%- for way in sheet.ways %}
-<li>
+<li{% if edits %} class="suite"{% endif %}>
 {%- let rank = loop.index %}
 {%- let button = tr.msg("panel-button") %}
 {%- let label = format!("{button} {rank}") %}
 {%- if !way.inputs.is_empty() %}
 <div class="bouton-tete">
-<p class="champ-titre">{{ label }}</p>
-{%- if let Some((state, _, fewer)) = &sheet.buttons %}
-<div role="group" aria-label="{{ label }}" data-boutons="{{ state }}" data-de="{{ sheet.id }}" data-rang="{{ way.rank }}">
-<button type="button" id="monte-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="up"{% if loop.first %} disabled{% endif %} aria-label="{{ tr.msg("button-up") }}" title="{{ tr.msg("button-up") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#up"/></svg></button>
-<button type="button" id="descend-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="down"{% if loop.last %} disabled{% endif %} aria-label="{{ tr.msg("button-down") }}" title="{{ tr.msg("button-down") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#down"/></svg></button>
-{%- if *fewer %}
-<button type="button" id="ote-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="remove" aria-label="{{ tr.msg("button-remove") }}" title="{{ tr.msg("button-remove") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
-{%- endif %}
-</div>
-{%- endif %}
+<p class="champ-titre"><span class="visually-hidden">{{ button }} </span>{{ rank }}</p>
 </div>
 {%- endif %}
 {%- for input in way.inputs %}
@@ -347,19 +356,33 @@
 <div class="champ">
 <label for="suite-{{ sheet.id }}-{{ way.rank }}"><span id="sortie-{{ sheet.id }}-{{ way.rank }}" class="visually-hidden">{% if !way.inputs.is_empty() %}{{ label }} : {% else %}{% for text in way.said %}{% if loop.first %}{% for part in text.parts %}{{ part.text }}{% endfor %} : {% endif %}{% endfor %}{% endif %}</span>{{ tr.msg("way-to") }}</label>
 <select id="suite-{{ sheet.id }}-{{ way.rank }}" data-suite data-de="{{ sheet.id }}" data-rang="{{ way.rank }}"{% if let Some(name) = &way.name %} data-nom="{{ name }}"{% endif %} data-etait="{% if let Some(to) = way.to %}{{ to.id }}{% endif %}">
-{%- if let Some(to) = way.to %}<option value="{{ to.id }}" selected>{{ to.title }}</option>{% else %}<option value="" selected>{{ tr.msg("way-free") }}</option>{% endif -%}
+{%- if let Some(to) = way.to %}<option value="{{ to.id }}" selected>{{ to.short }}</option>{% else %}<option value="" selected>{{ tr.msg("way-free") }}</option>{% endif -%}
 </select>
 </div>
-<p class="reglage-citer">
-<button type="button" id="ajoute-{{ sheet.id }}-{{ way.rank }}" class="button-neutral" data-ajoute data-de="{{ sheet.id }}" data-rang="{{ way.rank }}" aria-describedby="sortie-{{ sheet.id }}-{{ way.rank }}">{{ tr.msg("new-here") }}</button>
+<p class="suite-gestes">
+<button type="button" id="ajoute-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-ajoute data-de="{{ sheet.id }}" data-rang="{{ way.rank }}" aria-describedby="sortie-{{ sheet.id }}-{{ way.rank }}" aria-label="{{ tr.msg("new-here") }}" title="{{ tr.msg("new-here") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#plus"/></svg></button>
 {%- if let Some(to) = way.to %}
-<button type="button" class="button-link" data-vers="{{ to.id }}">{{ tr.msg("way-see") }}</button>
+<button type="button" class="icon-button" data-vers="{{ to.id }}" aria-label="{{ tr.msg("way-see") }}" title="{{ tr.msg("way-see") }}"><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#right"/></svg></button>
 {%- endif %}
 </p>
 {%- else if let Some(to) = way.to %}
 <button type="button" class="button-link" data-vers="{{ to.id }}"><bdi>{{ to.title }}</bdi></button>
 {%- else %}
 <p class="reglage-vide">{{ tr.msg("canvas-unlinked") }}</p>
+{%- endif %}
+{#- Après le texte et sa suite : la touche Tab va d'abord à ce que l'on écrit. #}
+{%- if !way.inputs.is_empty() %}
+<div class="bouton-tete">
+{%- if let Some((state, _, fewer)) = &sheet.buttons %}
+<div role="group" aria-label="{{ label }}" data-boutons="{{ state }}" data-de="{{ sheet.id }}" data-rang="{{ way.rank }}">
+<button type="button" id="monte-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="up"{% if loop.first %} disabled{% endif %} aria-label="{{ tr.msg("button-up") }}" title="{{ tr.msg("button-up") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#up"/></svg></button>
+<button type="button" id="descend-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="down"{% if loop.last %} disabled{% endif %} aria-label="{{ tr.msg("button-down") }}" title="{{ tr.msg("button-down") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#down"/></svg></button>
+{%- if *fewer %}
+<button type="button" id="ote-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="remove" aria-label="{{ tr.msg("button-remove") }}" title="{{ tr.msg("button-remove") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
+{%- endif %}
+</div>
+{%- endif %}
+</div>
 {%- endif %}
 </li>
 {%- endfor %}
@@ -410,13 +433,6 @@
 {%- endfor %}
 </div>
 </div>
-{%- if !sheet.starts %}
-<p class="reglage-citer">
-<button type="button" id="double-{{ sheet.id }}" class="button-neutral" data-double="{{ sheet.id }}" aria-keyshortcuts="Control+D">{{ tr.msg("block-duplicate") }}</button>
-<button type="button" id="copie-{{ sheet.id }}" class="button-neutral" data-copie="{{ sheet.id }}" aria-keyshortcuts="Control+C">{{ tr.msg("block-copy") }}</button>
-</p>
-<p><button type="button" id="retire-{{ sheet.id }}" class="button-link danger" data-retire data-de="{{ sheet.id }}" data-etait="{{ sheet.next }}">{{ tr.msg("block-remove") }}</button></p>
-{%- endif %}
 {%- endif %}
 {%- if opens && sheet.seen %}
 <p><a href="/bot/report?block={{ sheet.id }}{% if live %}&#38;version=live{% endif %}">{{ tr.msg("bot-report-open") }}</a></p>
@@ -459,7 +475,28 @@
 {% include "bot_preview_panel.html" %}
 {%- endif %}
 </div>
+{#- Les touches, derrière « ? » : ce que chacun peut faire, puis ce que peut qui modifie le bot. #}
+<dialog id="touches" class="touches" aria-labelledby="touches-titre">
+<h2 id="touches-titre">{{ tr.msg("keys-title") }}</h2>
+<dl>
+{%- for (key, does) in [("keys-arrows", "keys-arrows-do"), ("keys-enter", "keys-enter-do"), ("keys-wheel", "keys-wheel-do")] %}
+<dt><kbd>{{ tr.msg(key) }}</kbd></dt><dd>{{ tr.msg(does) }}</dd>
+{%- endfor %}
 {%- if edits %}
+{%- for (key, does) in [("keys-write", "keys-write-do"), ("keys-add", "keys-add-do"), ("keys-delete", "block-remove"), ("keys-undo", "keys-undo-do"), ("keys-copy", "keys-copy-do"), ("keys-move", "keys-move-do"), ("keys-many", "keys-many-do"), ("keys-menu", "keys-menu-do"), ("keys-wire", "keys-wire-do")] %}
+<dt><kbd>{{ tr.msg(key) }}</kbd></dt><dd>{{ tr.msg(does) }}</dd>
+{%- endfor %}
+{%- endif %}
+</dl>
+<form method="dialog"><button class="button-link">{{ tr.msg("panel-close") }}</button></form>
+</dialog>
+{%- if edits %}
+<div id="bloc-menu" class="menu-choix bloc-menu" role="dialog" aria-label="{{ tr.msg("keys-menu-do") }}" hidden>
+<div role="menu" aria-label="{{ tr.msg("keys-menu-do") }}">
+{%- for (act, label, key) in [("ecrit", "menu-write", "F2"), ("ouvre", "menu-open", "keys-enter"), ("ajoute", "menu-add", "keys-add"), ("double", "block-duplicate", "Ctrl D"), ("copie", "block-copy", "Ctrl C"), ("colle", "menu-paste", "Ctrl V"), ("retire", "block-remove", "keys-delete"), ("retire-tous", "group-remove", "keys-delete"), ("insere", "wire-insert", ""), ("delie", "wire-cut", "")] %}
+<button type="button" role="menuitem" tabindex="-1" data-fais="{{ act }}"{% if act.starts_with("retire") || *act == "delie" %} class="danger"{% endif %}>{{ tr.msg(label) }}{% if !key.is_empty() %} <kbd aria-hidden="true">{% if key.starts_with("keys-") %}{{ tr.msg(key) }}{% else %}{{ key }}{% endif %}</kbd>{% endif %}</button>
+{%- endfor %}
+</div></div>
 <dialog id="ajouter" class="ajouter" aria-labelledby="ajouter-titre" data-titre="{{ tr.msg("new-title") }}" data-autre-titre="{{ tr.msg("choose-other") }}" data-boucle="{{ tr.msg("way-loop") }}" data-libre="{{ tr.msg("way-free") }}">
 <h2 id="ajouter-titre">{{ tr.msg("new-title") }}</h2>
 <ul id="ajouter-choix">
@@ -469,6 +506,7 @@
 <li{% if new.ends() %} data-finit{% endif %}><button type="button" data-sorte="{{ new.code() }}"{% if new.wants_address() %} data-demande="{% if *new == New::Video %}{{ tr.msg("new-video-address") }}{% else %}{{ tr.msg("new-link-address") }}{% endif %}"{% endif %}{% if new.chooses() %} data-choisit{% endif %}{% if new.sends() %} data-envoie{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><span><b>{{ tr.msg(name) }}</b> {{ tr.msg(what) }}</span></button></li>
 {%- endfor %}
 </ul>
+<p id="ajouter-fins" class="hint" hidden>{{ tr.msg("new-no-ends") }}</p>
 <form id="ajouter-lien" class="champ" hidden novalidate>
 <label for="ajouter-adresse" id="ajouter-aide"></label>
 <input id="ajouter-adresse" type="url" dir="ltr" autocomplete="off" spellcheck="false" placeholder="https://">
