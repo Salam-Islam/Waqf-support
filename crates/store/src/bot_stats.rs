@@ -194,7 +194,7 @@ pub struct Handed {
     /// Le bot leur a posé une étiquette en route.
     pub filed: bool,
     pub count: u64,
-    /// Les `BOT_GAP_REQUESTS_MAX` dernières, la plus récente d'abord ; celles d'une personne effacée après les autres, sans texte.
+    /// Les `BOT_GAP_REQUESTS_MAX` dernières, la plus récente d'abord. Aucune d'une personne effacée : l'étape du bot part avec elle (0209).
     pub latest: Vec<Request>,
 }
 
@@ -222,20 +222,20 @@ pub async fn handed(
     let (versions, _) = numbered(conn, journal, Of::Online).await?;
     let rows: Vec<HandedRow> = sqlx::query_as(
         "WITH left_bot AS (
-           SELECT c.id, c.number, c.created_at, c.bot_from, p.erased_at IS NOT NULL AS erased,
+           SELECT c.id, c.number, c.created_at, c.bot_from,
                   EXISTS (SELECT 1 FROM conversation_events e
                           WHERE e.conversation_id = c.id AND e.type = 'Tagged' AND e.actor_kind = 'system') AS filed
-           FROM conversations c JOIN contacts p ON p.id = c.contact_id
+           FROM conversations c
            WHERE c.created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
              AND c.created_at < 'epoch'::timestamptz + $2 * interval '1 microsecond'
              AND c.bot_version = ANY($3) AND c.status <> 'spam'),
          ranked AS (
            SELECT *, count(*) OVER (PARTITION BY bot_from, filed) AS total,
-                  row_number() OVER (PARTITION BY bot_from, filed ORDER BY erased, created_at DESC, id DESC) AS rank
+                  row_number() OVER (PARTITION BY bot_from, filed ORDER BY created_at DESC, id DESC) AS rank
            FROM left_bot)
          SELECT r.bot_from, r.filed, r.total, r.number, to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'),
                 coalesce((SELECT left(m.body_text, $5) FROM messages m
-                          WHERE m.conversation_id = r.id AND m.kind = 'inbound' AND NOT r.erased ORDER BY m.created_at, m.id LIMIT 1), '')
+                          WHERE m.conversation_id = r.id AND m.kind = 'inbound' ORDER BY m.created_at, m.id LIMIT 1), '')
          FROM ranked r WHERE r.rank <= $4 ORDER BY r.total DESC, r.bot_from, r.filed, r.rank",
     )
     .bind(since.as_unix_micros())
