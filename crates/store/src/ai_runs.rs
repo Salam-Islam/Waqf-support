@@ -269,6 +269,22 @@ pub async fn wanted(conn: &mut PgConnection, id: AiRunId) -> Result<bool, RepoEr
     Ok(wanted)
 }
 
+/// Le passage devait finir chez un service extérieur, et rien n'est parti : sa trace ne nomme plus que le modèle du serveur.
+pub async fn stayed_here(
+    conn: &mut PgConnection,
+    id: AiRunId,
+    model: &str,
+    rules_version: u32,
+) -> Result<(), RepoError> {
+    sqlx::query("UPDATE ai_runs SET model = $2, rules_version = $3 WHERE id = $1::uuid AND finished_at IS NULL")
+        .bind(id.as_uuid().to_string())
+        .bind(model)
+        .bind(i64::from(rules_version))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Un agent attend-il un brouillon, ou un autre texte (P6-T3), que personne ne prépare encore ?
 pub async fn waiting(conn: &mut PgConnection) -> Result<bool, RepoError> {
     let waiting = sqlx::query_scalar(
@@ -293,14 +309,16 @@ pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, R
     u64::try_from(count).map_err(|_| RepoError::Corrupt)
 }
 
-/// Dépense du jour UTC de `now`, d'après les passages, les autres textes (P6-T3) et les essais (P6-T7) commencés ce jour-là : elle fait foi, l'application n'en garde pas
+/// Dépense du jour UTC de `now`, d'après les passages, les autres textes (P6-T3), les essais (P6-T7) et les
+/// phrases de « Demander » (P1-T25b) commencés ce jour-là : elle fait foi, l'application n'en garde pas
 /// d'autre. Un contact effacé emporte la dépense de ses passages : le budget protège le serveur, l'effacement passe avant.
 pub async fn spent(conn: &mut PgConnection, now: Timestamp) -> Result<Usage, RepoError> {
     let (calls, input, output): (i64, i64, i64) = sqlx::query_as(
         "SELECT coalesce(sum(calls), 0)::bigint, coalesce(sum(input_used), 0)::bigint, coalesce(sum(output_used), 0)::bigint
          FROM (SELECT started_at, calls, input_used, output_used FROM ai_runs
                UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_texts
-               UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_sandbox) r
+               UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_sandbox
+               UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_orders) r
          WHERE started_at >= 'epoch'::timestamptz + $1 * interval '1 day'",
     )
     .bind(utc_day(now.as_unix_micros()))

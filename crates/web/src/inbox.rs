@@ -13,6 +13,7 @@ use domain::inbox::{
     AgeFilter, AssigneeFilter, ChannelFilter, CodeFilter, InboxSort, InboxView, LanguageFilter, RelativeTime,
     ReplyFilter, neutralize_bidi, relative_time,
 };
+use domain::limits;
 use domain::routing::Availability;
 use domain::tag::TagSlug;
 use domain::{AgentId, ConversationNumber, ConversationPrefix, Timestamp, Version};
@@ -72,6 +73,17 @@ pub(crate) fn when(updated_us: i64, now: i64) -> (Option<u32>, Option<&'static s
     }
 }
 
+/// L'aperçu d'une réponse de l'équipe : son gras sans les étoiles, comme à la lecture. Coupé à la limite, un gras resté
+/// ouvert perd aussi les siennes. Jamais pour un texte reçu, où `**` est ce que la personne a écrit.
+fn reply_preview(text: &str) -> Option<String> {
+    let cut = text.chars().count() >= usize::from(limits::INBOX_PREVIEW_CHARS);
+    let mut plain = domain::richtext::authored_plain(text);
+    if cut && plain.matches("**").count() % 2 == 1 {
+        plain = plain.replacen("**", "", 1);
+    }
+    preview_text(&plain)
+}
+
 /// Aperçu affiché : nom des images au lieu de leur marque, sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
 pub(crate) fn preview_text(text: &str) -> Option<String> {
     let line = neutralize_bidi(&domain::quote::name_images(text)).split_whitespace().collect::<Vec<_>>().join(" ");
@@ -93,6 +105,7 @@ impl Row {
             (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
             row.from_junk.then_some(("warn", "mark-from-junk")),
             row.mention_unseen.then_some(("mention", "mark-mention-unseen")),
+            row.send_failed.then_some(("late", "mark-send-failed")),
             match row.sla {
                 SlaMark::Late => Some(("late", "mark-sla-late")),
                 SlaMark::Soon => Some(("soon", "mark-sla-soon")),
@@ -120,7 +133,7 @@ impl Row {
             marks: marks.into_iter().flatten().collect(),
             priority,
             ready: row.reply_ready,
-            preview: row.preview.as_deref().and_then(preview_text),
+            preview: row.preview.as_deref().and_then(if row.preview_ours { reply_preview } else { preview_text }),
             awaiting_reply: row.awaiting_reply,
             current: false,
         })
@@ -353,8 +366,8 @@ type ToolLink = (&'static str, &'static str, &'static str);
 type FilterOption = (&'static str, &'static str, bool);
 
 /// Touches des pages sans liste, pour l'aide : (touche, clé de traduction).
-pub(crate) const PAGE_SHORTCUTS: [(&str, &str); 3] =
-    [("/", "go-search"), ("Ctrl K", "shortcut-palette"), ("?", "shortcut-help")];
+pub(crate) const PAGE_SHORTCUTS: [(&str, &str); 4] =
+    [("/", "go-search"), ("Ctrl K", "shortcut-palette"), ("Ctrl J", "parole-label"), ("?", "shortcut-help")];
 
 /// Navigation commune (`rail.html`) et palette, sur les demandes comme sur les autres pages (P1-T22e).
 pub(crate) struct Nav {
@@ -443,6 +456,19 @@ impl Nav {
     /// En absence : la bande le rappelle, dès qu'elle est dépliée.
     pub(crate) fn away(&self) -> bool {
         self.availability == Some(Availability::Away)
+    }
+
+    /// Exemples d'ordres sous « Demander » (P1-T25a), en clés de traduction : seulement ce que cet écran et ce rôle permettent.
+    pub(crate) fn examples(&self) -> Vec<&'static str> {
+        let offers = |id: &str| self.actions.iter().any(|action| action.id == id);
+        let examples = [
+            (offers("resolve"), "parole-example-resolve"),
+            (offers("assign"), "parole-example-pass"),
+            (true, "parole-example-search"),
+            (true, "parole-example-request"),
+            (self.settings, "parole-example-setting"),
+        ];
+        examples.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect()
     }
 
     /// Marque de l'entrée « Réglages » : sa page, ou une page qu'elle contient. L'équipe a sa propre entrée.
@@ -741,7 +767,7 @@ pub(crate) async fn load_screen(
 }
 
 /// Autres pages de la navigation, selon les droits : réponses types, bot, centre d'aide, équipe, chiffres.
-fn tool_links(principal: &Principal) -> Vec<ToolLink> {
+pub(crate) fn tool_links(principal: &Principal) -> Vec<ToolLink> {
     let tools = [
         (domain::authz::can_reply(principal).is_ok(), ("/responses", "rail-responses", "book")),
         (domain::authz::can_see_bot(principal).is_ok(), ("/bot", "rail-bot", "bot")),
@@ -1026,6 +1052,16 @@ mod tests {
             headers.insert("HX-Current-URL", value);
         }
         headers
+    }
+
+    /// Seul un aperçu coupé perd les étoiles d'un gras resté ouvert : ailleurs, elles sont ce que l'agent a écrit.
+    #[test]
+    fn ac_p1_t22_preview_drops_only_the_stars_of_a_cut_bold() {
+        let limit = usize::from(limits::INBOX_PREVIEW_CHARS);
+        let fill = |start: &str| format!("{start}{}", "a".repeat(limit - start.chars().count()));
+        assert_eq!(reply_preview("2 ** 3").as_deref(), Some("2 ** 3"));
+        assert_eq!(reply_preview(&fill("un **")), Some(fill("un **").replace("**", "")));
+        assert_eq!(reply_preview(&fill("2 ** 3 ** ")), Some(fill("2 ** 3 ** ")));
     }
 
     fn location(url: &str) -> Option<String> {

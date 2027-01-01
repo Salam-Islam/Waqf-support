@@ -7,6 +7,7 @@
 //! - [`context`] : sources validées et question du contact assemblées en une requête bornée ;
 //! - [`form`] : fiche à choix fermés, seule chose tirée d'un message qui part vers un modèle externe ;
 //! - [`guard`] : heures, avis religieux et compte de mosquée, que l'IA ne traite jamais ;
+//! - [`opinion`] : second avis du modèle local sur le sujet, qui ne peut que retenir davantage ;
 //! - [`verify`] : contrat de sortie du modèle et ses vérifications, avant de montrer quoi que ce soit ;
 //! - [`summary`] : sommaire des fiches que le modèle lit pour choisir (ADR 0029) ;
 //! - [`draft`] : un brouillon, de la question à la réponse vérifiée ;
@@ -17,6 +18,8 @@
 //! - [`translate`] : traduction d'un texte pour un agent, vérifiée sans la comprendre ;
 //! - [`trial`] : essai d'un service extérieur, avec une phrase inventée ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
+//! - [`order`] : un ordre tapé par l'équipe, une ligne d'un menu fermé (P1-T25b) ;
+//! - [`tell`] : ce que l'équipe dicte, mis en une réponse à relire (P1-T25c) ;
 //! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.), seule I/O de la crate.
 
 pub mod budget;
@@ -27,6 +30,8 @@ pub mod form;
 pub mod guard;
 pub mod llm;
 pub mod openai;
+pub mod opinion;
+pub mod order;
 pub mod outside;
 pub mod personal;
 pub mod profile;
@@ -34,6 +39,7 @@ pub mod recap;
 pub mod redact;
 pub mod scripted;
 pub mod summary;
+pub mod tell;
 pub mod translate;
 pub mod trial;
 pub mod verify;

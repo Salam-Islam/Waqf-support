@@ -868,8 +868,8 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
         uses: uses.length,
         missing: uses.filter((href) => !href.startsWith("/static/waqf-icons.svg#") || !text.includes(`id="${href.split("#")[1]}"`)),
         decorative: [...document.querySelectorAll("svg.icon")].every((s) => s.getAttribute("aria-hidden") === "true"),
-        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b).
-        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
+        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b) ; « Demander » est fermé tant qu'on ne l'ouvre pas (P1-T25).
+        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu, #parole")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
       };
     });
     expect(found.buttons.length, language).toBeGreaterThanOrEqual(2);
@@ -1922,7 +1922,7 @@ test("ac_p1_t19c_email_preview_e2e", async ({ browser }, info) => {
   await expect(email.locator("blockquote")).toHaveText("الشاشة سوداء");
   await expect(email.getByText(`WS-${number}`)).toBeVisible();
   // Les styles en ligne de l'email sont appliqués : la CSP de la page (sans style en ligne) ne s'y étend pas.
-  expect(await email.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(239, 237, 232)");
+  expect(await email.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(245, 242, 234)");
   // Un lien cliqué dans l'aperçu s'ouvre dans un autre onglet : l'aperçu reste en place.
   // (La page visée est simulée : le test ne sort pas sur le réseau.)
   await context.route("https://example.org/**", (route) => route.fulfill({ contentType: "text/plain", body: "guide" }));

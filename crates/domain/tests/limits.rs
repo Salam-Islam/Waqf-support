@@ -262,6 +262,7 @@ fn ac_p6_t5_output_limits_match_doc() {
 fn ac_p6_t2_context_limits_match_doc() {
     assert_eq!((limits::AI_CONTEXT_TOKENS, limits::AI_TOKEN_WEIGHT), (24_000, 3));
     assert_eq!((limits::AI_CHOICE_MAX, limits::AI_DRAFT_SOURCES_MAX, limits::AI_CHOICE_OUTPUT_TOKENS), (5, 3, 60));
+    assert_eq!(limits::AI_OPINION_OUTPUT_TOKENS, 40);
     assert_eq!((limits::AI_SUMMARY_EXCERPT_CHARS, limits::AI_SUMMARY_LINE_MIN_CHARS), (80, 25));
     assert_eq!((limits::AI_RULES_ECHO_WORDS, limits::AI_INPUT_TOKENS_MIN), (8, 10_000));
     assert_eq!((limits::AI_SOURCES_MAX, limits::AI_SOURCES_SCANNED_MAX), (5, 500));
@@ -561,11 +562,11 @@ fn ac_p2_t12_digest_leaves_before_its_notices_expire() {
 #[test]
 fn ac_p6_t5_run_limits() {
     assert_eq!(limits::AI_RUNS_OPEN_MAX, 20);
-    assert_eq!(limits::AI_SERVICE_CALLS_MIN, 3);
+    assert_eq!((limits::AI_DRAFT_CALLS_MIN, limits::AI_SERVICE_CALLS_MIN), (4, 5));
     assert_eq!((limits::AI_BORROWED_WORDS, limits::AI_BORROWED_DRAFTS_MAX), (8, 10));
     assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
     assert_eq!(limits::AI_DRAFT_POLL_INTERVAL.as_secs(), 5);
-    assert_eq!(limits::AI_DRAFT_PASS_MAX.as_secs(), 2_700);
+    assert_eq!(limits::AI_DRAFT_PASS_MAX.as_secs(), 3_900);
     assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);
 }
 
@@ -685,4 +686,10 @@ fn ac_p6_t3_translation_limits() {
     assert_eq!((limits::AI_RECAP_MESSAGE_MAX_CHARS, limits::AI_RECAP_MAX_BYTES), (2_000, 12_000));
     assert_eq!((limits::AI_RECAP_OUTPUT_TOKENS, limits::AI_RECAP_MAX_CHARS), (600, 2_000));
     assert_eq!(limits::AI_TRANSLATION_SHRINK, 6);
+}
+
+#[test]
+fn ac_p1_t22_phone_limits() {
+    assert_eq!((limits::PHONE_MIN_DIGITS, limits::PHONE_MAX_DIGITS), (8, 18));
+    assert_eq!((limits::PHONE_MAX_GAP, limits::PHONE_FULL_DIGITS), (2, 10));
 }

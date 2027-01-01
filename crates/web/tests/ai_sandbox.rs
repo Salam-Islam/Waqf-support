@@ -157,6 +157,7 @@ async fn ac_p6_t7_page_shows_the_answer_and_its_way() -> R {
         failed_check: None,
         masked: Some("Je suis [PERSONNE_1]".to_owned()),
         question_cut: true,
+        sent: Some("Consignes <b>\n\nsujet: ecran-noir".to_owned()),
         raw: None,
         cards: vec![
             one(SourceId::Response(ResponseId::parse(ID)?), "Écran \u{202e}noir", true),
@@ -173,6 +174,8 @@ async fn ac_p6_t7_page_shows_the_answer_and_its_way() -> R {
         "<bdi>Panne</bdi></a></li>",
         "Je suis [PERSONNE_1]",
         "n’en a pas lu la fin",
+        "Ce qui est parti vers le service extérieur",
+        "Consignes &#60;b&#62;\n\nsujet: ecran-noir",
         "Appels au modèle : 2 · jetons lus : 900 · jetons écrits : 80",
         "<textarea",
         r#"value="ar" lang="ar" dir="rtl" selected"#,
@@ -180,6 +183,20 @@ async fn ac_p6_t7_page_shows_the_answer_and_its_way() -> R {
         assert!(html.contains(said), "{said} : {html}");
     }
     assert!(!html.contains("every 5s") && !html.contains("Voir le texte refusé"), "{html}");
+
+    // Un service est choisi, et rien n'est parti : la page dit que le modèle du serveur a écrit.
+    let stayed = "Rien n’est parti vers un service extérieur";
+    sqlx::query("UPDATE ai_sandbox SET sent = NULL").execute(&pool).await?;
+    assert!(!get(&app, PAGE, &admin).await?.1.contains(stayed), "sans service, rien à en dire");
+    sqlx::query(
+        "INSERT INTO ai_service (id, address, model, key_version, key_nonce, key_sealed, key_saved_at)
+         VALUES (gen_random_uuid(), 'https://api.eu.mistral.ai/v1', 'modele-1', 1, decode(repeat('00', 12), 'hex'), decode(repeat('00', 40), 'hex'), now())",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE service_settings SET ai_uses = '{drafts:service}'").execute(&pool).await?;
+    let (_, html) = get(&app, PAGE, &admin).await?;
+    assert!(html.contains(stayed) && !html.contains("Ce qui est parti"), "{html}");
     Ok(())
 }
 
@@ -195,9 +212,10 @@ async fn ac_p6_t7_page_explains_every_refusal() -> R {
     finished(&pool, &first, 3).await?;
     let (_, html) = get(&app, PAGE, &admin).await?;
     assert!(html.contains("Voir le texte refusé") && html.contains("Nous avons\n&#60;b&#62;réparé"), "{html}");
+    assert!(!html.contains("Ce qui est parti"), "{html}");
     for lang in ["fr", "en", "ar"] {
         let who = format!("{admin}; __Host-waqf-lang={lang}");
-        for check in 1_i16..=13 {
+        for check in 1_i16..=14 {
             sqlx::query("UPDATE ai_sandbox SET failed_check = $1").bind(check).execute(&pool).await?;
             let (_, html) = get(&app, PAGE, &who).await?;
             assert!(!html.contains(">ai-") && !html.contains("ai-check-"), "{lang} {check} : {html}");

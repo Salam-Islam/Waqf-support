@@ -41,7 +41,7 @@
 {%- if m.has_html %}
 <details><summary>{{ tr.msg("conversation-show-text") }}</summary>
 {%- endif %}
-<pre dir="auto">{{ rest }}</pre>
+<pre dir="auto">{% call rich::isole(rest) %}{% endcall %}</pre>
 {%- if m.has_html %}
 </details>
 {%- endif %}
@@ -60,6 +60,10 @@
 {%- endif %}
 {%- if t.cut %}
 <p class="ia-prudence">{{ tr.msg("ai-text-cut") }}</p>
+{%- endif %}
+{%- if m.letter %}
+{#- L'IA lit la version texte ; ce qui est affiché vient de la mise en page, et les deux peuvent différer. #}
+<p class="ia-prudence">{{ tr.msg("ai-text-letter") }}</p>
 {%- endif %}
 <div class="rich ia-lu" lang="{{ t.lang }}" tabindex="0" role="group" aria-label="{{ tr.msg(t.said) }}">
 {%- call rich::blocks(&t.blocks, false) %}{% endcall %}

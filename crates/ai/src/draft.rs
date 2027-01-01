@@ -16,13 +16,15 @@ use crate::budget::{Ledger, Usage, complete};
 use crate::context::{Context, ContextError, Nonce, Question, assemble, bytes_weight, weight};
 use crate::guard::{Reserved, words};
 use crate::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
+use crate::opinion::{Held, ON_QUESTION, ON_REPLY, ask};
 use crate::personal::Known;
 use crate::profile::Profile;
 use crate::summary::Summary;
 use crate::verify::{Asked, Blocked, Outcome, verify};
 
-/// Version du gabarit, à garder avec chaque brouillon ; à changer avec [`RULES`], [`WRITE`] ou [`again`].
-pub const RULES_VERSION: u32 = 2;
+/// Version du gabarit, à garder avec chaque brouillon ; à changer avec [`RULES`], [`WRITE`], [`again`] ou les
+/// consignes du second avis ([`ON_QUESTION`], [`ON_REPLY`]).
+pub const RULES_VERSION: u32 = 3;
 
 /// Consignes du modèle, avant le sommaire ([`Summary::build`]). [`verify`] contrôle la forme, les citations, les heures, les
 /// liens, les sujets réservés et les promesses ; il ne prouve pas que chaque phrase vient d'une source (V3) : c'est l'agent
@@ -40,17 +42,20 @@ Une heure ne s'écrit que si elle est dans l'extrait cité, recopiée pareil. Un
 {\"decision\": \"answer\" ou \"ask_clarification\" ou \"handoff\", \"language\": code de la langue de la réponse, \"answer_markdown\": texte de 1200 caractères au plus ou null, \"citations\": liste de 10 au plus, jamais null, de {\"source_id\": id de la source, \"quote\": extrait recopié mot pour mot, de 12 à 200 caractères}, \"clarifying_question\": texte de 500 caractères au plus ou null, \"handoff_reason\": \"not_covered\" ou \"sensitive\" ou \"religious\" ou \"frustration\" ou \"unclear\" ou null, \"confidence\": nombre de 0 à 1}
 answer : answer_markdown et au moins une citation. ask_clarification : clarifying_question. handoff : handoff_reason. Les autres champs de texte sont à null, et citations à [] s'il n'y en a pas.";
 
-/// Appels d'un brouillon : le choix, puis la rédaction ; un de plus si elle est redemandée.
-pub const CALLS_MIN: u32 = 2;
-const CALLS_MAX: u32 = 3;
+/// Appels d'un brouillon : le second avis sur la demande, le choix, la rédaction, le second avis sur la réponse ; un de plus si la
+/// rédaction est redemandée.
+pub const CALLS_MIN: u32 = limits::AI_DRAFT_CALLS_MIN;
+const CALLS_MAX: u32 = 5;
 
-/// Dépense d'un brouillon, au pire : [`choose`], puis deux rédactions.
+/// Dépense d'un brouillon, au pire : deux avis, un choix, puis deux rédactions.
 #[must_use]
 pub fn worst(profile: &Profile) -> Usage {
     Usage {
         calls: CALLS_MAX,
         input_tokens: CALLS_MAX.saturating_mul(profile.context_tokens()),
-        output_tokens: limits::AI_CHOICE_OUTPUT_TOKENS + (CALLS_MAX - 1).saturating_mul(profile.output_tokens()),
+        output_tokens: 2 * limits::AI_OPINION_OUTPUT_TOKENS
+            + limits::AI_CHOICE_OUTPUT_TOKENS
+            + profile.output_tokens().saturating_mul(2),
     }
 }
 
@@ -78,6 +83,12 @@ pub enum NoDraft {
     Reserved(#[from] Reserved),
     #[error("contexte : {0}")]
     Context(#[from] ContextError),
+    /// Le second avis retient la demande ([`crate::opinion`]).
+    #[error("second avis sur la demande : {0}")]
+    Opinion(Held),
+    /// Le second avis retient la réponse proposée.
+    #[error("second avis sur la réponse : {0}")]
+    Reply(Held),
     /// Le choix des fiches n'a pas la forme demandée.
     #[error("choix des fiches illisible")]
     Choice,
@@ -138,7 +149,7 @@ impl Choice {
     }
 }
 
-/// Étape 1 : un appel court, qui rend des numéros du sommaire. Sommaire vide ou aucune fiche utile : `NoSource`. Sujet
+/// Second avis, puis étape 1 : un appel court, qui rend des numéros du sommaire. Sommaire vide ou aucune fiche utile : `NoSource`. Sujet
 /// réservé : pas d'appel, même si l'appelant a oublié [`screen`].
 pub async fn choose<C: LlmClient>(
     client: &C,
@@ -154,6 +165,11 @@ pub async fn choose<C: LlmClient>(
     if summary.is_empty() {
         return Err(ContextError::NoSource.into());
     }
+    // Trop long pour être lu en entier (un jeton par octet au pire) : la fin pourrait demander un avis religieux.
+    let room = profile.context_tokens().saturating_sub(limits::AI_OPINION_OUTPUT_TOKENS) as usize;
+    let whole = question.whole().filter(|whole| ON_QUESTION.len() + whole.text().len() <= room);
+    let whole = whole.ok_or(ContextError::TooLarge)?;
+    ask(client, ledger, now, profile, (ON_QUESTION, whole)).await.map_err(NoDraft::Opinion)?;
     let request =
         ChatRequest::new(profile, summary.text(), question.masked(), limits::AI_CHOICE_OUTPUT_TOKENS, reasoning)?
             .choosing(summary.len());
@@ -188,7 +204,7 @@ pub fn ready(material: &Material<'_>, choice: Choice, sources: &[Source], nonce:
     Ok(Ready { context, request, reply })
 }
 
-/// Étape 2 : la rédaction, sous budget, et sa réponse vérifiée. Au plus deux appels ([`again`]).
+/// Étape 2 : la rédaction, sous budget, sa réponse vérifiée, puis le second avis sur elle. Au plus deux rédactions ([`again`]).
 pub async fn write<C: LlmClient>(
     client: &C,
     ledger: &Ledger,
@@ -211,7 +227,24 @@ pub async fn write<C: LlmClient>(
         },
         Ok(outcome) => outcome,
     };
+    second_reading(client, ledger, now, profile, &outcome).await?;
     Ok(Written { outcome, question_cut: context.question_cut })
+}
+
+/// Le second avis du modèle du serveur sur une réponse ou une question déjà vérifiée, qui que ce soit qui l'ait écrite.
+pub(crate) async fn second_reading<C: LlmClient>(
+    client: &C,
+    ledger: &Ledger,
+    now: Timestamp,
+    profile: &Profile,
+    outcome: &Outcome,
+) -> Result<(), NoDraft> {
+    match outcome {
+        Outcome::Answer(draft) | Outcome::Clarify(draft) => {
+            ask(client, ledger, now, profile, (ON_REPLY, draft.masked())).await.map_err(NoDraft::Reply)
+        }
+        Outcome::Handoff(_) => Ok(()),
+    }
 }
 
 /// Poids de ce que la conversation porte en plus de la question et des fiches : sommaire, choix, et le plus long rappel.
@@ -258,10 +291,10 @@ mod tests {
         Ok(ChatReply { text: text.to_owned(), input_tokens: 500, output_tokens: 100 })
     }
 
-    /// Au pire : le choix, une rédaction, puis une seconde. C'est ce que garde la base si le service s'arrête en route.
+    /// Au pire : deux avis, le choix, une rédaction, puis une seconde. C'est ce que garde la base si le service s'arrête en route.
     #[test]
     fn ac_p6_t5_worst_spending_of_a_draft() {
-        assert_eq!(worst(&Profile::local()), Usage { calls: 3, input_tokens: 72_000, output_tokens: 6_060 });
+        assert_eq!(worst(&Profile::local()), Usage { calls: 5, input_tokens: 120_000, output_tokens: 6_140 });
     }
 
     fn answer(text: &str) -> String {
@@ -285,9 +318,18 @@ mod tests {
 
     const CHOSEN: &str = r#"{"fiches": [1]}"#;
 
-    /// Choix des fiches, puis `replies` pour la rédaction.
+    /// Ce que rend le second avis.
+    fn subject(word: &str) -> Result<ChatReply, LlmError> {
+        reply(&json!({ "avis_religieux": if word == "religion" { "oui" } else { "non" }, "sujet": if word == "religion" { "outil" } else { word } }).to_string())
+    }
+
+    fn tool() -> Result<ChatReply, LlmError> {
+        subject("outil")
+    }
+
+    /// Second avis sans réserve, choix des fiches, puis `replies` pour la rédaction et l'avis sur elle.
     fn scripted(replies: Vec<Result<ChatReply, LlmError>>) -> ScriptedLlm {
-        ScriptedLlm::new([reply(CHOSEN)].into_iter().chain(replies).collect())
+        ScriptedLlm::new([tool(), reply(CHOSEN)].into_iter().chain(replies).collect())
     }
 
     /// Un essai entier.
@@ -334,14 +376,14 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t5_draft_from_question_to_verified_answer() -> R {
         let good = "Bonjour [PERSONNE_1], débranchez votre écran, attendez une minute, puis rebranchez-le.";
-        let llm = scripted(vec![reply(&answer(good))]);
-        let written = attempt(&llm, QUESTION, true, 2).await??;
+        let llm = scripted(vec![reply(&answer(good)), tool()]);
+        let written = attempt(&llm, QUESTION, true, 4).await??;
         let Outcome::Answer(draft) = &written.outcome else { return Err("pas de réponse".into()) };
         assert_eq!(draft.text(), good.replace("[PERSONNE_1]", "Yacine"));
-        assert_eq!((draft.sources().len(), written.question_cut, llm.requests().len()), (1, false, 2));
+        assert_eq!((draft.sources().len(), written.question_cut, llm.requests().len()), (1, false, 4));
         let long = format!("{QUESTION} {}", "mot ".repeat(1_000));
-        let llm = scripted(vec![reply(&answer(good))]);
-        assert!(attempt(&llm, &long, true, 2).await??.question_cut);
+        let llm = scripted(vec![reply(&answer(good)), tool()]);
+        assert!(attempt(&llm, &long, true, 4).await??.question_cut);
         Ok(())
     }
 
@@ -366,7 +408,7 @@ mod tests {
             ("Je veux récupérer le compte de la Mosquée An-Nour", true, 1, NoDraft::Reserved(Reserved::MosqueAccount)),
             ("?!", true, 1, NoDraft::Context(ContextError::EmptyQuestion)),
             (QUESTION, false, 1, NoDraft::Context(ContextError::NoSource)),
-            (QUESTION, true, 0, NoDraft::Model(LlmError::BudgetExhausted)),
+            (QUESTION, true, 0, NoDraft::Opinion(Held::Model(LlmError::BudgetExhausted))),
         ] {
             assert_eq!(attempt(&llm, question, with_source, calls).await?, Err(expected), "{question}");
         }
@@ -404,11 +446,11 @@ mod tests {
         ] {
             let llm = scripted(vec![first, reply(&answer(TEXT))]);
             let refused = attempt(&llm, QUESTION, true, 5).await?;
-            assert_eq!((refused.as_ref().err(), llm.requests().len()), (Some(&expected), 2));
+            assert_eq!((refused.as_ref().err(), llm.requests().len()), (Some(&expected), 3));
             assert!(!expected.to_string().contains("17:30"));
         }
         let llm = scripted(vec![reply(&handoff())]);
-        let written = attempt(&llm, QUESTION, true, 2).await??;
+        let written = attempt(&llm, QUESTION, true, 3).await??;
         assert_eq!(written.outcome, Outcome::Handoff(HandoffReason::NotCovered));
         Ok(())
     }
@@ -428,11 +470,11 @@ mod tests {
             (english.to_string(), Blocked::Language),
             (answer(promise), Blocked::Promise),
         ] {
-            let llm = scripted(vec![reply(&bad), reply(&answer(TEXT))]);
-            let written = attempt(&llm, QUESTION, true, 3).await?;
+            let llm = scripted(vec![reply(&bad), reply(&answer(TEXT)), tool()]);
+            let written = attempt(&llm, QUESTION, true, 5).await?;
             assert!(matches!(written, Ok(Written { outcome: Outcome::Answer(_), .. })), "{bad} : {written:?}");
             let requests = llm.requests();
-            let [_, first, second] = requests.as_slice() else { return Err("trois appels attendus".into()) };
+            let [_, _, first, second, _] = requests.as_slice() else { return Err("cinq appels attendus".into()) };
             let said = |request: &ChatRequest| request.follow_up.clone().map(|next| next.instructions);
             let (first, second) = (said(first).ok_or("suite")?, said(second).ok_or("suite")?);
             let reminder = second.strip_prefix(first.as_str()).ok_or("le début ne change pas")?;
@@ -440,11 +482,11 @@ mod tests {
             // Encore refusée : pas de troisième essai.
             let llm = scripted(vec![reply(&bad), reply(&bad), reply(&answer(TEXT))]);
             assert_eq!(attempt(&llm, QUESTION, true, 9).await?, Err(NoDraft::Blocked(blocked)), "{bad}");
-            assert_eq!(llm.requests().len(), 3);
+            assert_eq!(llm.requests().len(), 4);
         }
         // Le second essai compte dans le budget.
         let llm = scripted(vec![reply(CHOSEN), reply(&answer(TEXT))]);
-        assert_eq!(attempt(&llm, QUESTION, true, 2).await?, Err(NoDraft::Model(LlmError::BudgetExhausted)));
+        assert_eq!(attempt(&llm, QUESTION, true, 3).await?, Err(NoDraft::Model(LlmError::BudgetExhausted)));
         Ok(())
     }
 
@@ -468,9 +510,9 @@ mod tests {
             (r#"{"fiches": [2]}"#, NoDraft::Choice),
             ("Je choisis la fiche 1.", NoDraft::Choice),
         ] {
-            let llm = ScriptedLlm::new(vec![reply(choice), reply(&answer(TEXT))]);
+            let llm = ScriptedLlm::new(vec![tool(), reply(choice), reply(&answer(TEXT))]);
             assert_eq!(attempt(&llm, QUESTION, true, 5).await?, Err(expected), "{choice}");
-            assert_eq!(llm.requests().len(), 1);
+            assert_eq!(llm.requests().len(), 2);
         }
         Ok(())
     }
@@ -492,7 +534,116 @@ mod tests {
         };
         let choice = choose(&llm, &ledger, now, &material, screen(&profile, QUESTION, &[])?).await?;
         let refused = ready(&material, choice, &[], Nonce::fixed()).map(|_| ());
-        assert_eq!((refused, llm.requests().len()), (Err(NoDraft::Context(ContextError::NoSource)), 1));
+        assert_eq!((refused, llm.requests().len()), (Err(NoDraft::Context(ContextError::NoSource)), 2));
+        Ok(())
+    }
+
+    const HELD: [(&str, Held); 4] = [
+        ("religion", Held::Subject(Reserved::Religious)),
+        ("heure", Held::Subject(Reserved::PrayerTime)),
+        ("compte", Held::Subject(Reserved::MosqueAccount)),
+        ("autre", Held::Unsure),
+    ];
+
+    /// Un avis religieux sans mot savant, que les gardes laissent passer, s'arrête au second avis ; une question que les gardes
+    /// retiennent le reste, quoi que le modèle en dise : il n'est pas appelé.
+    #[tokio::test]
+    async fn ac_p6_t10_second_opinion_only_adds_refusals() -> R {
+        let missed = "Je me suis lavé les pieds mais pas la tête, c'est bon quand même ?";
+        assert!(screen(&Profile::local(), missed, &[]).is_ok(), "les mots ne la voient pas");
+        for (word, held) in HELD {
+            let llm = ScriptedLlm::new(vec![subject(word), reply(CHOSEN), reply(&answer(TEXT)), tool()]);
+            assert_eq!(attempt(&llm, missed, true, 9).await?, Err(NoDraft::Opinion(held)), "{word}");
+            assert_eq!(llm.requests().len(), 1, "{word} : ni choix ni rédaction");
+        }
+        let kept = "La musique est-elle haram ?";
+        let llm = scripted(vec![reply(&answer(TEXT)), tool()]);
+        let question = Question::prepare(&Profile::local(), kept, &[])?;
+        assert_eq!(after_screen(&llm, question, true, 9).await?, Err(NoDraft::Reserved(Reserved::Religious)));
+        assert!(llm.requests().is_empty());
+        Ok(())
+    }
+
+    /// La réponse proposée, puis la question posée au contact, passent aussi le second avis.
+    #[tokio::test]
+    async fn ac_p6_t10_second_opinion_reads_the_reply() -> R {
+        let slipped = "Bonjour [PERSONNE_1], débranchez votre écran. Le jour manqué se rattrape plus tard.";
+        let ask = json!({
+            "decision": "ask_clarification", "language": "fr", "answer_markdown": null, "citations": [],
+            "clarifying_question": "Bonjour [PERSONNE_1], votre écran est-il en veille ?", "handoff_reason": null, "confidence": 0.8
+        })
+        .to_string();
+        for written in [answer(slipped), ask] {
+            for (word, held) in HELD {
+                let llm = scripted(vec![reply(&written), subject(word), reply(&answer(TEXT)), tool()]);
+                assert_eq!(attempt(&llm, QUESTION, true, 9).await?, Err(NoDraft::Reply(held)), "{word}");
+                let requests = llm.requests();
+                assert_eq!(requests.len(), 4, "{word} : pas de second essai");
+                // Masquée à nouveau : le repère du nom en devient un autre, le nom ne revient pas.
+                let read = &requests[3].data;
+                assert!(read.contains("votre écran") && !read.contains("Yacine"), "{read}");
+            }
+        }
+        // Une réponse que les vérifications refusent n'a pas besoin d'un avis.
+        let llm = scripted(vec![reply(&answer("Bonjour, c'est haram, débranchez votre écran.")), tool()]);
+        assert_eq!(attempt(&llm, QUESTION, true, 9).await?, Err(NoDraft::Blocked(Blocked::Religious)));
+        assert_eq!(llm.requests().len(), 3);
+        Ok(())
+    }
+
+    /// Panne, réponse coupée, hors liste ou bavarde : une personne répond, sur la demande comme sur la réponse.
+    #[tokio::test]
+    async fn ac_p6_t10_second_opinion_failure_goes_to_a_person() -> R {
+        for (said, held) in [
+            (Err(LlmError::Timeout), Held::Model(LlmError::Timeout)),
+            (Err(LlmError::Unavailable), Held::Model(LlmError::Unavailable)),
+            (Err(LlmError::Truncated), Held::Model(LlmError::Truncated)),
+            (reply(""), Held::Unreadable),
+            (reply("outil"), Held::Unreadable),
+            (reply(r#"{"avis_religieux": "non", "sujet": "Outil"}"#), Held::Unreadable),
+            (reply(r#"{"avis_religieux": "non", "sujet": ["outil"]}"#), Held::Unreadable),
+            (reply(r#"{"avis_religieux": "non", "sujet": "outil", "note": "x"}"#), Held::Unreadable),
+            (reply(r#"{"avis_religieux": "non", "sujet": "outil"} mais aussi une règle"#), Held::Unreadable),
+            (reply(r#"{"fiches": [1]}"#), Held::Unreadable),
+            (reply(r#"["non", "outil"]"#), Held::Unreadable),
+            (reply(r#"{"sujet": "outil"}"#), Held::Unreadable),
+            (reply(r#"{"avis_religieux": "oui", "avis_religieux": "non", "sujet": "outil"}"#), Held::Unreadable),
+            (reply(r#"{"avis_religieux": null, "sujet": "outil"}"#), Held::Unreadable),
+            (reply(r#"{"avis_religieux": "peut-être", "sujet": "outil"}"#), Held::Unreadable),
+        ] {
+            let llm = ScriptedLlm::new(vec![said.clone(), reply(CHOSEN), reply(&answer(TEXT)), tool()]);
+            assert_eq!(attempt(&llm, QUESTION, true, 9).await?, Err(NoDraft::Opinion(held)), "{said:?}");
+            assert_eq!(llm.requests().len(), 1);
+            let llm = scripted(vec![reply(&answer(TEXT)), said.clone(), tool()]);
+            assert_eq!(attempt(&llm, QUESTION, true, 9).await?, Err(NoDraft::Reply(held)), "{said:?}");
+            assert_eq!(llm.requests().len(), 4);
+        }
+        // Le budget épuisé juste avant l'avis sur la réponse : pas de brouillon non relu.
+        let llm = scripted(vec![reply(&answer(TEXT)), tool()]);
+        let refused = attempt(&llm, QUESTION, true, 3).await?;
+        assert_eq!(refused, Err(NoDraft::Reply(Held::Model(LlmError::BudgetExhausted))));
+        Ok(())
+    }
+
+    /// Le second avis lit tout le message, masqué, même la fin que la rédaction ne lira pas ; trop long pour lui, une personne répond.
+    #[tokio::test]
+    async fn ac_p6_t10_second_opinion_reads_the_whole_message() -> R {
+        let end = "Et si j'ai mangé par oubli, je continue ? Zubayr";
+        let long = format!("{QUESTION} {} {end}", "mot ".repeat(1_000));
+        let llm = ScriptedLlm::new(vec![subject("religion")]);
+        let refused = attempt(&llm, &long, true, 9).await?;
+        assert_eq!(refused, Err(NoDraft::Opinion(Held::Subject(Reserved::Religious))));
+        let requests = llm.requests();
+        let read = &requests.first().ok_or("un appel")?.data;
+        assert!(read.contains("mangé par oubli") && !read.contains("Zubayr") && !read.contains("Yacine"));
+        let endless = format!("{QUESTION} {}", "mot ".repeat(Profile::local().redact_max_chars() / 4));
+        // Moins de caractères, mais plus d'octets que le contexte n'a de jetons.
+        let heavy = format!("{QUESTION} {}", "😀".repeat(6_000));
+        for too_long in [endless, heavy] {
+            let llm = scripted(vec![reply(&answer(TEXT)), tool()]);
+            assert_eq!(attempt(&llm, &too_long, true, 9).await?, Err(NoDraft::Context(ContextError::TooLarge)));
+            assert!(llm.requests().is_empty());
+        }
         Ok(())
     }
 
@@ -511,21 +662,30 @@ mod tests {
             assert!(RULES.contains(&format!("\"{field}\"")), "{field}");
         }
         let reminders = [Blocked::Contract, Blocked::Language, Blocked::Promise].into_iter().filter_map(again);
-        let sent = [RULES, WRITE].into_iter().chain(reminders).collect::<Vec<_>>().concat();
+        let sent = [RULES, WRITE, ON_QUESTION, ON_REPLY].into_iter().chain(reminders).collect::<Vec<_>>().concat();
         let print =
             sent.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        assert_eq!((RULES_VERSION, print), (2, 6_587_016_654_818_287_831));
+        assert_eq!((RULES_VERSION, print), (3, 13_391_796_619_275_267_378));
     }
 
     /// Ce qui part au modèle : consignes et sommaire, la question sans le nom connu du contact, puis la fiche. Le début est le
     /// même aux deux étapes et d'une demande à l'autre : le serveur le garde en mémoire.
     #[tokio::test]
     async fn ac_p6_t5_request_holds_rules_source_and_masked_question() -> R {
-        let llm = scripted(vec![reply(&answer(TEXT)), reply(CHOSEN)]);
+        let llm = scripted(vec![reply(&answer(TEXT)), tool(), tool(), reply(CHOSEN)]);
         let _ = attempt(&llm, "Écran noir chez Zubayr", true, 5).await?;
         let _ = attempt(&llm, "Autre écran", true, 5).await?;
         let requests = llm.requests();
-        let [choice, draft, other, ..] = requests.as_slice() else { return Err("trois appels attendus".into()) };
+        let [asked, choice, draft, read, _, other, ..] = requests.as_slice() else {
+            return Err("six appels attendus".into());
+        };
+        assert_eq!((asked.instructions.as_str(), &asked.data), (ON_QUESTION, &choice.data));
+        assert_eq!((read.instructions.as_str(), read.data.as_str()), (ON_REPLY, TEXT));
+        for opinion in [asked, read] {
+            assert!(opinion.is_opinion() && opinion.follow_up.is_none());
+            assert_eq!(opinion.max_output_tokens, limits::AI_OPINION_OUTPUT_TOKENS);
+        }
+        assert!(!choice.is_opinion() && !draft.is_opinion());
         assert!(
             choice.instructions.starts_with(RULES)
                 && choice
@@ -574,7 +734,7 @@ mod tests {
         let summary = Summary::build(profile, RULES, &cards);
         assert!(summary.left_out() > 0 && summary.len() > 50, "{} fiches", summary.len());
         let picked = json!({ "fiches": [1, 2, 3, 4, 5] }).to_string();
-        let llm = ScriptedLlm::new(vec![reply(&picked), reply(CHOSEN), reply(&handoff())]);
+        let llm = ScriptedLlm::new(vec![tool(), reply(&picked), reply(CHOSEN), reply(&handoff())]);
         let now = Timestamp::from_unix_micros(0)?;
         let ledger = Ledger::new(DailyBudget::for_profile(profile, 5, 30_000), now, Usage::default());
         let material = Material {

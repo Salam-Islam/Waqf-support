@@ -106,7 +106,7 @@ async fn get(app: &Router, path: &str, who: &str) -> R<(StatusCode, String)> {
 async fn save(app: &Router, who: &str, values: [i64; 4], token: bool) -> R<StatusCode> {
     let [version, on, calls, days] = values;
     let body = format!(
-        r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days},"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1}}"#
+        r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days},"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1,"ai_use_orders":1}}"#
     );
     send(app, who, body, token).await
 }
@@ -151,7 +151,7 @@ async fn ac_p6_t5_settings_read_by_admins_changed_by_owners() -> R {
     let (status, html) = get(&app, PAGE, &admin).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Seul un propriétaire") && html.contains(r#"value="100""#), "{html}");
-    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (6, false), "{html}");
+    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (7, false), "{html}");
     assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/ai""#));
     key(&pool).await?;
     assert_eq!(get(&app, ON, &admin).await?.0, StatusCode::NOT_FOUND);
@@ -217,6 +217,15 @@ async fn ac_p6_t5_settings_turned_on_with_the_key() -> R {
         "{html}"
     );
     assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "le champ à corriger");
+
+    // Une réponse demande quatre appels : en dessous, il n'y en aurait jamais. Éteinte, l'IA garde n'importe quelle limite.
+    let few = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=3&ai_fresh_days=";
+    let (status, html) = get(&app, few, &owner).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("au moins 4 appels par jour"), "{html}");
+    assert_eq!(get(&app, &few.replace("day=3", "day=4"), &owner).await?.0, StatusCode::OK);
+    assert_eq!(get(&app, &few.replace("ai_on=1&", ""), &owner).await?.0, StatusCode::OK);
+    key(&pool).await?;
+    assert_eq!(save(&app, &owner, [1, 1, 3, 0], true).await?, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Une limite changée seule n'annonce rien de plus ; éteindre, si.
     let (_, html) = get(&app, "/admin/ai/confirm?ai_on=1&ai_calls_a_day=50&ai_fresh_days=", &owner).await?;
@@ -437,7 +446,7 @@ async fn ac_p6_t12_each_use_has_its_own_choice() -> R {
     let app = app(&pool, true, false)?;
     let owner = account(&pool, "owner", 1).await?;
     let (_, html) = get(&app, PAGE, &owner).await?;
-    assert_eq!(html.matches(r#"<option value="1" selected>Le modèle de votre serveur"#).count(), 3, "{html}");
+    assert_eq!(html.matches(r#"<option value="1" selected>Le modèle de votre serveur"#).count(), 4, "{html}");
     assert!(html.contains("Bot du site : il suit les parcours"), "{html}");
     let base = "/admin/ai/confirm?ai_calls_a_day=100&ai_fresh_days=365";
     let (_, html) = get(&app, &format!("{base}&ai_use_translate=0&ai_use_drafts=1"), &owner).await?;
@@ -457,17 +466,149 @@ async fn ac_p6_t12_each_use_has_its_own_choice() -> R {
     for bad in [
         "",
         r#","ai_use_drafts":1,"ai_use_translate":0"#,
-        r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":2"#,
+        r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":2,"ai_use_orders":1"#,
     ] {
         assert_eq!(send(&app, &owner, body(bad), true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
-    let good = body(r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":1"#);
+    let good = body(r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":1,"ai_use_orders":1"#);
     assert_eq!(send(&app, &owner, good, true).await?, StatusCode::NO_CONTENT);
     let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(ai_uses) FROM service_settings").fetch_all(&pool).await?;
     assert_eq!(kept, ["translate:off"]);
     let (_, html) = get(&app, PAGE, &owner).await?;
     assert_eq!(html.matches(r#"<option value="0" selected>Éteinte"#).count(), 1, "{html}");
+    let html = get(&app, &format!("{base}&ai_use_orders=0"), &owner).await?.1;
+    let row = r#"<th scope="row">Comprendre les ordres de « Demander »</th><td>Le modèle de votre serveur</td><td>Éteinte</td>"#;
+    assert!(html.contains(row), "{html}");
     // Un formulaire sans les fonctions ne change pas leur choix.
     assert!(get(&app, base, &owner).await?.1.contains("Aucun changement"));
+    Ok(())
+}
+
+const ABROAD: &str = "hors de l’Union européenne";
+
+/// P6-T12b, ADR 0031 §4 : le service extérieur se choisit pour les réponses proposées seulement, quand rien ne manque ; sinon la page dit
+/// quoi, et le serveur refuse. Choisi, la confirmation, l'aide et la politique le nomment.
+#[tokio::test]
+async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let without_relay = app_at(&pool, Some(AiPlace::Ours), false, true)?;
+    let options = Options {
+        ai: Some(AiModel::new(AiPlace::Ours, |_| 0)),
+        ai_service: Some(AiService {
+            key: Arc::new(ServiceKey::derive_from_hex(&"21".repeat(32))?),
+            trial: Some(Arc::new(|_| Box::pin(std::future::ready(Ok(()))))),
+        }),
+        ..Options::default()
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let app = web::router_with_options(settings()?, pool.clone(), clock, options)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let html = get(&app, PAGE, &owner).await?.1;
+    assert!(html.contains("enregistrez-le d’abord") && !html.contains("(service extérieur)"), "{html}");
+    sqlx::query(
+        "INSERT INTO ai_service (id, address, model, key_version, key_nonce, key_sealed, key_saved_at)
+         VALUES (gen_random_uuid(), 'https://api.eu.mistral.ai/v1', 'modele-1', 1, decode(repeat('00', 12), 'hex'), decode(repeat('00', 40), 'hex'), now())",
+    )
+    .execute(&pool)
+    .await?;
+    let ask = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=100&ai_fresh_days=365&ai_use_drafts=2";
+    let body = |version: i64, drafts: u32, translate: u32| {
+        format!(
+            r#"{{"version":{version},"ai_on":1,"ai_calls_a_day":100,"ai_fresh_days":365,"ai_use_drafts":{drafts},"ai_use_translate":{translate},"ai_use_summary":1,"ai_use_orders":1}}"#
+        )
+    };
+    let closed = r#"<option value="2" disabled>Mistral (EU) (service extérieur)"#;
+    for (app, met, said) in [
+        (&app, "SELECT 1", "un test réussi"),
+        (&app, "UPDATE ai_service SET tested_at = now()", "le contrat du service"),
+        (
+            &app,
+            "UPDATE ai_service SET contract_at = now(), contract_by = (SELECT id FROM agents LIMIT 1)",
+            "le registre et",
+        ),
+        (
+            &app,
+            "UPDATE ai_service SET register_at = now(), register_by = (SELECT id FROM agents LIMIT 1)",
+            "au moins un thème",
+        ),
+        (
+            &app,
+            "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired) VALUES
+               ('product', 'tv', 'Écran', 'شاشة', 'Screen', 1, false), ('theme', 'ancien', 'Ancien', 'قديم', 'Old', 2, true),
+               ('theme', 'other', 'Autre', 'آخر', 'Other', 3, false), ('theme', '4g', '4G', '4G', '4G', 4, false)",
+            "au moins un thème",
+        ),
+        (
+            &without_relay,
+            "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position) VALUES
+               ('theme', 'ecran', 'Écran', 'شاشة', 'Screen', 1)",
+            "le passage vers ces services, que",
+        ),
+    ] {
+        sqlx::query(met).execute(&pool).await?;
+        let html = get(app, PAGE, &owner).await?.1;
+        assert!(html.contains(said) && html.contains(closed) && html.contains(r#"id="manque""#), "{said} : {html}");
+        assert_eq!(html.matches("(service extérieur)").count(), 1, "les réponses proposées seulement : {html}");
+        assert!(!html.contains("l’IA ne propose aucune réponse"), "pas encore choisi : {html}");
+        let (status, html) = get(app, ask, &owner).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+        assert!(html.contains("Ce service ne peut pas encore écrire"), "{html}");
+        key(&pool).await?;
+        assert_eq!(send(app, &owner, body(0, 2, 1), true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    }
+    let html = get(&app, PAGE, &owner).await?.1;
+    assert!(!html.contains(r#"id="manque""#) && !html.contains(r#"value="2" disabled"#), "{html}");
+    let (status, html) = get(&app, ask, &owner).await?;
+    assert_eq!(status, StatusCode::OK);
+    for said in ["Mistral (EU) (service extérieur)", "qu’une fiche à choix fermés, jamais le message", ABROAD] {
+        assert!(html.contains(said), "{said} : {html}");
+    }
+    key(&pool).await?;
+    assert_eq!(
+        send(&app, &owner, body(0, 2, 2), true).await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "traduire : jamais dehors"
+    );
+    key(&pool).await?;
+    assert_eq!(send(&app, &owner, body(0, 2, 1), true).await?, StatusCode::NO_CONTENT);
+    let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(ai_uses) FROM service_settings").fetch_all(&pool).await?;
+    assert_eq!(kept, ["drafts:service"]);
+    let told = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'ai_service_changed'";
+    assert_eq!(sqlx::query_scalar::<_, i64>(told).fetch_one(&pool).await?, 1, "les responsables sont prévenus");
+    // L'avertissement sur le lieu du service se lit au moment de le choisir, pas à chaque changement.
+    let html = get(&app, &ask.replace("day=100", "day=99"), &owner).await?.1;
+    assert!(html.contains(r#"<th scope="row">"#) && !html.contains(ABROAD), "{html}");
+    // Une réponse demande cinq appels : en dessous, il n'y en aurait jamais.
+    let (status, html) = get(&app, &ask.replace("day=100", "day=4"), &owner).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("au moins 5 appels par jour"), "{html}");
+    key(&pool).await?;
+    let few = body(1, 2, 1).replace(r#""ai_calls_a_day":100"#, r#""ai_calls_a_day":4"#);
+    assert_eq!(send(&app, &owner, few, true).await?, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = get(&app, "/admin/ai/sandbox", &owner).await?.1;
+    assert!(html.contains("Mistral (EU)\u{2069} recevra une fiche") && !html.contains("Rien n’est envoyé"), "{html}");
+    assert!(get(&without_relay, PAGE, &owner).await?.1.contains("l’IA ne propose aucune réponse"));
+    sqlx::query(
+        "UPDATE service_settings SET org_name = 'A', org_address = 'B', org_contact = 'contact@example.org', org_host = 'C',
+           org_mail_host = 'D', org_backup_days = 35, org_outside_eu = false",
+    )
+    .execute(&pool)
+    .await?;
+    let policy = get(&app, "/privacy/fr", "").await?.1;
+    assert!(policy.contains("Mistral (EU)\u{2069}, reçoit seulement une courte fiche"), "{policy}");
+
+    // Une condition perdue se dit, et n'empêche ni de changer le reste, ni de revenir au modèle du serveur.
+    sqlx::query("UPDATE ai_service SET tested_at = NULL").execute(&pool).await?;
+    let html = get(&app, PAGE, &owner).await?.1;
+    assert!(html.contains("l’IA ne propose aucune réponse. Il manque"), "{html}");
+    key(&pool).await?;
+    assert_eq!(send(&app, &owner, body(1, 2, 0), true).await?, StatusCode::NO_CONTENT);
+    let back = get(&app, &ask.replace("drafts=2", "drafts=1"), &owner).await?.1;
+    assert!(back.contains("L’IA lira un message") && !back.contains("choix fermés"), "{back}");
+    key(&pool).await?;
+    assert_eq!(send(&app, &owner, body(2, 1, 0), true).await?, StatusCode::NO_CONTENT);
+    assert!(!get(&app, "/privacy/fr", "").await?.1.contains("Mistral"));
+    // L'IA déjà allumée, choisir de nouveau le service le redit.
+    sqlx::query("UPDATE ai_service SET tested_at = now()").execute(&pool).await?;
+    assert!(get(&app, ask, &owner).await?.1.contains(ABROAD));
     Ok(())
 }

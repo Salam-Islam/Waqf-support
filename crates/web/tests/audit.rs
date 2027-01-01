@@ -206,6 +206,8 @@ async fn ac_p1_t22_setting_change_reads_before_then_after() -> R {
     details.insert(AuditCode::from_static("count")?, AuditValue::Int(3))?;
     write(&pool, AuditActor::System, "settings.changed", details).await?;
     let page = open(&app, "/admin/audit", &cookie, "fr").await?.1;
+    // La page seule : la navigation et « Demander » ont leurs propres mots.
+    let page = page.split_once("<main").ok_or("main")?.1;
     let at = |word: &str| page.find(word).ok_or_else(|| format!("{word} : {page}"));
     let places = [at("réglage")?, at("avant")?, at("après")?, at("nombre")?];
     assert!(places.is_sorted(), "{places:?}");

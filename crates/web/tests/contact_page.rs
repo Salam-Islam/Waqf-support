@@ -64,7 +64,8 @@ fn app_with(sites: &[&str], privacy: PrivacyUrls) -> R<Router> {
 }
 
 async fn get(app: &Router, uri: &str, lang: &str) -> R<(StatusCode, HeaderMap, String)> {
-    let req = Request::get(uri).header(header::ACCEPT_LANGUAGE, lang).header(header::COOKIE, "__Host-waqf-lang=en");
+    let req = Request::get(uri).header("x-waqf-client-ip", "192.0.2.1").header(header::ACCEPT_LANGUAGE, lang);
+    let req = req.header(header::COOKIE, "__Host-waqf-lang=en");
     let (parts, body) = app.clone().oneshot(req.body(Body::empty())?).await?.into_parts();
     Ok((parts.status, parts.headers, String::from_utf8(to_bytes(body, 1 << 20).await?.to_vec())?))
 }
@@ -483,6 +484,98 @@ async fn ac_p3_t3_form_survives_a_silent_database() -> R {
         let (status, _, html) = tokio::time::timeout(2 * limits::WIDGET_HOME_WAIT, get(&app, FORM, "fr")).await??;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("id=\"formulaire\"") && !html.contains(PRODUCT));
+    }
+    Ok(())
+}
+
+/// P3-T6 : chaque entrée de l'accueil dit qui répond ; la recherche mène aussi à toute la liste, et seulement si elle existe.
+#[tokio::test]
+async fn ac_p3_t6_home_says_who_answers() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app_with_help(pool.clone(), web::HelpCenter::Public, clock()?)?;
+    let (_, _, html) = get(&app, &format!("{HOME}?lang=fr"), "fr").await?;
+    assert!(
+        html.contains("<span>Écrire à l’équipe<small>Une personne vous répond par email.</small></span>"),
+        "{html}"
+    );
+    assert!(html.contains("<a href=\"/fr\" target=\"_blank\" rel=\"noopener\">Toutes les réponses</a>"), "{html}");
+    // Une seule action pleine : chercher.
+    assert_eq!(html.matches("<button").count(), 1, "{html}");
+    let (_, _, arabic) = get(&app, &format!("{HOME}?lang=ar"), "ar").await?;
+    assert!(!arabic.contains("href=\"/ar\""), "aucun article en arabe : {arabic}");
+    Ok(())
+}
+
+/// P3-T6 : l'erreur dit quoi faire, le champ des fichiers dit ce qu'il accepte, et la confirmation dit la suite.
+#[tokio::test]
+async fn ac_p3_t6_form_says_what_to_do_next() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_with_help(pool.clone(), web::HelpCenter::Off, clock()?)?;
+    for (lang, expected) in [
+        ("fr", ["Photo ou document (facultatif)", "Écrivez votre adresse email", "Votre demande est envoyée"]),
+        ("ar", ["صورة أو مستند (اختياري)", "اكتبوا عنوان بريدكم الإلكتروني", "أُرسل طلبكم"]),
+        ("en", ["Photo or document (optional)", "Type your email address", "Your request has been sent"]),
+    ] {
+        let (_, _, html) = get(&app, &format!("/w/v1/form?lang={lang}"), lang).await?;
+        for text in expected {
+            assert!(html.contains(text), "{lang} {text} : {html}");
+        }
+    }
+    Ok(())
+}
+
+/// P3-T6 : la feuille des pages où l'on écrit est courte, sans couleur à elle ni côté physique ; un article ne la charge pas.
+#[tokio::test]
+async fn ac_p3_t6_request_stylesheet_small_and_on_tokens() -> R {
+    let sheet = include_str!("../static/waqf-demande.css");
+    assert!(sheet.len() < 5 * 1024, "{} octets", sheet.len());
+    for forbidden in ["left", "right", "!important", "url(", "@import", "http", "letter-spacing", "box-shadow"] {
+        assert!(!sheet.contains(forbidden), "{forbidden}");
+    }
+    let known = include_str!("../static/waqf-aide.css");
+    for used in sheet.split("var(").skip(1).filter_map(|rest| rest.split(')').next()) {
+        assert!(known.contains(&format!("  {used}: ")), "{used}");
+    }
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app_with_help(pool.clone(), web::HelpCenter::Public, clock()?)?;
+    let tag = "href=\"/static/waqf-demande.css\" integrity=\"sha384-";
+    assert!(get(&app, HOME, "fr").await?.2.contains(tag));
+    assert!(!get(&app, "/fr/ecran/veille", "fr").await?.2.contains(tag));
+    Ok(())
+}
+
+/// P4-T6 : aucune page du centre d'aide n'est une impasse, même une recherche vide ou une adresse fausse ; sans
+/// formulaire, rien n'est promis.
+#[tokio::test]
+async fn ac_p4_t6_every_help_page_leads_to_the_team() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let app = app_with_help(pool.clone(), web::HelpCenter::Public, clock()?)?;
+    let link = "<a href=\"/w/v1/form?lang=fr\"";
+    for page in ["/fr", "/fr/ecran", "/fr/ecran/veille", "/fr/search?q=veille", "/fr/search?q=zzzz", "/fr/ecran/absent"]
+    {
+        let (_, _, html) = get(&app, page, "fr").await?;
+        assert!(html.contains(link), "{page} : {html}");
+        assert_eq!(
+            html.matches("Écrire à l&#39;équipe").count() + html.matches("Écrire à l’équipe").count(),
+            1,
+            "{page}"
+        );
+    }
+    // Le remerciement d'un avis, et l'avis sur un article qui n'est plus là.
+    assert!(get(&app, "/fr/ecran/veille/avis", "fr").await?.2.contains(link));
+    let vote = Request::post("/fr/ecran/absent/avis")
+        .header("x-waqf-client-ip", "192.0.2.1")
+        .header(header::ORIGIN, OWN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    let reply = app.clone().oneshot(vote.body(Body::from("utile=oui"))?).await?;
+    assert_eq!(reply.status(), StatusCode::NOT_FOUND);
+    assert!(String::from_utf8(to_bytes(reply.into_body(), 1 << 20).await?.to_vec())?.contains(link));
+    let alone = web::router_with_help(settings()?, pool, clock()?, web::HelpCenter::Public)?;
+    for page in ["/fr", "/fr/ecran/veille", "/fr/search?q=zzzz", "/fr/ecran/absent"] {
+        assert!(!get(&alone, page, "fr").await?.2.contains("/w/v1/form"), "{page}");
     }
     Ok(())
 }

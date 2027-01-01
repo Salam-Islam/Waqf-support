@@ -1266,31 +1266,70 @@ fn ai_model(profile: ai::profile::Profile) -> web::AiModel {
     };
     web::AiModel::new(place, move |cards| jobs::ai_drafts::left_out(&profile, cards))
 }
+type LocalModel = (ai::profile::Profile, ai::openai::OpenAiCompatible, String);
 
 /// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
-fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+fn local_model(config: &Config) -> Result<Option<LocalModel>> {
     use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
     let Some(AiConfig { url, model }) = &config.ai else { return Ok(None) };
     let endpoint = Endpoint::parse(url).context("[ai] url")?;
     let profile = ai::profile::Profile::local();
     let client =
         OpenAiCompatible::new(&profile, endpoint, model, None, Reach::Direct, Dialect::LLAMA_CPP).context("[ai]")?;
+    Ok(Some((profile, client, model.clone())))
+}
+
+/// La tâche des brouillons, avec ce modèle.
+fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
+    let Some((profile, client, model)) = local_model(config)? else { return Ok(None) };
     let nonce = || ai::context::Nonce::draw(&mut web::secret_rng());
     let allowed = allowed_links(config)?;
+    // Sans relais, aucun service extérieur n'est joignable, quoi que dise l'écran (ADR 0031 §3).
+    let outlet = |relay: ai::openai::Relay| -> Result<_> {
+        let key = Arc::new(store::ai_service::ServiceKey::derive_from_hex(&secret("ip_hash_key")?)?);
+        let connect: jobs::ai_drafts::Connect<ai::openai::OpenAiCompatible> = Box::new(move |open, profile| {
+            ai::trial::connect(relay.clone(), &open.address, &open.model, &open.key, profile)
+        });
+        Ok(jobs::ai_drafts::Outlet { key, connect })
+    };
+    let service = ai_relay(config)?.map(outlet).transpose()?;
     Ok(Some(Arc::new(Drafter {
         pool: pool.clone(),
         profile,
         client,
-        model: model.clone(),
+        model,
         allowed,
         nonce,
         recheck: limits::AI_DRAFT_POLL_INTERVAL,
+        service,
     })))
+}
+
+/// Le passage vers les services extérieurs, s'il est installé.
+fn ai_relay(config: &Config) -> Result<Option<ai::openai::Relay>> {
+    config.ai_relay.as_deref().map(ai::openai::Relay::parse).transpose().context("ai_relay")
+}
+
+/// Lecture des phrases de « Demander » (P1-T25b), par le modèle des brouillons ; `None` sans `[ai]`.
+fn ai_orders(config: &Config, pool: &sqlx::PgPool) -> Result<(Option<web::ReadOrder>, Option<web::WriteTold>)> {
+    let Some((profile, client, model)) = local_model(config)? else { return Ok((None, None)) };
+    let reader =
+        Arc::new(jobs::ai_orders::OrderReader::new(pool.clone(), profile, client, model, limits::AI_ORDER_TIMEOUT));
+    let writer = reader.clone();
+    let read: web::ReadOrder = Arc::new(move |menu: Vec<&'static str>, phrase: String, now| {
+        let reader = reader.clone();
+        Box::pin(async move { reader.read(&menu, &phrase, now).await })
+    });
+    let write: web::WriteTold = Arc::new(move |lang, said: String, now| {
+        let writer = writer.clone();
+        Box::pin(async move { writer.write(&lang, &said, now).await })
+    });
+    Ok((Some(read), Some(write)))
 }
 
 /// Enregistrer et essayer un service d'IA extérieur à l'écran ; l'essai passe par le relais, ou n'existe pas.
 fn ai_service(config: &Config) -> Result<web::AiService> {
-    let relay = config.ai_relay.as_deref().map(ai::openai::Relay::parse).transpose().context("ai_relay")?;
+    let relay = ai_relay(config)?;
     let key = store::ai_service::ServiceKey::derive_from_hex(&secret("ip_hash_key")?)?;
     let trial = relay.map(|relay| -> web::TryService {
         Arc::new(move |it: store::ai_service::Trial| {
@@ -2241,6 +2280,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     check_bot_reader(bot, reports.is_some())?;
     let clock = Arc::new(web::SystemClock);
     let shared = web::Shared { changes, service: Some(live) };
+    let (ai_orders, ai_told) = ai_orders(&config, &pool)?;
     let options = web::Options {
         blobs,
         reports,
@@ -2252,6 +2292,8 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         copies,
         ai: drafts_with,
         ai_service: Some(ai_service(&config)?),
+        ai_orders,
+        ai_told,
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version,
         mail_secrets: credentials_dir(),
@@ -2503,6 +2545,18 @@ mod tests {
         assert!(super::antivirus_socket(&parse_config(&relative)?.0).is_err());
         let blobless = set.replace("blob_dir =", "# blob_dir =");
         assert!(super::antivirus_socket(&parse_config(&blobless)?.0).is_err());
+        Ok(())
+    }
+
+    /// P6-T12b : sans relais installé, aucun service extérieur n'est joignable ; une adresse de relais invalide refuse le démarrage.
+    #[test]
+    fn ac_p6_t12_relay_from_config() -> anyhow::Result<()> {
+        let stack = include_str!("../../../deploy/stack/config.toml");
+        assert_eq!(super::ai_relay(&parse_config(stack)?.0)?, None);
+        let set = format!("{stack}\nai_relay = \"http://relais:3128\"\n");
+        assert_eq!(super::ai_relay(&parse_config(&set)?.0)?, Some(ai::openai::Relay::parse("http://relais:3128")?));
+        let secure = set.replace("http://relais", "https://relais");
+        assert!(super::ai_relay(&parse_config(&secure)?.0).is_err());
         Ok(())
     }
 
@@ -4122,6 +4176,19 @@ mod tests {
         let cards = (1..=1_000).map(card).collect::<anyhow::Result<Vec<_>>>()?;
         let counted = (crate::ai_model(Profile::local()).left_out)(&cards);
         assert!(counted > 0 && (outside.left_out)(&cards) < counted, "{counted}");
+        Ok(())
+    }
+
+    /// P1-T25b et c : « Demander » lit et écrit avec le modèle de `[ai]` ; sans lui, ni l'un ni l'autre.
+    #[tokio::test]
+    async fn ac_p1_t25_orders_follow_the_local_model() -> anyhow::Result<()> {
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        let pool = sqlx::PgPool::connect_lazy("postgres://127.0.0.1/rien")?;
+        let (read, write) = crate::ai_orders(&parse_config(dev)?.0, &pool)?;
+        assert!(read.is_none() && write.is_none(), "rien d'allumé");
+        let with = format!("{dev}\n[ai]\nurl = \"http://llm:8080/v1\"\nmodel = \"modele-essai\"\n");
+        let (read, write) = crate::ai_orders(&parse_config(&with)?.0, &pool)?;
+        assert!(read.is_some() && write.is_some(), "lecture et écriture branchées");
         Ok(())
     }
 

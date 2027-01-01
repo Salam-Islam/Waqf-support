@@ -912,6 +912,9 @@ pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).
 pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
 
+/// Jetons comptés par un serveur d'IA pour un appel, au plus tant de fois la réserve (un jeton pour 3 octets) : au-delà, son compte est faux.
+pub const AI_USAGE_MAX_TIMES: u32 = 4;
+
 /// IA (P6-T1, AI §5) : chiffres (séparés au plus par de petits trous) à partir desquels un nombre est masqué avant
 /// l'envoi au modèle (téléphone, IBAN, carte) ; en dessous, une version ou un petit code reste lisible.
 pub const AI_REDACT_MIN_DIGITS: usize = 7;
@@ -973,6 +976,8 @@ pub const AI_CHOICE_MAX: usize = 5;
 pub const AI_DRAFT_SOURCES_MAX: usize = 3;
 /// IA : jetons de sortie du choix des fiches, au plus (cinq numéros en JSON).
 pub const AI_CHOICE_OUTPUT_TOKENS: u32 = 60;
+/// IA : jetons de sortie du second avis, au plus (deux mots de nos listes, en JSON).
+pub const AI_OPINION_OUTPUT_TOKENS: u32 = 40;
 /// IA : début du texte d'une fiche écrit dans sa ligne du sommaire, en caractères au plus.
 pub const AI_SUMMARY_EXCERPT_CHARS: usize = 80;
 /// IA : ligne d'une fiche trop courte pour dire son sujet (« Bonjour, ») : la suivante sert d'extrait.
@@ -989,8 +994,8 @@ pub const AI_BORROWED_DRAFTS_MAX: i64 = 10;
 pub const AI_RUN_OPEN_MAX_AGE: Duration = Duration::from_hours(24);
 /// IA : pause entre deux regards sur les brouillons demandés.
 pub const AI_DRAFT_POLL_INTERVAL: Duration = Duration::from_secs(5);
-/// Durée au plus d'un passage : quatre appels au plus long (`AI_CALL_TIMEOUT_MAX`) et une marge. Au-delà, il est bloqué.
-pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(45);
+/// Durée au plus d'un passage : six appels au plus long (`AI_CALL_TIMEOUT_MAX`), fiche impossible comprise, et une marge. Au-delà, il est bloqué.
+pub const AI_DRAFT_PASS_MAX: Duration = Duration::from_mins(65);
 /// IA : trace d'un passage (coût, issue, fiches citées), gardée 12 mois ; son texte, comme un brouillon (`DRAFT_KEEP`).
 pub const AI_RUN_KEEP: Duration = Duration::from_hours(365 * 24);
 /// Bac à sable de l'IA (P6-T7) : question tapée, en caractères au plus.
@@ -1269,8 +1274,12 @@ pub const AI_TEST_OUTPUT_TOKENS: u32 = 1_000;
 pub const AI_TEST_TIMEOUT: Duration = Duration::from_secs(40);
 /// IA : attente d'une réponse écrite par le service extérieur.
 pub const AI_SERVICE_TIMEOUT: Duration = Duration::from_secs(90);
-/// Appels au modèle qu'il faut au moins pour une réponse écrite par un service extérieur : choix des textes, fiche, rédaction.
-pub const AI_SERVICE_CALLS_MIN: u32 = 3;
+/// Appels au modèle qu'il faut au moins pour une réponse écrite par le modèle du serveur : second avis sur la demande, choix des
+/// textes, rédaction, second avis sur la réponse.
+pub const AI_DRAFT_CALLS_MIN: u32 = 4;
+/// Appels au modèle qu'il faut au moins pour une réponse écrite par un service extérieur : second avis sur
+/// la demande, choix des textes, fiche, rédaction, second avis sur la réponse.
+pub const AI_SERVICE_CALLS_MIN: u32 = 5;
 /// La confirmation du service : adresse, modèle et clé.
 pub const AI_SERVICE_FORM_MAX_BYTES: usize = 2 * KIB;
 /// Relais vers les services d'IA (ADR 0031) : demande d'ouverture, puis début du TLS, en octets au plus.
@@ -1357,6 +1366,16 @@ pub const NOTICE_SWEEP_MAX: u32 = 100;
 // Barre de parole (P1-T21d2) : une phrase d'ordre, pas un texte. Au-delà, rien n'est compris.
 pub const PAROLE_MAX_CHARS: usize = 200;
 pub const PAROLE_MAX_WORDS: usize = 24;
+/// Mots au plus du nom d'un collègue dans un ordre : au-delà, c'est une phrase, pas un nom.
+pub const PAROLE_NAME_MAX_WORDS: usize = 3;
+/// « Demander » (P1-T25b) : attente au plus d'une phrase lue par le modèle ; une page l'attend, un brouillon non.
+pub const AI_ORDER_TIMEOUT: Duration = Duration::from_secs(60);
+/// « Dis-lui que… » (P1-T25c) : sortie du modèle, en jetons, et longueur du texte proposé, au plus. Une phrase dictée fait une courte réponse.
+pub const AI_TELL_OUTPUT_TOKENS: u32 = 400;
+pub const AI_TELL_MAX_CHARS: usize = 600;
+/// Dépense de ces lectures : gardée plus d'un jour, le budget est celui du jour.
+pub const AI_ORDERS_KEEP: Duration = Duration::from_hours(48);
+const _: () = assert!(AI_ORDERS_KEEP.as_secs() > 24 * 3_600);
 /// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
 pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;
 
@@ -1563,6 +1582,8 @@ pub const HELP_RENDERS_MAX: usize = 2;
 /// Attente d'une place (lecture, rendu ou image) au plus, puis 503.
 pub const HELP_PLACE_WAIT: Duration = Duration::from_secs(2);
 pub const HELP_DESCRIPTION_MAX_CHARS: usize = 160;
+/// Articles montrés sous chaque sujet de l'accueil public (P4-T6) ; au-delà, un lien mène à tout le sujet.
+pub const HELP_HOME_ARTICLES_MAX: usize = 5;
 /// Une liste sert aussi longtemps sans relire la base : un article dépublié en part après ce délai.
 pub const HELP_LISTS_KEPT: Duration = Duration::from_secs(10);
 /// Attente de la base par l'accueil du cadre (P3-T5), en tout : au-delà, la page part sans bulletin ni recherche.
@@ -1602,3 +1623,10 @@ pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
 /// `CHECK` de la migration 0126 (le plafond par sorte est tenu par `store::catalogue`).
 pub const CATALOGUE_ITEMS_MAX: usize = 100;
 pub const CATALOGUE_POSITION_MAX: u16 = 999;
+
+/// Numéro de téléphone isolé à l'affichage (`richtext::phones`) : chiffres au moins et au plus, signes au plus entre deux
+/// groupes, et chiffres à partir desquels un « 0 » après une espace commence le numéro suivant.
+pub const PHONE_MIN_DIGITS: usize = 8;
+pub const PHONE_MAX_DIGITS: usize = 18;
+pub const PHONE_MAX_GAP: usize = 2;
+pub const PHONE_FULL_DIGITS: usize = 10;

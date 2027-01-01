@@ -356,7 +356,7 @@ bdi { overflow-wrap: anywhere; }
 .mark-mention { background: var(--action-fond); color: var(--action-fort); }
 :is(.mark-ready, .mark-plain) { padding-inline: 0; background: none; }
 .plie .liste { display: none; }
-@media (max-height: 49rem) {
+@media (max-height: 56rem) {
   .rail { gap: 2px; padding-block: var(--u1); }
   .rail-lien { min-block-size: 36px; gap: 1px; padding-block: 2px; line-height: 1.1; }
   .rail-lien .icon { inline-size: 17px; block-size: 17px; }
@@ -366,6 +366,11 @@ bdi { overflow-wrap: anywhere; }
   .rail-lien { min-block-size: 28px; gap: 0; padding-block: 0; }
   .rail-lien .icon { inline-size: 16px; block-size: 16px; }
   .rail-clavier { display: none; }
+}
+/* Trop bas pour une ligne de plus : « Demander » partage celle du volet, son nom reste lu. */
+@media (max-height: 43rem) and (min-width: 48rem) {
+  .rail > :is(#volet-fold, .sans-volet) { align-self: flex-start; inline-size: 36px; margin-block-end: 0; }
+  .rail > #parole-ouvrir { align-self: flex-end; inline-size: 40px; min-block-size: 34px; margin-block-start: -36px; font-size: 0; }
 }
 /* Fenêtre basse ou téléphone : le guide (P2-T42a) laisse sa place aux entrées de tous les jours ; « Réglages » y mène, en premier. */
 @media (max-height: 38rem), (max-width: 47.9375rem) { #rail-plus .rail-guide { display: none; } }
@@ -417,7 +422,19 @@ bdi { overflow-wrap: anywhere; }
   .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }
   .volet-js:not(.plie) .volet { position: fixed; inset: 0; z-index: var(--z-flotte); overflow-y: auto; }
 }
-@media (max-width: 22rem) { .rail > nav, #rail-menu { font-size: var(--t-11); } }
+/* Jusqu'à sept entrées sur un téléphone : le volet et « Demander » ne montrent que leur icône, leur nom reste lu. */
+@media (max-width: 27rem) {
+  .rail { gap: 0; padding-inline: 2px; }
+  .rail #volet-fold, .rail #parole-ouvrir { flex: none; inline-size: 40px; min-inline-size: 40px; padding-inline: 0; font-size: 0; }
+}
+@media (max-width: 22rem) {
+  .rail > nav, #rail-menu { font-size: var(--t-11); }
+  .rail .rail-vues { gap: 0; }
+  .rail > nav .rail-lien { min-inline-size: 40px; padding-inline: 0; }
+  .rail > nav .rail-lien:has(.count) { min-inline-size: 41px; }
+  .rail > nav .count { inset-inline-start: calc(50% + 4px); }
+  .rail #rail-menu { min-inline-size: 40px; padding-inline: 0; }
+}
 /* Aucune demande choisie : une étoile et la phrase, au milieu. */
 .empty-hint { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--u4); margin: 0; padding: var(--u6); color: var(--encre-2); text-align: center; }
 .empty-hint .icon { pointer-events: none; inline-size: var(--u12); block-size: var(--u12); color: var(--trait); stroke-width: 0.6; }
@@ -564,13 +581,13 @@ select.calme:focus-visible { border-color: var(--action); background-color: var(
 /* Pièces jointes sous le message (P1-T7c1) : nom, taille, et l'aperçu de la copie reconstruite ou la raison écrite. */
 .pj { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); margin: var(--u2) 0 0; padding: 0; list-style: none; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .pj li { display: flex; flex-wrap: wrap; align-items: last baseline; gap: var(--u1) var(--u2); min-inline-size: 0; }
-.pj a { display: inline-flex; flex-direction: column; gap: var(--u1); color: var(--action); }
+.pj a { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--u1); color: var(--action); }
 /* « Télécharger l'original » (P1-T7c2) : un geste à part, à côté de la taille. */
 .pj .pj-original { display: inline; font-size: var(--t-12); }
 .message:not(.message-inbound) .pj { justify-content: flex-end; }
 .message:not(.message-inbound) .pj li:has(img) { align-items: flex-end; }
 .pj img { display: block; max-inline-size: min(260px, 100%); max-block-size: 200px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
-.pj li:has(img) { flex-direction: column; align-items: flex-start; }
+.pj li:has(img) { flex-basis: 100%; flex-direction: column; align-items: flex-start; }
 .pj bdi { overflow-wrap: anywhere; }
 :is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
 .note-form textarea { max-block-size: 25vh; margin: 0; }
@@ -627,6 +644,8 @@ select.calme:focus-visible { border-color: var(--action); background-color: var(
 details.history { padding: var(--u1) var(--u3); border: 0; background: var(--lettre); color: var(--encre-2); font-size: var(--t-13); }
 .badge-delivery { color: var(--ok); font-weight: 500; }
 .echec { margin: 0; color: var(--danger-text); font-size: var(--t-13); }
+/* La raison d'un refus se lit du côté de la réponse, pas à l'autre bout de la ligne. */
+.message:not(.message-inbound) .echec { text-align: end; margin-inline-start: auto; max-inline-size: 35rem; }
 /* Annulée : jamais partie, elle ne ressemble pas à une réponse envoyée. */
 .message-unsent .badge-delivery { color: var(--encre-2); }
 .message-unsent .bubble { background: none; border: 1px dashed var(--trait); color: var(--encre-2); }
@@ -769,9 +788,21 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 /* Envoi en attente (10 s) : ce qui part et de quoi l'annuler, au-dessus du champ. */
 .saisie > .inline-form { display: flex; margin-block: 0 var(--u2); padding: var(--u1) var(--u4); border-radius: var(--angle-bloc); background: var(--fait-fond); }
 .saisie > .inline-form button { padding: 0; border: 0; background: none; color: var(--fait); font-weight: var(--gras-nom); text-decoration: underline; text-underline-offset: 4px; }
-/* Ordre écrit (P1-T21d2), montré par la palette. « Compris », puis Valider et Annuler juste dessous. */
-.parole { display: flex; flex-direction: column; gap: var(--u2); margin-block-end: var(--u3); }
-.parole[hidden], .parole-gestes[hidden] { display: none; }
+/* « Demander » (P1-T25a) : à côté de son bouton, sur la liste ; la demande ouverte reste lisible. « Compris », puis Valider et
+   Annuler juste dessous. */
+.parole { position: fixed; inset-block-start: var(--u2); inset-inline-start: calc(var(--rail) + var(--u2)); z-index: var(--z-flotte); display: flex; flex-direction: column; gap: var(--u3); box-sizing: border-box; inline-size: calc(var(--liste) - 2 * var(--u2)); max-block-size: calc(100dvh - 2 * var(--u2)); overflow-y: auto; padding: var(--u3) var(--u4) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle-bloc); background: var(--papier); box-shadow: var(--ombre); }
+.parole-tete { display: flex; align-items: center; justify-content: space-between; gap: var(--u2); }
+.parole-tete h2 { margin: 0; font-size: var(--t-15); font-weight: var(--gras-titre); }
+.parole-exemples > p { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
+.parole-exemples ul { display: flex; flex-direction: column; align-items: flex-start; margin: var(--u1) 0 var(--u3); padding: 0; list-style: none; }
+.parole-exemples .button-link { min-block-size: 34px; }
+/* Une réponse à lire prend la place des exemples. */
+.parole-etat:not(:empty) ~ .parole-exemples { display: none; }
+.parole-etat:empty { position: absolute; }
+#parole-ouvrir { flex: none; border: 0; background: none; color: inherit; font: inherit; }
+#parole-ouvrir[aria-expanded="true"] { background: var(--nuit-2); color: var(--sur-nuit); }
+@media (max-width: 47.9375rem) { .parole { inset-block-start: 60px; inset-inline: var(--u2); inline-size: auto; max-block-size: calc(100dvh - 60px - var(--u2)); } }
+.parole[hidden], .parole-gestes[hidden], #parole-valider[hidden] { display: none; }
 .parole-champ { border: 1px solid var(--trait); border-radius: var(--angle-bloc); }
 .parole-champ:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
 .parole .parole-champ input { display: block; inline-size: 100%; box-sizing: border-box; min-block-size: 44px; margin: 0; padding: var(--u2) var(--u5); border: 0; border-radius: inherit; background: none; color: var(--encre); font: inherit; }
@@ -816,6 +847,9 @@ summary { display: list-item; min-block-size: 2.5rem; padding-block: 0.5rem; box
 
 /* Formulaires. */
 label { display: block; margin-block: 0.5rem 0.25rem; }
+/* Une option longue ou le nom d'une personne n'élargit jamais la page (P1-T22x) ; un `fieldset` suit sa colonne, pas son contenu. */
+select { max-inline-size: 100%; }
+fieldset { min-inline-size: 0; }
 input:not([type="checkbox"], [type="radio"]), select, textarea, button, .button {
   min-block-size: var(--bouton);
   box-sizing: border-box;
@@ -841,7 +875,7 @@ button, .button {
 }
 .button-neutral, .laisser #reauth button { border-color: var(--field); background: var(--bg); color: var(--text); }
 .button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: var(--gras-texte); text-decoration: underline; }
-.reply-bar .reply-preview { flex: none; min-block-size: 1.75rem; padding-inline: 0.25rem; font-size: 0.8125rem; }
+.reply-bar .reply-preview { flex: none; min-block-size: var(--bouton); padding-inline: 0.25rem; font-size: 0.8125rem; }
 /* Le bouton est un conteneur flex : l'espace avant le compte à rebours y disparaît, on le rend par une marge. */
 button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 .inline-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.25rem; margin-inline-end: 0.75rem; }
@@ -894,15 +928,24 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .tags th, .tags td { padding: 0.5rem; border-block-end: 1px solid var(--hairline); text-align: start; vertical-align: middle; }
 .tags form { margin: 0; }
 .tags time { white-space: nowrap; }
+/* Étiquettes au téléphone : une carte par étiquette, les boutons visibles sans faire glisser le tableau. */
+@media (max-width: 40rem) {
+  .etiquettes thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .etiquettes tr { display: block; padding-block: 0.5rem; border-block-end: 1px solid var(--hairline); }
+  .tags.etiquettes td { display: block; padding: 0.125rem 0.25rem; border: 0; overflow-wrap: anywhere; }
+  .etiquettes td[data-label]::before { content: attr(data-label) " : "; color: var(--muted); }
+}
 main > .warnings { margin-block: 0.75rem; }
-.tag-dot { inline-size: 0.75rem; block-size: 0.75rem; vertical-align: middle; margin-inline-end: 0.25rem; }
+.tag-dot { inline-size: 0.75rem; block-size: 0.75rem; vertical-align: middle; margin-inline-end: 0.25rem; overflow: visible; }
+/* Le contour garde visible une couleur proche du fond (noir en sombre, jaune pâle en clair). */
+.tag-dot circle { stroke: var(--field); stroke-width: 1; }
 .tag-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
 .response-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
-.response-form fieldset label { display: inline-flex; align-items: center; gap: 0.375rem; margin-inline-end: 1.5rem; }
+.response-form fieldset label { display: inline-flex; align-items: center; gap: 0.375rem; max-inline-size: calc(100% - 1.5rem); margin-inline-end: 1.5rem; }
 .response-form .langue label { display: block; margin-inline-end: 0; }
-.response-form label > select { display: block; margin-block-start: 0.25rem; }
+.response-form label > select { display: block; min-inline-size: 0; margin-block-start: 0.25rem; }
 .response-form .regle-part { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem 1rem; margin-block: 0.75rem; }
-.response-form .regle-part label { display: block; margin: 0; }
+.response-form .regle-part label { display: block; margin: 0; min-inline-size: 0; max-inline-size: 100%; }
 .regles > li { margin-block: 1rem; }
 .regle-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 /* Mon compte, emails d'avis (P2-T12f1) : une case par ligne. */
@@ -1139,7 +1182,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .recherche .champ input[type="search"] { flex: 1; min-inline-size: 0; border: 0; background: none; color: var(--encre); font: inherit; font-size: 16px; outline: none; }
 .recherche .alerte { margin-block: var(--u2) 0; color: var(--alerte); font-size: var(--t-13); }
 .segments { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-block-start: 14px; font-size: var(--t-13); color: var(--encre-3); }
-.segments a { color: var(--encre-2); text-decoration: none; padding-block-end: 2px; }
+.segments a { display: inline-flex; align-items: center; min-block-size: 24px; box-sizing: border-box; color: var(--encre-2); text-decoration: none; padding-block-end: 2px; }
 .segments a:hover { color: var(--encre); text-decoration: underline; }
 .segments .ici { color: var(--encre); font-weight: var(--gras-nom); border-block-end: 2px solid var(--action); }
 .segments .periode { margin-inline-start: auto; }
@@ -1190,7 +1233,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
   .res { flex-wrap: wrap; gap: 2px 10px; }
   .res b { inline-size: auto; flex: 1; }
   .res .o { flex-basis: 100%; order: 3; }
-  .res .q { inline-size: auto; }
+  .res .q { inline-size: auto; flex: 0 1 auto; min-inline-size: 0; }
 }
 /* Éditeur du bot (P5-T11) : un parcours dessiné. `waqf-canevas.js` pose les blocs (`data-pose`) ; sans lui, une liste. Les hauteurs
    d'un bloc sont celles de `web::bot_canvas` : 33 px d'en-tête, 52 de texte, 28 pour la couche choisie, 28 à corriger, 28 pour la note, 28 par sortie, 5 en bas. */
@@ -1790,3 +1833,6 @@ main > .droits-revue { max-inline-size: var(--texte); }
 .sommaire ul { display: flex; flex-wrap: wrap; gap: 0 var(--u5); margin: 0 0 var(--u6); padding: 0; list-style: none; font-size: var(--t-13); }
 .sommaire a { display: inline-block; padding-block: 6px; }
 @media (max-width: 47.9375rem) { .plus > summary { min-block-size: 44px; } .sujets .cles li { padding-block: var(--u3); } }
+
+/* Le message d'un bulletin reste sous son titre, quelle que soit sa langue. */
+.bulletin-message { text-align: match-parent; }

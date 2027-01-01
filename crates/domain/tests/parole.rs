@@ -1,8 +1,9 @@
 //! P1-T21d2 : interpréteur de la barre de parole, sans IA (CIBLE §9).
 
+use domain::ConversationNumber;
 use domain::inbox::InboxView;
-use domain::limits::{PAROLE_MAX_CHARS, PAROLE_MAX_WORDS};
-use domain::parole::{Gesture, NotUnderstood, Order, fold, interpret, table_phrases};
+use domain::limits::{PAROLE_MAX_CHARS, PAROLE_MAX_WORDS, PAROLE_NAME_MAX_WORDS};
+use domain::parole::{Gesture, NotUnderstood, Order, Page, fold, interpret, table_phrases};
 
 fn go(view: InboxView) -> Order {
     Order::Go(view)
@@ -89,9 +90,17 @@ fn ac_p1_t21_parole_gesture_ids_match_palette() {
 
 #[test]
 fn ac_p1_t21_parole_never_triggers_send() {
-    for text in
-        ["envoyer", "envoie la réponse", "send it", "publish the bot", "mettre en ligne", "أرسل", "résoudre et envoyer"]
-    {
+    for text in [
+        "envoyer",
+        "expédie-la",
+        "أرسلها",
+        "envoie la réponse",
+        "send it",
+        "publish the bot",
+        "mettre en ligne",
+        "أرسل",
+        "résoudre et envoyer",
+    ] {
         assert_eq!(interpret(text), Ok(Order::Refused), "{text}");
     }
 }
@@ -171,6 +180,8 @@ fn ac_p1_t21_parole_is_bounded() {
     assert_eq!(interpret(&exact), Ok(act(Gesture::Resolve)));
     let many = format!("résoudre{}", " x".repeat(PAROLE_MAX_WORDS));
     assert_eq!(interpret(&many), Err(NotUnderstood));
+    // « envoie » reste refusé dans une phrase trop longue : aucun modèle ne la lira.
+    assert_eq!(interpret(&format!("envoie{}", " x".repeat(PAROLE_MAX_WORDS))), Ok(Order::Refused));
     let enough = format!("résoudre{}", " x".repeat(PAROLE_MAX_WORDS - 1));
     assert_eq!(interpret(&enough), Ok(act(Gesture::Resolve)));
 }
@@ -190,5 +201,229 @@ fn ac_p1_t21_parole_fold_and_tables() {
     for phrase in phrases {
         assert_eq!(fold(phrase), phrase, "table non repliée : {phrase}");
         assert_eq!(phrase.split(' ').filter(|w| w.is_empty()).count(), 0, "espace double : {phrase}");
+    }
+}
+
+#[test]
+fn ac_p1_t25_order_opens_a_page_or_a_setting() {
+    let setting = |words: &str| Ok(Order::Setting(words.to_owned()));
+    let cases = [
+        ("ouvre le bot", Page::Bot),
+        ("Bot", Page::Bot),
+        ("va aux chiffres", Page::Reports),
+        ("show me the reports", Page::Reports),
+        ("ouvre les réponses types", Page::Responses),
+        ("centre d'aide", Page::HelpCenter),
+        ("équipe", Page::Team),
+        ("mon compte", Page::Account),
+        ("my account", Page::Account),
+        ("réglages", Page::Settings),
+        ("ouvre les réglages", Page::Settings),
+        ("mes réglages", Page::Settings),
+        ("my settings", Page::Settings),
+        ("cherche", Page::Search),
+        ("cherche des demandes", Page::Search),
+        ("افتح الإعدادات", Page::Settings),
+        ("الفريق", Page::Team),
+    ];
+    for (text, page) in cases {
+        assert_eq!(interpret(text), Ok(Order::Open(page)), "{text}");
+    }
+    assert_eq!(interpret("ouvre les réglages des étiquettes"), setting("etiquettes"));
+    assert_eq!(interpret("réglage langue"), setting("langue"));
+    assert_eq!(interpret("tag settings"), setting("tag"));
+    assert_eq!(interpret("إعدادات الوسوم"), setting("الوسوم"));
+    // Le nom d'une page perdu dans une phrase n'ouvre rien.
+    for text in ["le bot ne marche plus", "le bot est cassé", "n'ouvre pas le bot", "ouvre", "ouvre la"] {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    // Mettre le bot en ligne n'est pas l'ouvrir.
+    assert_eq!(interpret("publie le bot"), Ok(Order::Refused));
+}
+
+#[test]
+fn ac_p1_t25_order_opens_a_request_by_number() -> Result<(), Box<dyn std::error::Error>> {
+    let number = ConversationNumber::new(1010)?;
+    let show = |prefix: Option<&str>| Ok(Order::Show { prefix: prefix.map(str::to_owned), number });
+    // Le préfixe tapé est rendu tel quel : c'est la page qui sait lequel est le bon.
+    assert_eq!(interpret("WS-1010"), show(Some("WS")));
+    assert_eq!(interpret("ws-1010"), show(Some("ws")));
+    assert_eq!(interpret("ouvre AB-1010"), show(Some("AB")));
+    for text in [
+        "ouvre la demande 1010",
+        "demande n°1010",
+        "open request 1010",
+        "افتح الطلب 1010",
+        "افتح الطلب ١٠١٠",
+        "افتح الطلب ۱۰۱۰",
+    ] {
+        assert_eq!(interpret(text), show(None), "{text}");
+    }
+    for text in ["1010", "WS-0", "WS-99999999999999999999999", "WS-1010 WS-1011", "WS-1010 urgent demain", "ws--1010"] {
+        assert!(!matches!(interpret(text), Ok(Order::Show { .. })), "{text}");
+    }
+    // Un geste sur un numéro irait à la demande ouverte, peut-être une autre : rien.
+    for text in ["résous la demande 1010", "spam WS-1010", "assigne la demande ١٠١٠", "assigne à moi la demande 1010"]
+    {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t25_order_searches_with_the_words_as_typed() {
+    let find = |words: &str| Ok(Order::Find(words.to_owned()));
+    assert_eq!(interpret("cherche horaires de Lyon"), find("horaires de Lyon"));
+    assert_eq!(interpret("Cherche les demandes de nadia@example.net"), find("nadia@example.net"));
+    assert_eq!(interpret("search tag:horaires"), find("tag:horaires"));
+    assert_eq!(interpret("ابحث عن المواقيت"), find("المواقيت"));
+    assert_eq!(interpret(" cherche:horaires"), find("horaires"));
+    assert_eq!(interpret("cherche : tag:horaires"), find("tag:horaires"));
+    // Chercher un mot qui déclencherait reste chercher.
+    assert_eq!(interpret("cherche envoyer"), find("envoyer"));
+}
+
+#[test]
+fn ac_p1_t25_order_passes_to_a_colleague_by_name() {
+    assert_eq!(PAROLE_NAME_MAX_WORDS, 3);
+    let to = |name: &str| Ok(Order::Pass(name.to_owned()));
+    assert_eq!(interpret("passe à Sarah"), to("sarah"));
+    assert_eq!(interpret("Assigne cette demande à Aïcha Ben Ali"), to("aicha ben ali"));
+    assert_eq!(interpret("pass it to Yanis"), to("yanis"));
+    assert_eq!(interpret("أسند الطلب إلى سارة"), to("سارة"));
+    assert_eq!(interpret("إحالة إلى سارة"), to("سارة"));
+    assert_eq!(interpret("passe à l'équipe"), Ok(Order::PassToTeam));
+    assert_eq!(interpret("assign to the team"), Ok(Order::PassToTeam));
+    // Soi-même garde son geste, le verbe seul ouvre le menu.
+    assert_eq!(interpret("assigne à moi"), Ok(act(Gesture::AssignMe)));
+    assert_eq!(interpret("assigner"), Ok(act(Gesture::Assign)));
+    for text in
+        ["passe à", "passe à Sarah et résous", "passe à Sarah deux trois quatre", "ne passe pas à Sarah", "passe Sarah"]
+    {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    assert_eq!(interpret("passe à Sarah puis envoie"), Ok(Order::Refused));
+}
+
+#[test]
+fn ac_p1_t25_each_page_has_its_address() {
+    let pages = [
+        (Page::Search, "/search"),
+        (Page::Responses, "/responses"),
+        (Page::Bot, "/bot"),
+        (Page::HelpCenter, "/kb"),
+        (Page::Team, "/admin/team"),
+        (Page::Reports, "/reports"),
+        (Page::Settings, "/admin"),
+        (Page::Account, "/passkeys"),
+    ];
+    for (page, path) in pages {
+        assert_eq!(page.path(), path);
+    }
+}
+
+/// Audit du 31 déc. 2026 : ces phrases proposaient le geste inverse.
+#[test]
+fn ac_p1_t25_order_negated_in_other_words_does_nothing() {
+    for text in [
+        "this isn't spam",
+        "this isn’t spam",
+        "this isnt spam",
+        "can't resolve",
+        "cant resolve",
+        "won't resolve",
+        "wont resolve",
+        "cannot resolve",
+        "never resolve",
+        "without resolve",
+        "jamais résoudre",
+        "sans résoudre",
+        "inutile de résoudre",
+        "هذا غير مزعج",
+        "لن حل",
+        "بدون حل",
+        "ليست مزعج",
+    ] {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    assert_eq!(interpret("can you resolve"), Ok(act(Gesture::Resolve)));
+}
+
+#[test]
+fn ac_p1_t25_order_puts_the_request_aside() {
+    for text in [
+        "mets en pause",
+        "mets la demande en pause",
+        "mets-la en attente",
+        "mettre cette demande en pause",
+        "put it on hold",
+        "put this request on pause",
+        "ضع الطلب قيد الانتظار",
+    ] {
+        assert_eq!(interpret(text), Ok(act(Gesture::Snooze)), "{text}");
+    }
+    // Autre chose que la demande, un numéro, un second ordre : un doute, et jamais la liste des demandes en pause.
+    for text in [
+        "mets le bot en pause",
+        "mets la demande 1010 en pause",
+        "ne mets pas en pause",
+        "mets en pause et résous",
+        "mets les libres",
+    ] {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    assert_eq!(interpret("demandes en pause"), Ok(go(InboxView::Snoozed)));
+}
+
+/// P1-T25c : les mots dictés pour le contact, tels que tapés ; rien n'est envoyé, même s'ils parlent d'envoyer.
+#[test]
+fn ac_p1_t25_order_tells_the_contact_in_the_words_as_typed() {
+    let tell = |words: &str| Ok(Order::Tell(words.to_owned()));
+    for (text, words) in [
+        ("dis-lui que c'est réparé", "c'est réparé"),
+        ("Dis lui que C'est réparé !", "C'est réparé !"),
+        ("dites-lui qu'il peut réessayer", "il peut réessayer"),
+        ("dites-lui qu’il peut réessayer", "il peut réessayer"),
+        ("réponds-lui de relancer l'application", "de relancer l'application"),
+        ("tell him that it is fixed", "it is fixed"),
+        ("let them know it's not fixed yet", "it's not fixed yet"),
+        ("قل له تم الإصلاح", "تم الإصلاح"),
+        (" dis-lui que j'envoie le colis", "j'envoie le colis"),
+        ("dis-lui que le WS-1010 est réglé", "le WS-1010 est réglé"),
+    ] {
+        assert_eq!(interpret(text), tell(words), "{text}");
+    }
+    let long = format!("dis-lui que{}", " x".repeat(PAROLE_MAX_WORDS + 5));
+    assert!(matches!(interpret(&long), Ok(Order::Tell(_))));
+    for text in ["dis-lui", "dis-lui que", "dis-lui que !", "dis-lui:que c'est réparé"] {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    assert_eq!(interpret("réponds-lui"), Ok(act(Gesture::Reply)));
+    assert_eq!(interpret("اكتب له"), Ok(act(Gesture::Reply)));
+    // Pas en tête : une autre phrase.
+    assert!(!matches!(interpret("ne dis-lui rien"), Ok(Order::Tell(_))));
+}
+
+/// P1-T25c : une formule de politesse ne compte pas pour la négation dictée.
+#[test]
+fn ac_p1_t25_courtesy_is_not_a_negation() {
+    for polite in [
+        "C'est réparé. N'hésitez pas à nous écrire.",
+        "C'est réparé, n'hésite pas",
+        "Ne vous inquiétez pas, c'est réparé.",
+        "It is fixed. Do not hesitate to write, don't worry.",
+        "Fixed. Don’t hesitate! Do not worry.",
+        "تم الإصلاح. لا تتردد، لا تقلق.",
+        "تم الإصلاح. لا تترددوا في مراسلتنا، لا تقلقوا.",
+        "تم الإصلاح. لا تترددي.",
+    ] {
+        assert!(!domain::parole::denies(polite), "{polite}");
+    }
+    for denied in [
+        "Ce n'est pas encore réparé. N'hésitez pas à nous écrire.",
+        "It is not fixed. Don't worry.",
+        "لم يتم الإصلاح. لا تتردد في مراسلتنا.",
+    ] {
+        assert!(domain::parole::denies(denied), "{denied}");
     }
 }

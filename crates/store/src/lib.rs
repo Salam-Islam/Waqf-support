@@ -4,6 +4,7 @@ pub mod access_purge;
 pub mod access_reset;
 pub mod ack;
 pub mod agents;
+pub mod ai_orders;
 pub mod ai_runs;
 pub mod ai_sandbox;
 pub mod ai_service;

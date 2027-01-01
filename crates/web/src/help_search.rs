@@ -12,7 +12,7 @@ use domain::{Locale, limits};
 use store::help_public::{self as shelf, Found};
 
 use crate::help_media::{Peer, failed, noindex, place};
-use crate::help_public::{dir, guarded, language};
+use crate::help_public::{dir, guarded, language, write_to_team};
 use crate::help_shelf::shelf_path;
 use crate::{AppState, assets, i18n, no_store};
 
@@ -34,6 +34,7 @@ struct SearchPage<'a> {
     /// Trop longs, sans réponse, ou plus de réponses que montrées.
     said: Option<String>,
     hits: Vec<Hit>,
+    write: Option<String>,
 }
 
 /// `GET /{lang}/search?q=`.
@@ -88,6 +89,7 @@ async fn results(state: &AppState, lang: &str, uri: &Uri) -> Result<String, Stat
         text: asked.map_or_else(|| neutralize_bidi(typed.trim()), |asked| asked.as_str().to_owned()),
         said,
         hits: hits(state, locale, words, answers.found).await?,
+        write: write_to_team(state, &tr),
         tr,
     };
     page.render().map_err(|error| failed(&error))

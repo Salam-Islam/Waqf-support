@@ -78,6 +78,9 @@
       activate(left[next]);
     }
 
+    // « Demander » (plus bas) : ouvert par la palette comme par son bouton.
+    let showBar = () => {};
+
     // Un élément caché se montre d'abord : le champ sous le bandeau d'après un geste (« Continuer ici »), l'autre onglet du
     // champ, un panneau replié, l'ordre écrit.
     function reveal(element) {
@@ -86,7 +89,8 @@
       if (panel) document.getElementById(panel.getAttribute("aria-labelledby"))?.click();
       for (let folded = element.closest("details"); folded; folded = folded.parentElement?.closest("details")) folded.open = true;
       const hidden = element.closest("form[hidden]");
-      if (hidden) hidden.hidden = false;
+      if (hidden?.id === "parole") showBar();
+      else if (hidden) hidden.hidden = false;
     }
 
     // Page relue sans rechargement (P1-T20c) : la palette est hors de `#main` ; ses actions sont relues avec elle, sinon
@@ -357,6 +361,13 @@
     });
     // Le bloc est refait par le temps réel : le clic est lu sur la page. Ajoutée à la fin du texte déjà là, comme une réponse
     // type : pointillé, « Modifier », « Écarter ». L'agent l'envoie lui-même.
+    function append(text, says) {
+      const end = field.value.length;
+      const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
+      write(`${end > 0 && !/\s$/.test(field.value) ? "\n" : ""}${text}`, end, end);
+      propose(snapshot);
+      note.textContent = says;
+    }
     // La traduction de sa réponse (P6-T3b), elle, prend la place du texte : « Écarter » le rend.
     const showInsert = () => {
       const [draft, translated, stale] = ["ia-inserer", "tr-remplacer", "tr-perimee"].map((id) => document.getElementById(id));
@@ -375,14 +386,16 @@
     document.addEventListener("click", (event) => {
       const button = event.target instanceof Element ? event.target.closest("#ia-inserer, #tr-remplacer") : null;
       if (!(button instanceof HTMLElement) || !field || !note || inserting) return;
-      const end = field.value.length;
-      const start = "source" in button.dataset ? 0 : end;
-      if ("source" in button.dataset) proposal = null; // « Écarter » rend le texte traduit, pas celui d'une insertion d'avant
-      const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
       field.focus();
-      write(`${start > 0 && !/\s$/.test(field.value) ? "\n" : ""}${button.dataset.text ?? ""}`, start, end);
-      propose(snapshot);
-      note.textContent = button.dataset.note ?? "";
+      if ("source" in button.dataset) {
+        proposal = null; // « Écarter » rend le texte traduit, pas celui d'une insertion d'avant
+        const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
+        write(button.dataset.text ?? "", 0, field.value.length);
+        propose(snapshot);
+        note.textContent = button.dataset.note ?? "";
+      } else {
+        append(button.dataset.text ?? "", button.dataset.note ?? "");
+      }
       button.closest("details")?.removeAttribute("open");
     });
     // Après un envoi accepté, le champ est vidé par waqf-compose.js : plus rien n'est proposé.
@@ -486,27 +499,64 @@
     document.getElementById("palette-open")?.addEventListener("click", () => open());
     document.getElementById("reply-responses")?.addEventListener("click", () => open(true));
 
-    // Barre de parole (P1-T21d2, CIBLE §9) : le serveur dit ce qu'il a compris de la phrase (`domain::parole`), jamais
+    // « Demander » (P1-T21d2, sur tous les écrans depuis P1-T25a) : le serveur dit ce qu'il a compris de la phrase (`domain::parole`), jamais
     // du texte d'une demande. Comme la palette, la barre ne fait qu'un geste déjà offert par la page : la commande du
     // même nom (`target`). Aller ou montrer se fait tout de suite ; un geste qui change la demande attend « Valider » ;
-    // une réponse type nommée est insérée en proposition, ou la palette s'ouvre sur ses mots s'il y a un doute. Envoyer
+    // un collègue nommé est cherché parmi ceux de « Passer à » ; une réponse type nommée est insérée en proposition, ou la palette s'ouvre sur ses mots s'il y a un doute. Envoyer
     // est refusé par le serveur : ce geste reste au clavier ou à la souris.
     const bar = document.getElementById("parole");
     const said = document.getElementById("parole-texte");
     const heard = document.getElementById("parole-etat");
     const confirm = document.getElementById("parole-gestes");
-    if (bar instanceof HTMLFormElement && said instanceof HTMLInputElement && heard && confirm) {
+    const opener = document.getElementById("parole-ouvrir");
+    const validate = document.getElementById("parole-valider");
+    if (bar instanceof HTMLFormElement && said instanceof HTMLInputElement && heard && confirm && validate && opener) {
+      // Fermé, le focus revient où l'agent était (sa réponse en cours, par exemple), sinon au bouton.
+      let before = null;
+      const show = (on, from = document.activeElement) => {
+        if (on && !bar.contains(from)) before = from === document.body ? null : from;
+        bar.hidden = !on;
+        opener.setAttribute("aria-expanded", String(on));
+        if (on) return said.focus();
+        // La page a pu être relue pendant ce temps : l'élément du même nom.
+        const back = before?.isConnected ? before : before?.id ? document.getElementById(before.id) : null;
+        if (back instanceof HTMLElement && back.checkVisibility()) back.focus();
+        if (bar.contains(document.activeElement) || document.activeElement === document.body) opener.focus();
+      };
+      // La palette vient de se fermer : l'élément actif est celui d'avant elle.
+      showBar = () => show(true);
+      // Écran étroit : le panneau couvre la demande. L'ordre fait, il se retire.
+      const narrow = window.matchMedia("(max-width: 61.9375rem)");
+      const hide = () => {
+        bar.hidden = true;
+        opener.setAttribute("aria-expanded", "false");
+      };
+      // La version de la demande affichée : elle change dès que quelqu'un d'autre y touche.
+      const version = () => document.querySelector('input[name="version"]')?.value;
       const label = (option) => option.querySelector(".palette-label")?.textContent ?? "";
+      // Le geste proposé : ce qu'il est (`says`), et comment le faire (`act`, faux s'il n'est plus offert par la page).
       let awaiting = null;
       // Une phrase à la fois : une seconde Entrée pendant la lecture est ignorée ; une réponse arrivée après une
       // nouvelle phrase (ou après Annuler) ne fait rien.
       let asked = 0;
       let busy = false;
+      let reading = null;
+      // La version de la demande quand l'agent a dit son ordre : il parlait de ce qu'il voyait.
+      let spoken;
+      // Ce que le champ de réponse portait à ce moment.
+      let written;
+      // Abandonner la phrase en cours, sans attendre le modèle.
+      const drop = () => {
+        asked++;
+        reading?.abort();
+        busy = false;
+      };
       // Le même texte deux fois de suite est annoncé de nouveau : la zone est vidée, puis remplie à l'image suivante.
       const settle = (text) => {
         heard.textContent = "";
         if (text) requestAnimationFrame(() => (heard.textContent = text));
         confirm.hidden = true;
+        validate.hidden = false;
         awaiting = null;
       };
       // Vide, le champ suit la page (le texte d'aide en arabe se lit de droite à gauche) ; écrit, il suit la phrase.
@@ -537,55 +587,155 @@
           filter();
         });
       }
+      // `guess` : le modèle l'a choisi, la page le dit.
+      function propose(says, act, guess) {
+        settle("");
+        requestAnimationFrame(() => (heard.textContent = `${guess ? bar.dataset.guess : bar.dataset.understood} ${says}`));
+        confirm.hidden = false;
+        awaiting = { says, act };
+        // Le focus ne saute à Valider que si l'agent est resté dans la barre : ailleurs, sa frappe suivante ne
+        // doit pas valider un geste à son insu. Jamais pour le modèle, qui répond quand il veut : une Entrée d'impatience validerait.
+        if (document.activeElement === said && !guess) validate.focus();
+      }
+      // « Passer à » un nom : un des collègues que la page propose déjà ; sans nom, rendre la demande à l'équipe.
+      const parts = (text) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+      function pass(words, done, guess) {
+        const wanted = parts(words);
+        const forms = Array.from(document.querySelectorAll('form[id^="pass-"]')).filter(
+          (form) => (form.id === "pass-none") === (wanted.length === 0),
+        );
+        if (!document.getElementById("triage-assignee") || (wanted.length === 0 && forms.length === 0)) {
+          return settle(bar.dataset.absent ?? "");
+        }
+        const named = (same) =>
+          forms.filter((form) => {
+            const name = parts(form.querySelector("button bdi")?.textContent ?? "");
+            return wanted.every((word) => name.some((part) => same(part, word)));
+          });
+        const whole = named((part, word) => part === word);
+        const hits = whole.length > 0 ? whole : named((part, word) => part.startsWith(word));
+        if (hits.length !== 1) return settle((hits.length > 1 ? bar.dataset.several : bar.dataset.nobody) ?? "");
+        done();
+        const [{ id }] = hits;
+        const name = hits[0].querySelector("button")?.textContent?.trim() ?? "";
+        propose(wanted.length > 0 ? `${bar.dataset.pass} ${name}` : name, () => {
+          const button = document.getElementById(id)?.querySelector("button");
+          button?.click();
+          return !!button;
+        }, guess);
+      }
       // `text` : la phrase envoyée. Comprise, elle quitte le champ (sauf si l'agent l'a déjà changée) ; pas comprise,
       // elle y reste pour être reformulée.
       function understood(data, text) {
+        const guess = data?.guess === true;
         const done = () => {
           if (said.value.trim() === text) {
             said.value = "";
             said.removeAttribute("dir");
           }
         };
+        // Une réponse écrite avec les mots dictés (P1-T25c) : proposée dans le champ, la personne relit et envoie.
+        if (data?.kind === "told") {
+          if (spoken !== version()) return settle(bar.dataset.changed ?? "");
+          if (!field || !note) return settle(bar.dataset.absent ?? "");
+          const words = String(data.text ?? "");
+          const place = () => {
+            if (inserting) return false;
+            reveal(field);
+            field.focus();
+            append(words, bar.dataset.told ?? "");
+            return true;
+          };
+          done();
+          // La personne a repris sa réponse pendant ce temps : rien ne se glisse sous sa frappe, ni sous « Envoyer ». Le texte attend Valider.
+          if (inserting || field.value !== written || !bar.contains(document.activeElement)) return propose(words, place, true);
+          place();
+          settle(bar.dataset.told ?? "");
+          if (narrow.matches) hide();
+          return;
+        }
+        if (data?.kind === "untold") {
+          settle(bar.dataset.untold ?? "");
+          return void (field && !aside() && reveal(field));
+        }
+        const waits = guess || data?.kind === "act" || data?.kind === "pass";
+        if (waits && spoken !== version()) return settle(bar.dataset.changed ?? "");
         if (data?.kind === "refused") return settle(bar.dataset.refused ?? "");
         if (data?.kind === "prepare") {
           done();
           return prepare(String(data.words ?? ""));
         }
+        if (data?.kind === "pass") return pass(String(data.words ?? ""), done, guess);
+        // L'adresse vient de notre serveur ; elle reste sur ce site quoi qu'il arrive.
+        if (data?.kind === "go" && /^\/(?!\/)/.test(String(data.href))) {
+          const leave = () => {
+            window.location.assign(data.href);
+            return true;
+          };
+          if (guess) return done(), propose(String(data.name ?? ""), leave, guess);
+          settle(""); // la phrase reste : l'agent peut refuser de quitter une page non enregistrée
+          leave();
+          return;
+        }
+        if (data?.kind === "unread") {
+          return settle((data.why === "budget" ? bar.dataset.spent : data.why === "busy" ? bar.dataset.busy : data.why === "refused" ? bar.dataset.unwritten : bar.dataset.unread) ?? "");
+        }
         const option = typeof data?.target === "string" ? document.getElementById(data.target) : null;
         if (!option) return settle((data?.kind === "unknown" ? bar.dataset.unknown : bar.dataset.absent) ?? "");
         done();
-        if (data.kind === "act") {
-          settle("");
-          requestAnimationFrame(() => (heard.textContent = `${bar.dataset.understood} ${label(option)}`));
-          confirm.hidden = false;
-          awaiting = option;
-          // Le focus ne saute à Valider que si l'agent est resté dans la barre : ailleurs, sa frappe suivante ne
-          // doit pas valider un geste à son insu.
-          if (document.activeElement === said) document.getElementById("parole-valider")?.focus();
-          return;
+        if (data.kind === "act" || guess) {
+          return propose(label(option), () => {
+            // La page a pu être relue : la commande du même nom.
+            const now = document.getElementById(option.id);
+            // Une vue n'a pas de cible : elle porte son adresse.
+            const there = now && (now.dataset.run === "go" || document.querySelector(now.dataset.target));
+            if (there) run(now);
+            return !!there;
+          }, guess);
         }
         settle(`${bar.dataset.done} ${label(option)}`);
         run(option);
+        // Le curseur est parti dans la page (répondre) : sur un écran étroit, le panneau le cacherait.
+        if (narrow.matches && !bar.contains(document.activeElement)) hide();
       }
       bar.addEventListener("submit", (event) => {
         event.preventDefault();
         const text = said.value.trim();
         if (!text || busy) return;
+        settle(""); // la proposition d'avant ne vaut pas pour la page d'aujourd'hui
         busy = true;
         const mine = ++asked;
+        spoken = version();
+        written = field?.value;
+        const stop = (reading = new AbortController());
         const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
-        fetch(bar.dataset.url, {
-          method: "POST",
-          headers: {
-            "HX-CSRF": token,
-            Accept: "application/json",
-            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-          },
-          body: new URLSearchParams({ texte: text }),
-          credentials: "same-origin",
-          redirect: "error",
-        })
-          .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+        let late;
+        const ask = (url, number) =>
+          fetch(url, {
+            method: "POST",
+            headers: {
+              "HX-CSRF": token,
+              Accept: "application/json",
+              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            },
+            body: new URLSearchParams(number ? { texte: text, demande: number } : { texte: text }),
+            credentials: "same-origin",
+            redirect: "error",
+            signal: stop.signal,
+          }).then((res) => (res.ok ? res.json() : Promise.reject(res.status)));
+        ask(bar.dataset.url)
+          .then((data) => {
+            // Les tables n'ont rien reconnu : le modèle lit la phrase (P1-T25b), ce qui peut prendre une minute.
+            const tells = data?.kind === "tell";
+            if ((data?.kind !== "ask" && !tells) || mine !== asked) return data;
+            const number = /^\/c\/([^/]+)$/.exec(window.location.pathname)?.[1];
+            if (tells && (!field || !number)) return { kind: "absent" };
+            settle((tells ? bar.dataset.writing : bar.dataset.reading) ?? "");
+            confirm.hidden = false; // Annuler seul
+            validate.hidden = true;
+            late = setTimeout(() => stop.abort(), 70_000); // le serveur rend la main en une minute
+            return tells ? ask(`${bar.dataset.url}/ecrire`, number) : ask(`${bar.dataset.url}/ia`);
+          })
           .then((data) => {
             if (mine === asked) understood(data, text);
           })
@@ -593,35 +743,58 @@
             if (mine === asked) settle(bar.dataset.failed ?? "");
           })
           .finally(() => {
-            busy = false;
+            clearTimeout(late);
+            // Une phrase abandonnée ne libère pas la suivante.
+            if (reading === stop) busy = false;
           });
       });
-      document.getElementById("parole-valider")?.addEventListener("click", () => {
-        const option = awaiting;
-        if (!option) return;
+      validate.addEventListener("click", () => {
+        const order = awaiting;
+        if (!order) return;
+        said.focus(); // Valider disparaît : le focus revient au champ avant que le geste agisse
         // Le geste a pu disparaître entre-temps ; et c'est la page qui dit s'il est fait (il peut demander une confirmation).
-        const there = option.isConnected && document.querySelector(option.dataset.target ?? "");
-        settle(there ? `${bar.dataset.asked} ${label(option)}` : (bar.dataset.absent ?? ""));
-        said.focus(); // Valider disparaît : le focus revient à la barre avant que le geste agisse
-        run(option);
+        // Quelqu'un d'autre a touché la demande depuis : l'agent la relit et redit son ordre.
+        if (spoken !== version()) return settle(bar.dataset.changed ?? "");
+        const did = order.act();
+        settle(did ? `${bar.dataset.asked} ${order.says}` : (bar.dataset.absent ?? ""));
+        if (did && narrow.matches) show(false);
       });
       const cancel = () => {
-        asked++;
+        drop();
         settle("");
         said.focus();
       };
       document.getElementById("parole-annuler")?.addEventListener("click", cancel);
-      // Échap dans la barre (champ ou gestes) : rien n'est fait, même pour une phrase encore en lecture.
-      // Sans rien à annuler, elle se range (P1-T22b : la commande de la palette la montre).
+      for (const example of bar.querySelectorAll("[data-exemple]")) {
+        example.addEventListener("click", () => {
+          said.value = example.textContent ?? "";
+          said.dir = "auto";
+          said.focus();
+        });
+      }
+      const close = () => {
+        drop();
+        settle("");
+        show(false);
+      };
+      opener.addEventListener("click", () => (bar.hidden ? show(true, opener) : close()));
+      document.getElementById("parole-fermer")?.addEventListener("click", close);
+      document.addEventListener("keydown", (event) => {
+        const key = event.key.toLowerCase();
+        const isJ = key === "j" || (!/^[a-z]$/.test(key) && event.code === "KeyJ");
+        if (!isJ || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
+        event.preventDefault(); // pas les téléchargements du navigateur
+        if (document.querySelector("dialog[open]")) return;
+        if (bar.hidden || !bar.contains(document.activeElement)) show(true);
+        else close();
+      });
+      // Échap dans le panneau (champ ou gestes) : rien n'est fait, même pour une phrase encore en lecture.
+      // Sans rien à annuler, il se ferme.
       bar.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
         event.preventDefault(); // cet Échap ne ferme pas aussi le panneau
         if (awaiting || busy) return cancel();
-        settle("");
-        bar.hidden = true;
-        // Le bouton de la palette est caché quand le volet est replié : le focus va alors au champ, ou à son onglet.
-        const places = ["palette-open", "reply-body", "note-body", "fil"].map((id) => document.getElementById(id));
-        places.find((place) => place?.checkVisibility())?.focus();
+        close();
       });
     }
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page relue le retire.

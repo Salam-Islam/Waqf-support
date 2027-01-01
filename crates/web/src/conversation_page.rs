@@ -441,8 +441,6 @@ struct ConversationPage<'a> {
     reply_owner: String,
     /// Brouillon de l'IA (P6-T5b2c) ; `None` tant qu'elle est éteinte : rien n'en paraît.
     ai: Option<crate::ai_draft::Panel>,
-    /// Où tourne le modèle : l'aide du bouton le dit.
-    ai_place: &'a crate::AiPlace,
     /// Brouillon enregistré de cet agent (P1-T12f2), avec son instant et la version de la demande qu'il connaissait.
     draft: Option<store::drafts::Draft>,
     /// Fichiers joints à sa réponse (P1-T7d1), dans l'ordre d'ajout.
@@ -935,6 +933,7 @@ pub(crate) async fn page(
         (true, "[", "shortcut-volet"),
         (true, "/", "go-search"),
         (true, "Ctrl K", "shortcut-palette"),
+        (true, "Ctrl J", "parole-label"),
         (true, "?", "shortcut-help"),
     ];
     let shortcuts = shortcuts.into_iter().filter(|(on, ..)| *on).map(|(_, key, label)| (key, label)).collect();
@@ -957,7 +956,7 @@ pub(crate) async fn page(
         (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
         (manages, "person", "person-manage", "focus", "#gerer-personne", None),
         (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
-        (true, "parole", "parole-label", "focus", "#parole-texte", None),
+        (true, "parole", "parole-label", "focus", "#parole-texte", Some("Ctrl J")),
     ];
     let actions: Vec<_> = actions
         .into_iter()
@@ -1115,7 +1114,6 @@ pub(crate) async fn page(
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
             ai: ai.filter(|_| reply_closed.is_none()),
-            ai_place: crate::admin_ai::place_of(&state),
             draft,
             reply_files,
             reply_files_more,

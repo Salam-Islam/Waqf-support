@@ -389,7 +389,13 @@ impl Page {
         if let Some(label) = &mut self.refused_link {
             label.push_str(&shown);
         }
-        self.out.push_str(&escape(&shown));
+        for (phone, piece) in domain::richtext::phones(&shown) {
+            if phone {
+                self.out.push_str(&format!("<span dir=\"ltr\">{}</span>", escape(piece)));
+            } else {
+                self.out.push_str(&escape(piece));
+            }
+        }
     }
 
     fn report(&mut self, dropped: Dropped) {

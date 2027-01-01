@@ -79,14 +79,16 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Un autre service d'IA (`/admin/ai`, P6-T11e2) : sous les réglages, le service enregistré, « Tester » et « Oublier », puis le choix. L'adresse n'est à taper que pour « Autre service… ». La clé d'API se tape sur la page de confirmation, après la clé d'accès, à côté du nom du serveur qui la recevra ; elle ne se réaffiche jamais.
 - Sujets réservés à une personne (`/admin/ai/topics`, P6-T10) : d'abord la liste de ceux de l'application, sans bouton, puis une seule zone de texte, un sujet par ligne ; une erreur nomme sa ligne et garde la saisie.
 - Essayer l'IA (`/admin/ai/sandbox`, P6-T7) : la question et la langue, puis le dernier essai, dans l'ordre où l'on juge : la réponse encadrée d'un trait pointillé (texte de l'IA, comme dans une demande), la vérification, les fiches, ce que l'IA a lu, le coût en une ligne. Pendant l'attente le formulaire disparaît et la page se relit seule.
-- Réglages de l'IA (`/admin/ai`, P6-T5b2d) : une case, puis une liste par fonction (P6-T12 : ce qu'elle lit est écrit dessous ; ce qui n'appelle aucun modèle est dit en une phrase, jamais montré avec un choix sans effet), deux nombres avec leurs bornes, puis « Ce que l'IA connaît » en phrases comptées, chacune avec
+- Réglages de l'IA (`/admin/ai`, P6-T5b2d) : une case, puis une liste par fonction (P6-T12 : ce qu'elle lit est écrit dessous ; ce qui n'appelle aucun modèle est dit en une phrase, jamais montré avec un choix sans effet ; un service pas encore permis reste visible et grisé, avec dessous la liste de ce qui manque), deux nombres avec leurs bornes, puis « Ce que l'IA connaît » en phrases comptées, chacune avec
   le geste qui la corrige. Aucun bouton plein : rien n'est enregistré avant la page de confirmation (avant, après, ce qui change pour les personnes).
-- Champ d'ordre (P1-T21d2, CIBLE §7 et §9) : au-dessus de la réponse, un champ à trait (lapis au focus), caché depuis P1-T22b tant que
-  la voix n'existe pas ; la commande « Dire un ordre » de la palette le montre, Échap le cache. Entrée envoie la
-  phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change
-  la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule) ;
-  aller se fait tout de suite (« Fait : … »), un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en proposition, sur sa propre ligne ; envoyer
-  est refusé en mots. 
+- « Demander » (P1-T25a, à la place du champ d'ordre de P1-T21d2) : première entrée de la navigation, sur tous les écrans. Le panneau
+  s'ouvre à côté de son bouton, par-dessus la liste, à côté de la demande ouverte ; liste repliée ou page sans liste, il couvre le début du contenu ; au téléphone, il
+  est sous la navigation, sur toute la largeur. Sous 62 rem, il se retire dès que l'ordre est fait. Fermé, il rend le focus là où il était. Ce n'est pas une fenêtre : la page reste lisible et utilisable. Un titre, un champ à trait, puis des exemples, que la réponse
+  remplace. Entrée envoie la phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état (`role="status"`) l'annonce. Un geste qui
+  change la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule, puis
+  ferme) ; aller se fait tout de suite (« Fait : … »), un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en
+  proposition, sur sa propre ligne ; envoyer est refusé en mots.
+  Phrase lue par le modèle (P1-T25b) : « L'IA lit votre phrase… », puis « L'IA propose : <geste> » avec les mêmes boutons ; aucun autre signe.
 - Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
   période, et « Échap retour à ma file » ; le champ à trait avec la loupe ; « Regrouper par » en segments (le choisi
   souligné de lapis, `aria-current`) et, au bout, l'élargissement à toute la période. À gauche les groupes (titre, nombre,
@@ -317,7 +319,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   d'aide, P4-T2a ; suivi d'une demande, P3-T3b) ont la leur, `waqf-aide.css` : mêmes jetons et polices, une colonne de 740 px au plus, texte de 16 px au moins (interligne
   1,9 et aucun italique en arabe), sombre selon le système, imprimée en clair ; aucune carte, aucun ornement ; des
   boutons pour « Chercher » (P4-T2b), l'avis sur un article (P4-T2c) la page de suivi et la page du formulaire du site (P3-T2a ; un seul plein, refus sur fond de prudence au-dessus du champ en cause).
-  Les écrans du bot ajoutent `waqf-bot.css` (P5-T7j), sans jeton à elle. Le bouton posé sur un autre site (P3-T2b) porte ses couleurs dans son script, recopiées des jetons, et la police du système : rien ne se charge avant le clic.
+  Les pages où l'on écrit (accueil du cadre, formulaire, bot, suivi) ajoutent `waqf-demande.css` (P3-T6), et les écrans du bot `waqf-bot.css` (P5-T7j), sans jeton à elles.
+  Une seule information par ligne : l'état d'abord, une date ou une précision en encre atténuée, à la même taille (16 px au moins partout). Une liste de titres a un trait fin entre deux lignes de 44 px
+  environ ; le lien d'un titre de rayon est de l'encre. Chaque page du centre d'aide finit par « Écrire à l'équipe » (P4-T6). Le bouton posé sur un autre site (P3-T2b) porte ses couleurs dans son script, recopiées des jetons, et la police du système : rien ne se charge avant le clic.
   **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
   `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.

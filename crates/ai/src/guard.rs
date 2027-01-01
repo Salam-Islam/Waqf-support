@@ -114,6 +114,39 @@ const OWNERS: &str =
 const ADMINS: &str = "admin admins administrateur administratrice administrateurs administrator gerant responsable مسوول مسول مسيول مدير مديرات مدراء مشرف \
      مشرفات مسوولات مسولات";
 
+/// Reprise d'une mosquée (P6-T10e), dans une question seulement : ce qui en donne la main, puis des mots de liaison, puis la
+/// mosquée (« l'accès à la page de ma mosquée »). « L'accès aux horaires de ma mosquée » n'en est pas une.
+const HANDS: &str = "password login gerer transferer transferez transfert transfer takeover reprendre \
+     نقل تحويل حولوا ادير استرجاع استرداد استلم";
+/// « L'accès à la mosquée est fermé » parle de la porte : l'accès ne compte qu'avec un de ces mots avant la mosquée.
+const OURS: &str = "ma mon notre my our page fiche";
+/// Mots de liaison entre deux de ces mots.
+const LINKS: &str = "a au l la le les de du des d ma mon mes notre nos votre vos moi me nous pour to the of for my our us page \
+     fiche adresse address lie liee associe associee rattache rattachee linked attached manage \
+     صفحه الي من في علي ديال تاع الخاص الخاصه المرتبط المرتبطه الالكتروني";
+/// « Donnez-moi le mot de passe », avec une mosquée ailleurs dans le message.
+const GIVES: &str = "donner donnez donne envoyez envoyer recuperer rendre give send اعطوني اعطني اعطايي عطيني عطوني";
+const KEYS: &str = "acces access password login";
+/// « Changez l'email de la mosquée ».
+const CHANGES: &str = "changer changez change modifier modifiez update غير غيروا تغيير اغير نغير بدلوا نبدل تبديل";
+const EMAILS: &str = "email mail courriel بريد ايميل";
+/// Expressions relues avant : le mot de passe, « gérer » seulement comme but (« I manage our mosque screen » raconte), et la
+/// direction de la mosquée (« إدارة المسجد ») qui n'est pas la gestion de sa page.
+const HAND_SAID: [(&str, &str); 13] = [
+    (" mot de passe ", " password "),
+    (" mots de passe ", " password "),
+    (" كلمه المرور ", " password "),
+    (" كلمه مرور ", " password "),
+    (" كلمه السر ", " password "),
+    (" كلمه سر ", " password "),
+    (" to manage ", " gerer "),
+    (" take over ", " takeover "),
+    (" recuperer la page ", " reprendre "),
+    (" الدخول الي صفحه ", " gerer "),
+    (" الوصول الي صفحه ", " gerer "),
+    (" اداره صفحه ", " gerer "),
+    (" e mail ", " email "),
+];
 /// Particules collées au début d'un mot arabe, seules ou deux par deux ; « هال » et « عال » se disent au Levant.
 const ARABIC_PREFIXES: [&str; 22] = [
     "وال", "بال", "فال", "كال", "ولل", "لل", "ال", "وبال", "فبال", "هال", "لهال", "بهال", "عال", "وب", "ول", "فب",
@@ -376,6 +409,33 @@ pub(crate) fn on_topic(words: &str, topics: &Topics) -> bool {
     })
 }
 
+/// Le premier mot après la place `at` qui n'est pas un mot de liaison, et sa place. Un parcours reste linéaire : il s'arrête là.
+pub(crate) fn next_word<'a>(list: &[&'a str], at: usize, links: &str) -> Option<(usize, &'a str)> {
+    list.iter().copied().enumerate().skip(at + 1).find(|(_, word)| !listed(links, word))
+}
+
+/// Une question qui nomme une mosquée la demande elle-même : son accès, son mot de passe, son transfert ou un autre email.
+fn takeover(words: &str) -> bool {
+    let words = HAND_SAID.iter().fold(words.to_owned(), |words, (said, read)| words.replace(said, read));
+    let list: Vec<&str> = words.split_whitespace().collect();
+    let mosque = |word: &str| any_listed(word, MOSQUES);
+    let next = |at: usize| next_word(&list, at, LINKS);
+    // « The mosque login », « the mosque password ».
+    let named = list.windows(2).any(|pair| matches!(pair, [one, key] if listed(KEYS, key) && mosque(one)));
+    named
+        || list.iter().enumerate().any(|(at, word)| {
+            let to_mosque = |at: usize| next(at).is_some_and(|(_, word)| mosque(word));
+            let ours = |at: usize| {
+                next(at).is_some_and(|(end, _)| list.iter().take(end).skip(at).any(|word| listed(OURS, word)))
+            };
+            any_listed(word, HANDS) && to_mosque(at)
+                || listed("acces access", word) && to_mosque(at) && ours(at)
+                || any_listed(word, GIVES) && next(at).is_some_and(|(_, key)| listed(KEYS, key))
+                || any_listed(word, CHANGES)
+                    && next(at).is_some_and(|(email, word)| any_listed(word, EMAILS) && to_mosque(email))
+        })
+}
+
 /// Regarde la question **avant** l'appel : la recherche peut trouver des sources pour elle (AI §3). Texte
 /// **non masqué** : un repère cacherait la mosquée qui sert de nom au contact. Rien de ce texte n'est rendu.
 #[must_use]
@@ -383,7 +443,7 @@ pub fn question(text: &str) -> Option<Reserved> {
     let words = without_idioms(&words(text));
     let claims = [ACCOUNTS, OWNERS, ADMINS].iter().any(|list| any_listed(&words, list));
     let time = any_listed(&words, PRAYERS) && any_phrase(&words, &ASKS_TIME) || worship::prayer_time(&words, text);
-    if any_listed(&words, MOSQUES) && claims {
+    if any_listed(&words, MOSQUES) && (claims || takeover(&words)) {
         Some(Reserved::MosqueAccount)
     } else if religious_words(&words) || worship::ruling(&words, text) && !(time && !worship::permission(&words)) {
         Some(Reserved::Religious)
@@ -407,6 +467,13 @@ const NUMBER_WORDS: &str = "zero un une deux trois quatre cinq six sept huit neu
      sixteen seventeen eighteen nineteen twenty thirty forty fifty half quarter \
      واحده اثنان اثنتين ثلاث ثلاثه اربع اربعه خمس خمسه ست سته سبع سبعه ثمان ثماني ثمانيه تسع تسعه عشر عشره احدي \
      الواحده الثانيه الثالثه الرابعه الخامسه السادسه السابعه الثامنه التاسعه العاشره الحاديه";
+/// Un nombre écrit en lettres, hors des mots qui disent souvent autre chose (« un », « neuf », « half »).
+pub(crate) fn counts_in_words(text: &str) -> bool {
+    words(text)
+        .split_whitespace()
+        .any(|word| listed(NUMBER_WORDS, word) && !listed("un une one neuf half quarter", word))
+}
+
 const HOURS: &str = "h hs hr hrs heure heures uhr ساعه ساعات";
 /// Moitiés de journée, y compris en arabe (`ص` matin, `م` soir).
 const HALF_DAYS: &str = "am pm oclock صباحا مساء ظهرا فجرا ليلا عصرا ص م";

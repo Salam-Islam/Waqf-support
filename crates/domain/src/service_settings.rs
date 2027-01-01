@@ -62,7 +62,7 @@ pub const BOT_REVIEW: Field = Field::or_never("bot_review_days", 7, 366, 30);
 pub const ANONYMISE: Field =
     Field::or_never("anonymise_months", limits::ANONYMISE_MIN_MONTHS, limits::KEPT_MAX_MONTHS, 0);
 
-/// Brouillons de l'IA (P6-T5b2) : appels au modèle par jour UTC (un brouillon en demande deux ou trois), puis jours pendant
+/// Brouillons de l'IA (P6-T5b2) : appels au modèle par jour UTC (un brouillon en demande quatre à six), puis jours pendant
 /// lesquels une fiche vérifiée sert encore de source.
 pub const AI_DRAFTS: [Field; 2] =
     [Field::new("ai_calls_a_day", 2, 2_000, 100), Field::or_never("ai_fresh_days", 30, 3_650, 365)];
@@ -105,6 +105,25 @@ impl AiDrafts {
     #[must_use]
     pub fn on(self) -> bool {
         self.on
+    }
+
+    /// Le service extérieur écrit les réponses proposées.
+    #[must_use]
+    pub fn outside(self) -> bool {
+        self.uses.get(AiUse::Drafts) == UseModel::Service
+    }
+
+    /// Appels par jour qui manqueraient pour proposer une seule réponse : combien il en faut au moins. `None` : il y en a assez, ou
+    /// aucune réponse n'est demandée (IA éteinte, ou éteinte pour les réponses).
+    #[must_use]
+    pub fn calls_wanted(self) -> Option<u32> {
+        let least = match self.uses.get(AiUse::Drafts) {
+            _ if !self.on => return None,
+            UseModel::Off => return None,
+            UseModel::Server => limits::AI_DRAFT_CALLS_MIN,
+            UseModel::Service => limits::AI_SERVICE_CALLS_MIN,
+        };
+        (self.calls() < least).then_some(least)
     }
 
     #[must_use]

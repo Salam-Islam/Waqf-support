@@ -9,6 +9,7 @@
 <title>{{ tr.msg("bot-title") }} | {{ tr.app_name() }}</title>
 <link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
 <link rel="stylesheet" href="/static/{{ assets::HELP_STYLESHEET.name }}" integrity="{{ assets::HELP_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
+<link rel="stylesheet" href="/static/{{ assets::REQUEST_STYLESHEET.name }}" integrity="{{ assets::REQUEST_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
 <link rel="stylesheet" href="/static/{{ assets::JOURNEY_STYLESHEET.name }}" integrity="{{ assets::JOURNEY_STYLESHEET.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
 {%- if let Some(sheet) = tr.accent() %}
 <link rel="stylesheet" href="/static/{{ sheet.name }}" integrity="{{ sheet.integrity }}"{% if preview.is_some() %} crossorigin="anonymous"{% endif %}>
@@ -43,6 +44,7 @@
 {% if preview.is_none() %}<p class="retour"><a href="/w/v1/home{{ asked.address(tr.lang()) }}">{{ tr.msg("form-home") }}</a></p>
 {% endif -%}
 <h1>{{ tr.msg("bot-title") }}</h1>
+<p class="mention">{{ tr.msg("bot-about") }}</p>
 {%- match screens %}
 {%- when Some(screens) %}
 <section class="ecran" id="ecrire" tabindex="-1" aria-labelledby="ecrire-titre">

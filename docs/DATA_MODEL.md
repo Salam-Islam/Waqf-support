@@ -843,7 +843,7 @@ CREATE TABLE service_settings (
   -- Brouillons de l'IA (migration 0163, P6-T5b2b), avec leur propre version. Éteints au départ.
   ai_version         bigint NOT NULL DEFAULT 0,
   ai_on              boolean NOT NULL DEFAULT false,
-  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
+  ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 4 à 6 ; l'écran en exige 4, ou 5 avec un service extérieur)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
   ai_uses            text[] NOT NULL DEFAULT '{}',   -- migration 0207 (P6-T12), sous ai_version : « fonction:choix », seulement ce qui n'est pas le modèle du serveur
   ai_topics_version  bigint NOT NULL DEFAULT 0,      -- migration 0203 (P6-T10), avec sa propre version
@@ -1267,11 +1267,12 @@ CREATE TABLE tracking_tokens (
 --           chaque enregistrement), address, model, clé d'API chiffrée (key_version, key_nonce, key_sealed : AES-256-GCM, sous-clé HKDF
 --           d'`ip_hash_key`, liée à id et address), key_saved_at, tested_at (essai réussi avec ces réglages exacts), tries, tries_since
 --           (10 essais par quart d'heure), contract_at, contract_by, register_at, register_by. Changer d'adresse remet tout à zéro.
---           Hors de l'export complet ; app_rw ne modifie ni id ni address ; app_ro : aucun droit. Ne dit pas qui s'en sert : rien ne l'allume encore.
+--           Hors de l'export complet ; app_rw ne modifie ni id ni address ; app_ro : aucun droit. Qui s'en sert : `service_settings.ai_uses` (P6-T12b), remis au modèle du serveur quand l'adresse change ou que le service est oublié.
 -- ai_sandbox : (migration 0201, P6-T7, `store::ai_sandbox`) un essai de l'IA sur une question inventée, demandé par un administrateur ; aussi sa
 --           file d'attente. id, requested_by → agents, requested_at, lang, question, puis comme `ai_runs` (started_at, finished_at, calls,
 --           input_used, output_used, comptés dans le même budget du jour, model, rules_version, proposal ou reason, question_cut), et le
---           chemin : masked (question lue par le modèle), failed_check (1 à 12, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON).
+--           chemin : masked (question lue par le modèle), failed_check (1 à 14, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON),
+--           sent (migration 0215 : le dernier texte parti vers le service extérieur ; nul, rien n'est parti, sauf arrêt brutal de l'application pendant l'essai).
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- ai_texts : (migration 0205, P6-T3, `store::ai_texts`) un texte que l'IA écrit pour un agent, et sa file d'attente. id, kind (message : traduction d'un
@@ -1280,6 +1281,9 @@ CREATE TABLE tracking_tokens (
 --           input_used, output_used, dans le même budget du jour, model, rules_version) ; à la fin body ou reason, source_cut, numbers_differ.
 --           [DB] une seule demande pas finie par message, sorte et langue ; pour une réponse, par demande et auteur. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
 --           fini : un jour (`purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
+-- ai_orders : (migration 0216, P1-T25b, `store::ai_orders`) dépense d'une phrase de « Demander » lue par le modèle : id, started_at, model, calls,
+--           input_used, output_used (le pire au départ, puis le réel), dans le même budget du jour. Ni la phrase, ni son auteur, ni le choix.
+--           Oubliée après deux jours (`AI_ORDERS_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
                           by_agent uuid REFERENCES agents(id), by_contact boolean NOT NULL DEFAULT false,
@@ -1456,6 +1460,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `bot_list_entries`, `bot_list_answers` | **Fait (0145)** : toute entrée dont une réponse « email » est une adresse du contact, y compris celle qu'annonçaient ses emails sans être sur sa fiche, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste) ; et l'entrée dont une demande du contact est née (0147), même si son email a déjà été purgé. Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, ni l'effacement ni l'export d'une fiche ne la trouvent : une entrée se cherche par son email et se supprime à la main (P5-T16c) ; restaurer une sauvegarde d'avant la ferait revenir |
 | `ai_runs`, `ai_drafts`, `ai_run_sources` | **Fait (0161)** : passages de ses demandes, et ceux qui répondent à un de ses messages dans la demande d'un autre, supprimés avec leur texte dans la transaction qui marque le contact effacé ; aucun neuf ensuite |
 | `ai_texts` | **Fait (0205)** : comme `ai_runs`, texte compris |
+| `ai_orders` | non concerné : une dépense, sans phrase ni personne ; oubliée en deux jours |
 | `ai_sandbox` | non concerné : question inventée par une personne de l'équipe, sans lien avec un contact ; oubliée en deux jours |
 | `ai_feedback` | `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |

@@ -1,0 +1,57 @@
+/* Écrire et suivre : accueil du cadre, formulaire, bot, page de suivi. En plus de `waqf-aide.css`, qui a les jetons. */
+.echanges { display: grid; gap: var(--u4); margin: var(--u6) 0; padding: 0; list-style: none; }
+.echanges > li { padding: var(--u3) var(--u4); border: 1px solid var(--trait-doux); border-radius: var(--angle); }
+/* Comme dans l'outil : la personne sur beige, l'équipe sur bleu pâle. */
+.echanges > li { background: var(--lettre); }
+.echanges .nous { background: var(--action-fond); }
+.echanges p { margin: 0; }
+.mise { display: grid; gap: var(--u3); overflow-wrap: anywhere; }
+.mise :is(ul, ol) { margin: 0; padding-inline-start: var(--u6); }
+.echanges .texte, .joint .texte { white-space: pre-wrap; }
+.qui { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--u3); color: var(--encre-2); }
+.qui span { color: var(--encre); font-weight: var(--gras-titre); }
+.etape { margin-block: 0 var(--u4); font-size: 1.125rem; }
+.fait { margin-block: 0 var(--u4); font-weight: var(--gras-titre); }
+.suivi label { display: block; font-weight: var(--gras-titre); }
+.suivi :is(textarea, input, select) { box-sizing: border-box; inline-size: 100%; margin-block: var(--u2) var(--u3); padding: var(--u2) var(--u3); border: 1px solid var(--trait); border-radius: var(--angle); background: var(--papier); color: var(--encre); font: inherit; resize: vertical; }
+.gestes { display: flex; flex-wrap: wrap; gap: var(--u3); margin-block-end: var(--u3); }
+.suivi button { min-block-size: 44px; padding: var(--u2) var(--u4); border: 1px solid var(--action); border-radius: var(--angle); background: var(--action); color: var(--papier); font: inherit; font-weight: var(--gras-titre); cursor: pointer; }
+.suivi .second { border-color: var(--trait); background: var(--papier); color: var(--encre); }
+.suivi :is(input, select) { min-block-size: 44px; }
+.suivi [aria-invalid] { border-color: var(--prudence-trait); outline: 1px solid var(--prudence-trait); }
+.suivi [aria-disabled=true] { opacity: .6; cursor: progress; }
+.champ { margin-block: var(--u4); }
+.champ ::file-selector-button { font: inherit; }
+.champ p, .joint p { margin: 0; color: var(--encre-2); }
+.champ .retard { color: var(--prudence); }
+#sans-script, .sans-script { animation: sans-script 1s step-end; }
+@keyframes sans-script { from { visibility: hidden; } }
+.joint ul { display: grid; gap: var(--u2) var(--u4); margin: 0; padding: 0; list-style: none; }
+.joint li { padding-inline-start: var(--u3); border-inline-start: 3px solid var(--trait-doux); }
+.joint .texte { color: var(--encre); }
+#recu { white-space: pre-line; }
+/* Envoyée, la demande est le titre de la page. */
+h1:has(~ #fini:not([hidden])) { margin: 0; color: var(--encre-2); font-size: 1rem; }
+.piege { position: absolute; inset-inline-start: -999rem; }
+/* Accueil du cadre : le même champ qu'au centre d'aide, bouton à côté ; tout parcourir reste possible juste dessous. */
+.suivi .recherche { margin-block-end: var(--u1); }
+.suivi .recherche :is(input, button) { flex: 0 1 auto; inline-size: auto; min-block-size: 44px; margin: 0; }
+.suivi .recherche input { flex: 1 1 10rem; }
+.parcourir { margin-block: 0 var(--u4); }
+.parcourir a { display: inline-block; padding-block: .625rem; }
+@media (max-width: 48rem) {
+  .suivi [type=submit], .suivi form > .gestes > button { flex: 1 0 100%; min-block-size: 48px; }
+}
+/* Lignes à toucher : accueil du cadre et parcours du bot. */
+.choix { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); padding: 0; list-style: none; }
+.choix li { flex: 1 0 100%; }
+.choix li:has(.fixe) { flex: 0 1 auto; }
+.choix a { display: flex; align-items: center; justify-content: space-between; gap: var(--u3); min-block-size: 48px; box-sizing: border-box; padding: var(--u2) var(--u4); border: 1px solid var(--trait); border-radius: var(--angle-ligne); color: var(--encre); text-decoration: none; }
+/* Le sens de la suite, retourné en arabe. */
+.choix a:not(.fixe)::after { content: ""; flex: none; inline-size: 7px; block-size: 7px; border-block-start: 2px solid var(--action); border-inline-end: 2px solid var(--action); rotate: 45deg; }
+.choix a:not(.fixe):dir(rtl)::after { rotate: -45deg; }
+.choix a:not(.fixe):hover { border-color: var(--action); background: var(--lettre); }
+.choix .fixe { padding-inline: 0; border-color: transparent; color: var(--action); text-decoration: underline; }
+.choix small { display: block; color: var(--encre-2); font-size: 1rem; }
+/* Page de suivi : chaque ligne d'un message prend le sens de sa propre langue. */
+.echanges .texte { unicode-bidi: plaintext; }

@@ -399,6 +399,15 @@ async fn ac_p6_t3_screen_shows_the_summary() -> R {
         assert!(html.contains(part), "{part} : {html}");
     }
     assert!(!html.contains("rs-demander") && !html.contains("depuis ce résumé"), "à jour");
+    let others = "un expéditeur non vérifié, a écrit";
+    assert!(!html.contains(others));
+    sqlx::query(
+        "INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, attached_unverified)
+         SELECT id, sha256('m'), sha256('r'), 'autre@example.org', '{}', 'human', true FROM messages ORDER BY created_at DESC LIMIT 1",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(get(&app, &uri, &agent).await?.1.contains(others), "un tiers a écrit : l'agent le lit");
     sqlx::query(more).bind("2030-01-01").execute(&pool).await?;
     let (_, html) = get(&app, &uri, &agent).await?;
     assert!(html.contains("rs-demander") && html.contains("depuis ce résumé"));
@@ -454,5 +463,22 @@ async fn ac_p6_t12_a_use_turned_off_leaves_the_others() -> R {
             assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::CONFLICT, "{off}");
         }
     }
+    Ok(())
+}
+
+/// Un email montré dans sa mise en page : la traduction vient de sa version texte, l'agent le lit.
+#[tokio::test]
+async fn ac_p6_t3_translation_of_a_letter_says_what_was_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true)?;
+    let (n, id, agent) = ready(&pool, &app, "El curso empieza pronto. Ver en el navegador").await?;
+    assert_eq!(post(&app, n, &id, &agent, true).await?.0, StatusCode::OK);
+    done(&pool, Ok(&Text { body: "Le cours commence bientôt.".into(), cut: false, numbers_differ: false })).await?;
+    let warning = "Traduit d’après la version texte de cet email";
+    assert!(!block(&app, n, &id, &agent).await?.ok_or("pas de bloc")?.contains(warning), "texte seul : rien à dire");
+    sqlx::query("UPDATE messages SET body_html_clean = '<h1>El curso empieza pronto</h1><p>Ver en el navegador. El curso está anulado.</p>'")
+        .execute(&pool)
+        .await?;
+    assert!(block(&app, n, &id, &agent).await?.ok_or("pas de bloc")?.contains(warning));
     Ok(())
 }

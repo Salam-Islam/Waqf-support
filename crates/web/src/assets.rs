@@ -37,7 +37,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-uSR1E4iAka9nmc55/iLliQxidNpIaGshwDpJnRaXVkCv1z8LNO5fuLJDEqkOmIwX",
+        integrity: "sha384-Qv6+r3HTfFDPeDS7Onq4VgT44dAuinkWKhGw8Ur8TBB1TSfngvDALukLlRNj/E4X",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
@@ -70,7 +70,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// Script du formulaire du site (P3-T2a), seul sur sa page et dernier écran du bot ; l'interface de l'équipe ne le charge pas.
 pub(crate) const FORM_SCRIPT: Asset = Asset {
     name: "waqf-formulaire.js",
-    integrity: "sha384-oOGHoKhyobVuEP/xagQnF0Haf8Zi55oGVSwfH0iCTMYdb+5rKrc4NWhpOvN3ozOV",
+    integrity: "sha384-GYWBv/uDt1rB5V1oFV+IH/ZheXFAK7L/ZZc5UyCiI7SwH5Eojwc8W8noYPzDRV/6",
     body: include_bytes!("../static/waqf-formulaire.js"),
 };
 
@@ -162,7 +162,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-fBaIN5IyP8BXcR2HD8KPlHDIpzLH4v7craTnmJ6vfO0ecdLwlGL7aUfsiS7UyD8J",
+    integrity: "sha384-WXIYtMEC8i03rWh+TX0lzQJ6sqlgC9s9IN51qvl86NDWUlY5Tj53ueh8oGEDul6v",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -174,18 +174,25 @@ pub(crate) const FONT_STYLESHEET: Asset = Asset {
     body: include_bytes!("../static/waqf-fonts.css"),
 };
 
-/// Pages publiques du centre d'aide (P4-T2a), de suivi et du formulaire (P3) : une feuille à part et courte, sans rien de l'outil de l'équipe. Ses jetons
+/// Pages publiques : une feuille à part et courte, sans rien de l'outil de l'équipe. Ses jetons
 /// sont ceux de `docs/design/jetons.json` (test `ac_p4_t2_stylesheet_small_and_on_tokens`).
 pub(crate) const HELP_STYLESHEET: Asset = Asset {
     name: "waqf-aide.css",
-    integrity: "sha384-ckRlBC1USbf4O+FxF7gPyMtvPF/F4VMCoYPVB+IurBjdy7aZKjKG10qK8jTlzEwu",
+    integrity: "sha384-0cgh/u0a3IOuI/e8KZmGCCTS8xQ75GRXXB9iwjvgzspP5VJ6rGLjXdQlqmf7UGGL",
     body: include_bytes!("../static/waqf-aide.css"),
+};
+
+/// Écrire et suivre (accueil du cadre, formulaire, bot, suivi ; P3-T6) : en plus de la précédente, que les articles lisent seule.
+pub(crate) const REQUEST_STYLESHEET: Asset = Asset {
+    name: "waqf-demande.css",
+    integrity: "sha384-0wCR0aTaR9QIUX4YPm2hhR2H6LUvVG19yivRf+1Z2m9OkCrm0qT6wL9GBbs+na8r",
+    body: include_bytes!("../static/waqf-demande.css"),
 };
 
 /// Écrans du bot, page publique et aperçu de l'équipe : en plus de la feuille des pages publiques, qui a les jetons.
 pub(crate) const JOURNEY_STYLESHEET: Asset = Asset {
     name: "waqf-bot.css",
-    integrity: "sha384-8bfuDi0tbeDO2x8WwDE3JdXhINT+fi1OmaIogYEi5v/Kf/oJpGghdB0QY1ArFL1k",
+    integrity: "sha384-Xm2594cg8fsqh/k2TfFQ4dfOLezBE1GjGnyR88j+sTFik5Tw1sUHGQoqHp5E5BPP",
     body: include_bytes!("../static/waqf-bot.css"),
 };
 
@@ -280,10 +287,9 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
 }
 
 fn file_of(file: &str) -> Response {
-    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET, &JOURNEY_STYLESHEET, &SITE_STYLESHEET]
-        .into_iter()
-        .find(|sheet| sheet.name == file)
-    {
+    let sheets =
+        [&STYLESHEET, &FONT_STYLESHEET, &HELP_STYLESHEET, &REQUEST_STYLESHEET, &JOURNEY_STYLESHEET, &SITE_STYLESHEET];
+    if let Some(sheet) = sheets.into_iter().find(|sheet| sheet.name == file) {
         return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();
     }
     if let Some(accent) = named_accent(file) {

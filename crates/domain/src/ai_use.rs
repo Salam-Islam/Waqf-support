@@ -10,10 +10,12 @@ pub enum AiUse {
     Translate,
     /// Résumer un échange.
     Summary,
+    /// Lire une phrase de « Demander » que l'outil ne reconnaît pas (P1-T25b).
+    Orders,
 }
 
 impl AiUse {
-    pub const ALL: [Self; 3] = [Self::Drafts, Self::Translate, Self::Summary];
+    pub const ALL: [Self; 4] = [Self::Drafts, Self::Translate, Self::Summary, Self::Orders];
 
     /// Son nom en base et au journal.
     #[must_use]
@@ -22,7 +24,15 @@ impl AiUse {
             Self::Drafts => "drafts",
             Self::Translate => "translate",
             Self::Summary => "summary",
+            Self::Orders => "orders",
         }
+    }
+
+    /// Traduire et résumer lisent le message, et un ordre tapé peut porter un nom : ils restent chez nous (ADR 0026). Proposer une réponse se partage : le modèle du serveur
+    /// lit la demande, le service n'a qu'une fiche.
+    #[must_use]
+    pub const fn accepts(self, model: UseModel) -> bool {
+        matches!((self, model), (Self::Drafts, _) | (_, UseModel::Off | UseModel::Server))
     }
 
     /// Son nom de réglage : champ du formulaire, libellé et journal.
@@ -32,6 +42,7 @@ impl AiUse {
             Self::Drafts => "ai_use_drafts",
             Self::Translate => "ai_use_translate",
             Self::Summary => "ai_use_summary",
+            Self::Orders => "ai_use_orders",
         }
     }
 }
@@ -44,16 +55,19 @@ pub enum UseModel {
     /// Le modèle du serveur.
     #[default]
     Server,
+    /// Le service extérieur enregistré, sous les conditions de l'ADR 0031 §4 ([`crate::ai_service::Missing`]).
+    Service,
 }
 
 impl UseModel {
-    pub const ALL: [Self; 2] = [Self::Off, Self::Server];
+    pub const ALL: [Self; 3] = [Self::Off, Self::Server, Self::Service];
 
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Server => "server",
+            Self::Service => "service",
         }
     }
 
@@ -68,6 +82,7 @@ impl UseModel {
         match self {
             Self::Off => 0,
             Self::Server => 1,
+            Self::Service => 2,
         }
     }
 
@@ -87,6 +102,7 @@ pub struct AiUses {
     drafts: UseModel,
     translate: UseModel,
     summary: UseModel,
+    orders: UseModel,
 }
 
 impl AiUses {
@@ -96,26 +112,33 @@ impl AiUses {
             AiUse::Drafts => self.drafts,
             AiUse::Translate => self.translate,
             AiUse::Summary => self.summary,
+            AiUse::Orders => self.orders,
         }
     }
 
+    /// Un choix que cette fonction n'accepte pas laisse le modèle du serveur.
     #[must_use]
     pub const fn with(mut self, of: AiUse, model: UseModel) -> Self {
+        let model = if of.accepts(model) { model } else { UseModel::Server };
         match of {
             AiUse::Drafts => self.drafts = model,
             AiUse::Translate => self.translate = model,
             AiUse::Summary => self.summary = model,
+            AiUse::Orders => self.orders = model,
         }
         self
     }
 
     /// Relit la base, une ligne `fonction:choix` chacune. Une fonction inconnue est passée : elle vient d'une version plus
-    /// récente, avant un retour arrière. Un choix inconnu, pour la même raison, éteint sa fonction : jamais lu comme « allumée ».
+    /// récente, avant un retour arrière. Un choix inconnu ou refusé, pour la même raison, éteint sa fonction : jamais lu comme « allumée ».
     pub fn parse(lines: &[String]) -> Result<Self, UsesError> {
         lines.iter().try_fold(Self::default(), |uses, line| {
             let (code, model) = line.split_once(':').ok_or(UsesError)?;
             match AiUse::ALL.into_iter().find(|of| of.code() == code) {
-                Some(of) => Ok(uses.with(of, UseModel::parse(model).unwrap_or(UseModel::Off))),
+                Some(of) => {
+                    Ok(uses
+                        .with(of, UseModel::parse(model).filter(|model| of.accepts(*model)).unwrap_or(UseModel::Off)))
+                }
                 None => Ok(uses),
             }
         })
