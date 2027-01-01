@@ -619,6 +619,7 @@ mod tests {
             ("abc", "cxab", vec![2, 3, 6]),
             ("ab", "baa", vec![3, 0]),
             ("axb", "bayz", vec![4, 5, 0]),
+            ("aa", "bac", vec![0, 1]),
         ] {
             assert_eq!(became(&buttons(old)?, &buttons(new)?), wanted, "{old} > {new}");
         }
