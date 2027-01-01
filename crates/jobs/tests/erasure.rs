@@ -15,7 +15,7 @@ use sqlx::{PgPool, Row as _};
 use store::blobs::FsBlobStore;
 use store::erasure::ErasureReauth;
 use store::erasure::{ListEntry, ListKey};
-use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use store::sessions::SessionHash;
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, personal_data_left, seed, store_files};
 
 type Error = Box<dyn std::error::Error>;
@@ -42,10 +42,9 @@ async fn seeded(dir: &Path) -> Result<(PgPool, testkit::db::TestDb, FsBlobStore)
 
 async fn erase_by_admin(pool: &PgPool) -> TestResult {
     let principal = testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?;
-    testkit::erasure::reauthenticate_admin(pool, NOW).await?;
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+    testkit::erasure::reauthenticate_admin(pool, NADIA, NOW).await?;
+    let session = SessionHash::of_token(&ADMIN_SESSION);
+    let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     let mut conn = pool.acquire().await?;
     store::erasure::erase(&mut conn, &can_erase_person(&principal)?, reauth, ContactId::parse(NADIA)?, now()?).await?;
     Ok(())

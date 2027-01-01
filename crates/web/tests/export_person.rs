@@ -186,7 +186,7 @@ async fn ac_p2_t8b_export_screen_needs_the_right_and_the_key() -> R<()> {
         Ok::<_, Box<dyn Error>>(post(&app, &page, &admin, &body(contact), token).await?.status())
     };
     assert_eq!(export(NADIA, false).await?, StatusCode::UNAUTHORIZED);
-    for other in [ReauthPurpose::ErasePerson, key(KARIM)?] {
+    for other in [ReauthPurpose::ErasePerson(ContactId::parse(NADIA)?), key(KARIM)?] {
         reauthenticated(&pool, "a@example.org", other).await?;
         assert_eq!(export(NADIA, true).await?, StatusCode::UNAUTHORIZED, "{other:?}");
     }

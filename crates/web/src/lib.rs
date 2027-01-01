@@ -831,7 +831,7 @@ fn build(
             "/bot/lists",
             get(bot_lists::page).post(bot_lists::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),
         )
-        .route("/bot/lists/csv", get(bot_lists::export))
+        .route("/bot/lists/export", get(bot_lists::export_page).post(bot_lists::export))
         .route(
             "/bot/lists/{id}/{gesture}",
             post(bot_lists::gesture).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),

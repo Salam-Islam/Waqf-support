@@ -15,7 +15,7 @@ use domain::{ConversationId, ConversationNumber};
 use sqlx::{Connection, PgPool};
 use store::conversation::RepoError;
 use store::erasure::{self, Erased, ErasureError, ErasureReauth, Links, ListEntry, ListKey, Preview};
-use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use store::sessions::SessionHash;
 use testkit::erasure::{
     ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left, reauthenticate_admin,
     replay_capability, seed,
@@ -45,10 +45,6 @@ fn admin_session() -> SessionHash {
     SessionHash::of_token(&ADMIN_SESSION)
 }
 
-fn erase_token() -> ReauthTokenHash {
-    ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson)
-}
-
 /// Efface `contact` sous le rôle `app_rw`, comme l'application, avec la capacité et la ré-authentification données.
 async fn erase_with(
     pool: &PgPool,
@@ -65,8 +61,8 @@ async fn erase_with(
 
 /// L'administrateur se ré-authentifie, puis efface `contact`.
 async fn erase(pool: &PgPool, contact: &str) -> TestResult<Result<Erased, ErasureError>> {
-    reauthenticate_admin(pool, NOW * 1_000_000).await?;
-    let (session, token) = (admin_session(), erase_token());
+    reauthenticate_admin(pool, contact, NOW * 1_000_000).await?;
+    let session = admin_session();
     // Les fiches rangées dans la sienne, comme la page les a lues.
     let merged: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM contacts WHERE merged_into = $1::uuid ORDER BY id")
@@ -74,7 +70,7 @@ async fn erase(pool: &PgPool, contact: &str) -> TestResult<Result<Erased, Erasur
             .fetch_all(pool)
             .await?;
     let merged = merged.iter().map(|id| ContactId::parse(id)).collect::<Result<Vec<_>, _>>()?;
-    let reauth = ErasureReauth { session: &session, token: &token, apart: &[], merged: &merged };
+    let reauth = ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &merged };
     erase_with(pool, &admin_cap()?, Some(reauth), contact).await
 }
 
@@ -791,8 +787,8 @@ async fn ac_p2_t8b_mail_for_erased_request_opens_new() -> TestResult {
     Ok(())
 }
 
-/// Ré-authentification « clé » (D3) consommée dans la transaction : sans elle, ou avec un jeton d'un autre geste, ou
-/// déjà servie, rien ne change. Le rejeu de la liste n'en a pas besoin (`jobs/tests/erasure.rs`).
+/// Ré-authentification « clé » (D3) consommée dans la transaction : sans elle, ou avec un autre jeton ou la clé d'une
+/// autre personne, ou déjà servie, rien ne change. Le rejeu de la liste n'en a pas besoin (`jobs/tests/erasure.rs`).
 #[tokio::test]
 async fn ac_p2_t8b_erasure_requires_reauth() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -800,14 +796,16 @@ async fn ac_p2_t8b_erasure_requires_reauth() -> TestResult {
     let session = admin_session();
     let cap = admin_cap()?;
     assert!(matches!(erase_with(&pool, &cap, None, NADIA).await?, Err(ErasureError::Reauth)));
-    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-    let other = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ManageTeam);
+    reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
+    let other = [0xe2; 32];
     let wrong = Some(ErasureReauth { session: &session, token: &other, apart: &[], merged: &[] });
     assert!(matches!(erase_with(&pool, &cap, wrong, NADIA).await?, Err(ErasureError::Reauth)));
-    let token = erase_token();
-    let good = || Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+    let aside = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
+    let refused = erase_with(&pool, &cap, aside, KARIM).await?;
+    assert!(matches!(refused, Err(ErasureError::Reauth)), "clé donnée pour une autre personne : {refused:?}");
+    let good = || Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     assert_eq!(erase_with(&pool, &cap, good(), NADIA).await??, ALONE);
-    assert!(matches!(erase_with(&pool, &cap, good(), KARIM).await?, Err(ErasureError::Reauth)), "déjà servie");
+    assert!(matches!(erase_with(&pool, &cap, good(), NADIA).await?, Err(ErasureError::Reauth)), "déjà servie");
     let erased: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM contacts WHERE erased_at IS NOT NULL").fetch_all(&pool).await?;
     assert_eq!(erased, [NADIA]);
@@ -965,15 +963,15 @@ async fn ac_p2_t8b_erasure_spares_the_linked_contacts_shown() -> TestResult {
     let seen = preview().await?;
     assert_eq!(seen, Preview { following: 1, apart: vec![(other, None)], ..alone });
 
-    let (session, token) = (admin_session(), erase_token());
+    let session = admin_session();
     let shadow = ContactId::parse("0190a8f0-0000-7000-8000-0000000000c6")?;
     for (apart, expected) in [
         (vec![ContactId::parse(KARIM)?], None),
         (vec![other, shadow], None),
         (vec![other], Some(Links { following: 1, kept: 1 })),
     ] {
-        reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &apart, merged: &[] });
+        reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
+        let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &apart, merged: &[] });
         let done = erase_with(&pool, &admin_cap()?, reauth, NADIA).await?;
         assert_eq!(done.ok(), expected.map(Erased::Now));
     }
@@ -1223,8 +1221,8 @@ async fn ac_p2_t8b_guard_holds_for_app_rw_members() -> TestResult {
 async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
-    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-    let (session, token) = (admin_session(), erase_token());
+    reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
+    let session = admin_session();
     let hold = "UPDATE contacts SET notes = 'tenu' WHERE id = '0190a8f0-0000-7000-8000-0000000000c1'";
     // Attente trop longue (55P03).
     let mut holder = pool.acquire().await?;
@@ -1232,12 +1230,12 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     sqlx::query(hold).execute(&mut *held).await?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET lock_timeout = '50ms'").execute(&mut *conn).await?;
-    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+    let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     let busy = erasure::erase(&mut conn, &admin_cap()?, reauth, ContactId::parse(NADIA)?, at()?).await;
     assert!(matches!(busy, Err(ErasureError::Busy)), "{busy:?}");
     held.rollback().await?;
     // Sérialisation (40001) : la fiche change après la photo de la transaction d'effacement.
-    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+    reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
     let mut held = holder.begin().await?;
     sqlx::query(hold).execute(&mut *held).await?;
     sqlx::query("SET lock_timeout = 0").execute(&mut *conn).await?;
@@ -1246,7 +1244,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
         .await?;
     let cap = admin_cap()?;
     let waiting = async {
-        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+        let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
         erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, at()?).await.map_err(Into::into)
     };
     let release = async {

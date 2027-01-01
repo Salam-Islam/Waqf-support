@@ -131,11 +131,12 @@ test("ac_p5_t16_entries_handled_by_keyboard_e2e", async ({ page }) => {
   await page.goto(`/bot/lists/entries/${id("11")}`);
   await expect(page.getByRole("link", { name: /^Voir la demande WS-/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "En faire une demande" })).toHaveCount(0);
-  // L'export suit la recherche affichée.
+  // L'export suit la recherche affichée, et demande la clé d'accès (la vraie : `ac_p5_t16_export_with_the_key_e2e`).
   await page.goto("/bot/lists?q=imam");
-  const file = page.waitForEvent("download");
   await page.getByRole("link", { name: "Exporter en CSV" }).click();
-  expect((await file).suggestedFilename()).toBe("waqf-lists.csv");
+  await expect(page.getByRole("heading", { level: 1, name: "Exporter les listes" })).toBeVisible();
+  await expect(page.locator(".facts")).toContainText("imam");
+  await expect(page.locator("#export-lists button")).toBeHidden();
   // Créer une liste, puis supprimer une entrée.
   await page.goto("/bot/lists");
   await page.locator("details.repli > summary").click();

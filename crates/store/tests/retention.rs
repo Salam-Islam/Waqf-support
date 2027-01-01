@@ -14,7 +14,7 @@ use sqlx::postgres::PgPoolOptions;
 use store::conversation::RepoError;
 use store::erasure::{self, Erased, ErasureError, ErasureReauth, Links};
 use store::retention::{Due, RawCursor, due_raws, due_sent_files, purge_raws, purge_sent_files};
-use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use store::sessions::SessionHash;
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, reauthenticate_admin, seed};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -433,11 +433,10 @@ const ERASED: &str = "SELECT left(encode(raw_sha256, 'hex'), 2) FROM erased_raws
 /// L'administrateur efface Nadia, sous `app_rw`.
 async fn erase_nadia(pool: &PgPool, app: &PgPool) -> TestResult<Result<Erased, ErasureError>> {
     let now = ago(0)?;
-    reauthenticate_admin(pool, now.as_unix_micros()).await?;
+    reauthenticate_admin(pool, NADIA, now.as_unix_micros()).await?;
     let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+    let session = SessionHash::of_token(&ADMIN_SESSION);
+    let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     let mut conn = app.acquire().await?;
     Ok(erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, now).await)
 }

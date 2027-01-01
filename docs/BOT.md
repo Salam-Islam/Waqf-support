@@ -751,7 +751,8 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   « En faire une demande » (migration 0147) ouvre la demande comme le formulaire, avec les réponses hors adresse pour message ; une entrée
   n'en donne qu'une, un doublon rangé peut avoir la sienne, et son état ne change pas. Ni accusé de réception (la personne n'attendait rien),
   ni répartition : elle s'ouvre sous les yeux de qui l'a faite. Sans boîte en service pour le formulaire, le geste est refusé. L'export CSV
-  suit la recherche affichée, au plus 10 000 entrées et 8 Mio de textes (au-delà, il demande de préciser), un seul à la fois ; les formules y sont
+  suit la recherche affichée, au plus 10 000 entrées et 8 Mio de textes (au-delà, il demande de préciser), un seul à la fois. Il part d'une
+  page à lui (`/bot/lists/export`), qui redemande la clé d'accès pour chaque fichier : il porte les adresses des visiteurs. Les formules y sont
   neutralisées, même après un séparateur, et un doublon rangé que la recherche trouve y est signalé.
   La gestion des listes dit laquelle le bot en ligne remplit, avant de l'archiver, et l'écran le dit en haut si
   elle l'est déjà (version en ligne, même si le bot est arrêté : il peut être relancé) ; une liste à 45 000 entrées sur 50 000 est

@@ -52,6 +52,7 @@ enum Purpose {
     ExportPerson,
     ExportEverything,
     ExportAudit,
+    ExportLists,
     BotStop,
     BotResume,
     BotImport,
@@ -68,7 +69,7 @@ enum Purpose {
 #[derive(Deserialize)]
 pub(crate) struct OptionsRequest {
     purpose: Purpose,
-    /// La personne visée, pour un geste qui ne vaut que pour elle (`export_person`).
+    /// La personne visée, pour un geste qui ne vaut que pour elle (`erase_person`, `export_person`).
     contact: Option<String>,
     /// L'empreinte de la version du bot montrée par la page (`bot_stop`, `bot_resume`), celle du contenu relu (`bot_publish`, `bot_approve`, `bot_fix`, `bot_withdraw`) ou à remettre (`bot_rollback`), ou celle du fichier choisi (`bot_import`).
     content: Option<String>,
@@ -124,13 +125,16 @@ pub(crate) async fn options(
         Purpose::RemovePasskey => ReauthPurpose::RemovePasskey,
         Purpose::ManageTeam => ReauthPurpose::ManageTeam,
         Purpose::SensitiveSettings => ReauthPurpose::SensitiveSettings,
-        Purpose::ErasePerson => ReauthPurpose::ErasePerson,
         Purpose::ExportEverything => ReauthPurpose::ExportEverything,
         Purpose::ExportAudit => ReauthPurpose::ExportAudit,
-        Purpose::ExportPerson => match req.contact.map(|id| ContactId::parse(&id)) {
-            Some(Ok(contact)) => ReauthPurpose::ExportPerson(contact),
-            _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
-        },
+        Purpose::ExportLists => ReauthPurpose::ExportLists,
+        aim @ (Purpose::ErasePerson | Purpose::ExportPerson) => {
+            match (aim, req.contact.map(|id| ContactId::parse(&id))) {
+                (Purpose::ErasePerson, Some(Ok(contact))) => ReauthPurpose::ErasePerson(contact),
+                (Purpose::ExportPerson, Some(Ok(contact))) => ReauthPurpose::ExportPerson(contact),
+                _ => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+            }
+        }
         Purpose::BotImport => {
             let file = req.content.and_then(|hex| HEXLOWER.decode(hex.as_bytes()).ok()?.try_into().ok());
             let Some(file) = file else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };

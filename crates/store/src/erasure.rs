@@ -18,7 +18,7 @@ use sqlx::{Connection, PgConnection, PgPool};
 use crate::attachments::{lock, sha_of};
 use crate::audit;
 use crate::conversation::RepoError;
-use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
+use crate::sessions::{self, ReauthPurpose, ReauthTokenHash, SessionError, SessionHash};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErasureError {
@@ -69,12 +69,13 @@ pub struct Links {
     pub kept: usize,
 }
 
-/// Preuve de la ré-authentification récente d'un agent (session complète et jeton pour `ReauthPurpose::ErasePerson`),
+/// Preuve de la ré-authentification récente d'un agent (session complète et jeton pour `ReauthPurpose::ErasePerson` de cette personne),
 /// exigée et consommée par un effacement fait par un agent.
 #[derive(Clone, Copy)]
 pub struct ErasureReauth<'a> {
     pub session: &'a SessionHash,
-    pub token: &'a ReauthTokenHash,
+    /// Jeton brut : `erase` le hache lui-même avec la personne qu'il efface, une clé donnée pour une autre ne vaut donc rien.
+    pub token: &'a [u8; 32],
     /// Fiches liées que l'écran a montrées à l'agent : elles restent entières, à effacer à part si c'est la même personne.
     pub apart: &'a [ContactId],
     /// Fiches rangées dans la sienne quand l'écran a compté ses données (`Preview::merged`).
@@ -208,7 +209,8 @@ pub async fn erase(
     let by = match cap.by() {
         Eraser::Agent(agent) => {
             let Some(reauth) = reauth else { return Err(ErasureError::Reauth) };
-            if !sessions::consume_reauth_only(&mut tx, reauth.session, agent, reauth.token, now).await? {
+            let token = ReauthTokenHash::of(reauth.token, ReauthPurpose::ErasePerson(contact));
+            if !sessions::consume_reauth_only(&mut tx, reauth.session, agent, &token, now).await? {
                 return Err(ErasureError::Reauth);
             }
             (AuditActor::Agent(agent), "contact.erased")

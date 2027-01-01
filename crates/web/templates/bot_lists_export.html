@@ -1,0 +1,26 @@
+{#- Exporter les listes sans demande (P5-T16) : les entrées de la recherche, un fichier par clé d'accès. #}
+{% extends "page.html" %}
+{% block title %}{{ tr.msg("lists-export-title") }} · {% endblock %}
+{% block main_attrs %} class="corps"{% endblock %}
+{% block main %}
+<header class="page-tete">
+<div>
+<p class="back"><a href="{{ back }}">{{ tr.msg("lists-title") }}</a></p>
+<h1>{{ tr.msg("lists-export-title") }}</h1>
+<p>{{ tr.msg("lists-export-help") }}</p>
+</div>
+</header>
+<dl class="facts">
+<dt>{{ tr.msg("lists-csv-list") }}</dt><dd>{% if let Some(name) = list %}<bdi>{{ name }}</bdi>{% else %}{{ tr.msg("lists-all") }}{% endif %}</dd>
+<dt>{{ tr.msg("lists-status") }}</dt><dd>{% if let Some(key) = status %}{{ tr.msg(key) }}{% else %}{{ tr.msg("lists-any") }}{% endif %}</dd>
+{%- if !typed.is_empty() %}
+<dt>{{ tr.msg("lists-export-words") }}</dt><dd><bdi>{{ typed }}</bdi></dd>
+{%- endif %}
+</dl>
+<p>{{ tr.msg("lists-export-care") }}</p>
+{% include "reauth_form.html" %}
+<form id="export-lists" data-after-reauth hidden data-done='{{ tr.msg("bot-export-done") }}' data-error='{{ tr.msg("bot-export-error") }}' data-conflict='{{ tr.with("lists-export-many", domain::limits::BOT_LIST_EXPORT_MAX) }}' data-429='{{ tr.msg("reports-export-limited") }}'>
+<button>{{ tr.msg("bot-export-do") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite" tabindex="-1"></p>
+{% endblock %}

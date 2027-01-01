@@ -182,6 +182,27 @@ fn ac_p1_t9b_subject_carries_only_its_own_number() -> R<()> {
     Ok(())
 }
 
+/// Audit du 31 déc. 2026 : un sujet reçu peut contenir, une fois décodé, le texte d'un mot encodé (RFC 2047). Reparti tel
+/// quel, il serait décodé chez le destinataire : un numéro ou un caractère de sens d'écriture y échapperait à nos filtres.
+#[test]
+fn ac_p1_t9b_subject_never_holds_an_encoded_word() -> R<()> {
+    let f = fixture("en", "Hello")?;
+    for (subject, expected) in [
+        ("=?utf-8?Q?Horaires_[WS-5]?=", "Re: = ?utf-8?Q?Horaires_ ?= [WS-1234]"),
+        ("=?utf-8?B?4oCuYWJj?= urgent", "Re: = ?utf-8?B?4oCuYWJj?= urgent [WS-1234]"),
+        // Le numéro retiré ne recolle pas les deux signes ; une forme doublée non plus.
+        ("=[WS-5]?utf-8?Q?abc?=", "Re: = ?utf-8?Q?abc?= [WS-1234]"),
+        ("==??utf-8?Q?abc?=", "Re: == ??utf-8?Q?abc?= [WS-1234]"),
+        ("Écran =?utf-8?Q?abc?=", "Re: Écran = ?utf-8?Q?abc?= [WS-1234]"),
+        ("1 + 1 = ?", "Re: 1 + 1 = ? [WS-1234]"),
+    ] {
+        let email = build(&f, |r| r.subject = subject)?;
+        let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
+        assert_eq!(parsed.subject(), Some(expected), "{subject}");
+    }
+    Ok(())
+}
+
 fn html_of(email: &ComposedEmail) -> R<String> {
     let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
     Ok(parsed.body_html(0).ok_or("pas de HTML")?.replace("\r\n", "\n"))

@@ -1,7 +1,7 @@
 // Enrôlement d'une passkey depuis la page d'invitation (P0-T8a), puis codes de récupération (P0-T8b3b) ; ajout d'une
 // passkey à son compte (page `/passkeys/new`, même formulaire `#enrol`, sans nom), précédé si besoin d'une
 // ré-authentification (formulaire `#reauth`, P0-T8b4c) ; nouveaux codes de récupération (formulaire `#codes`) ;
-// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt, relance et mise en ligne du bot (`#bot-gesture`), import d'un bot (`#bot-import`), export (`#bot-export`). Rien n'est injecté en HTML : `textContent` seulement.
+// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`) ; arrêt, relance et mise en ligne du bot (`#bot-gesture`), import d'un bot (`#bot-import`), export (`#bot-export`), export des listes (`#export-lists`). Rien n'est injecté en HTML : `textContent` seulement.
 // Chargé dans <head> : on attend que la page soit lue, sinon `#enrol` n'existe pas encore.
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("enrol");
@@ -18,6 +18,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const member = document.getElementById("team-member");
   const invite = document.getElementById("team-invite");
   const take = document.getElementById("export-person");
+  const erase = document.getElementById("erase-person");
   const invited = document.getElementById("team-invitations");
   const bot = document.getElementById("bot-gesture");
   const load = document.getElementById("bot-import");
@@ -133,7 +134,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const signing = file;
     const compared = source?.files[0];
     try {
-      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: take?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value, version: (out ?? bot)?.elements.version?.value })).json();
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose, contact: (take ?? erase)?.dataset.contact, content: file?.digest ?? bot?.elements.content?.value, mark: bot?.elements.mark?.value, revision: bot?.elements.revision?.value, version: (out ?? bot)?.elements.version?.value })).json();
       publicKey.challenge = decode(publicKey.challenge);
       for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
       const cred = await navigator.credentials.get({ publicKey });
@@ -163,7 +164,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "";
       if (file) load.querySelector("button").focus();
       // Le bouton de confirmation vient de disparaître : le clavier va à celui qui le remplace (bot, IA, journal).
-      document.querySelector("#bot-gesture [data-after-reauth] button, #bot-export button, #settings-bot button, #settings-ai button, #settings-ai-service :is(input[type=password], button), #settings-sessions button, #settings-links button, #settings-mailbox button, #settings-roles button, #settings-updates button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button)")?.focus();
+      document.querySelector("#bot-gesture [data-after-reauth] button, #bot-export button, #settings-bot button, #settings-ai button, #settings-ai-service :is(input[type=password], button), #settings-sessions button, #settings-links button, #settings-mailbox button, #settings-roles button, #settings-updates button, #settings-profile button, #settings-file button, #export-audit :is(input:checked, button), #export-lists button")?.focus();
     } catch (error) {
       // Ici, un 401 est la passkey refusée : son propre message.
       explain(error?.message === "401" ? null : error, reauth.dataset);
@@ -291,7 +292,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   // Effacement d'une personne (P2-T8b2) : un seul envoi ; la page relue dit que c'est fait.
-  const erase = document.getElementById("erase-person");
   erase?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const go = erase.querySelector("button");
@@ -357,25 +357,29 @@ document.addEventListener("DOMContentLoaded", () => {
       go.disabled = false;
     }
   });
-  // Export du bot (P5-T3g) : les changements en attente ou une version, un fichier par confirmation.
-  out?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const go = out.querySelector("button");
-    if (go.disabled) return;
-    go.disabled = true;
-    try {
-      const res = await post("/bot/export", { version: out.elements.version.value });
-      await save(res, named(res) ?? "bot.json");
-      out.hidden = true;
-      status.textContent = out.dataset.done;
-      status.focus();
-    } catch (error) {
-      const own = out.dataset[error.message];
-      if (own) status.textContent = own;
-      else explain(error, out.dataset);
-      go.disabled = false;
-    }
-  });
+  // Un fichier par confirmation, nommé par le serveur : export du bot (P5-T3g), changements en attente ou une version, et des
+  // listes sans demande (P5-T16), la recherche de l'adresse.
+  const download = (form, path, body, name) =>
+    form?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const go = form.querySelector("button");
+      if (go.disabled) return;
+      go.disabled = true;
+      try {
+        const res = await post(path, body());
+        await save(res, named(res) ?? name);
+        form.hidden = true;
+        status.textContent = form.dataset.done;
+        status.focus();
+      } catch (error) {
+        const own = form.dataset[error.message];
+        if (own) status.textContent = own;
+        else explain(error, form.dataset);
+        go.disabled = false;
+      }
+    });
+  download(out, "/bot/export", () => ({ version: out.elements.version.value }), "bot.json");
+  download(document.getElementById("export-lists"), location.pathname + location.search, () => ({}), "waqf-lists.csv");
   // Export des données d'une personne (P2-T8b6) : le fichier est remis au navigateur, un par confirmation.
   take?.addEventListener("submit", async (event) => {
     event.preventDefault();
