@@ -315,3 +315,33 @@ fn ac_p1_t23_bidi_controls_written_as_entities_are_removed() {
     };
     assert_eq!(html.as_str(), "<p title=\"t\">ab&amp;#x202E;c</p>");
 }
+
+/// RUSTSEC-2026-0756 : un style aux parenthèses très imbriquées faisait paniquer le nettoyage. Il perd son style, le texte reste.
+#[test]
+fn ac_p1_t6_deeply_nested_style_does_not_panic() -> R<()> {
+    for depth in [100, 2_000] {
+        for open in ["(", "calc("] {
+            let style = format!("color:red;width:{}1{}", open.repeat(depth), ")".repeat(depth));
+            let (html, ..) = clean(&format!(r#"<p style="{style}">Bonjour</p>"#))?;
+            assert!(html.contains("Bonjour") && !html.contains("calc"), "{open} {depth} : {html}");
+        }
+    }
+    Ok(())
+}
+
+/// Une couleur transparente ne coupe pas le style : sans son fond, un texte blanc serait illisible.
+#[test]
+fn ac_p1_t6_transparent_colours_kept() -> R<()> {
+    for (style, kept) in [
+        (
+            "color:#fff;background-color:RGBA(0, 0, 0, .5);margin:0",
+            "color:#fff;background-color:rgb(0, 0, 0, 0.5);margin:0",
+        ),
+        ("color:hsla(1, 2%, 3%, 1);padding:0", "color:hsl(1, 2%, 3%, 1);padding:0"),
+        ("color:rgb(1, 2, 3);padding:0", "color:rgb(1, 2, 3);padding:0"),
+    ] {
+        let (html, ..) = clean(&format!(r#"<p style="{style}">Bonjour</p>"#))?;
+        assert_eq!(html, format!(r#"<p style="{kept}">Bonjour</p>"#));
+    }
+    Ok(())
+}
