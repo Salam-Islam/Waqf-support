@@ -1041,6 +1041,16 @@ mod tests {
         headers
     }
 
+    /// Seul un aperçu coupé perd les étoiles d'un gras resté ouvert : ailleurs, elles sont ce que l'agent a écrit.
+    #[test]
+    fn ac_p1_t22_preview_drops_only_the_stars_of_a_cut_bold() {
+        let limit = usize::from(limits::INBOX_PREVIEW_CHARS);
+        let fill = |start: &str| format!("{start}{}", "a".repeat(limit - start.chars().count()));
+        assert_eq!(reply_preview("2 ** 3").as_deref(), Some("2 ** 3"));
+        assert_eq!(reply_preview(&fill("un **")), Some(fill("un **").replace("**", "")));
+        assert_eq!(reply_preview(&fill("2 ** 3 ** ")), Some(fill("2 ** 3 ** ")));
+    }
+
     fn location(url: &str) -> Option<String> {
         conversation_location(&from(url), "WS-7").and_then(|v| v.to_str().ok().map(str::to_owned))
     }
