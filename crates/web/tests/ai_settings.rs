@@ -654,6 +654,21 @@ async fn ac_p1_t27_ai_limits_folded_with_their_value() -> R {
     sqlx::query("UPDATE service_settings SET ai_fresh_days = 0").execute(&pool).await?;
     assert!(fold(&get(&app, PAGE, &owner).await?.1)?.1.contains("sans limite d’âge"));
 
+    // Une limite d'avant la règle des quatre appels, encore en place : aucune réponse ne serait proposée, et la page le dit.
+    // Éteinte, l'IA n'en demande aucune.
+    let few = r#"<p id="trop-peu" class="a-regarder">Aucune réponse n’est proposée avec la limite en place : il faut au moins 4 appels par jour."#;
+    sqlx::query("UPDATE service_settings SET ai_calls_a_day = 3").execute(&pool).await?;
+    assert!(!get(&app, PAGE, &owner).await?.1.contains("trop-peu"));
+    for (on, calls, told) in [(true, 3, true), (true, 4, false), (false, 3, false)] {
+        sqlx::query("UPDATE service_settings SET ai_on = $1, ai_calls_a_day = $2")
+            .bind(on)
+            .bind(calls)
+            .execute(&pool)
+            .await?;
+        let (before, limits) = fold(&get(&app, PAGE, &owner).await?.1)?;
+        assert_eq!((before.contains(few), limits.starts_with(" open>")), (told, told), "{on} {calls} : {before}");
+    }
+
     // Allumée sans modèle : anormal, donc en haut et marqué. Éteinte, c'est l'état de départ.
     let bare = app_at(&pool, None, false, true)?;
     let marked = r#"<div id="sans-modele" class="a-regarder">"#;

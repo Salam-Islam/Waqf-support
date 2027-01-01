@@ -129,6 +129,8 @@ struct Page<'a> {
     inputs: Vec<Input>,
     /// Les limites en place, en mots : le nom de leur repli.
     limits: String,
+    /// En place, trop peu d'appels par jour pour une seule réponse (limite d'avant cette règle) : combien il en faut.
+    too_few: Option<u32>,
     /// Sans modèle, l'IA ne lit rien.
     cards: Option<Cards>,
     /// Un autre service que le modèle du serveur (P6-T11e2).
@@ -138,7 +140,9 @@ struct Page<'a> {
 impl Page<'_> {
     /// Une limite est à corriger : son repli s'ouvre.
     fn limits_wrong(&self) -> bool {
-        matches!(self.notice, Some(Notice::TooFew(_))) || self.inputs.iter().any(|input| input.wrong)
+        self.too_few.is_some()
+            || matches!(self.notice, Some(Notice::TooFew(_)))
+            || self.inputs.iter().any(|input| input.wrong)
     }
 
     /// Le service extérieur est le choix montré.
@@ -261,7 +265,24 @@ async fn render_page(
         let [_, days] = settings.values();
         let days = if days == 0 { tr.msg("ai-limits-any-age") } else { tr.with("ai-limits-days", days) };
         let limits = format!("{} · {days}", tr.with("ai-limits-calls", settings.calls()));
-        render(&Page { tr, nav, csrf_token, notice, owner, model, place, on, uses, inputs, limits, cards, service })
+        // Sans modèle, rien n'est proposé de toute façon, et la page le dit déjà.
+        let too_few = settings.calls_wanted().filter(|_| model);
+        render(&Page {
+            tr,
+            nav,
+            csrf_token,
+            notice,
+            owner,
+            model,
+            place,
+            on,
+            uses,
+            inputs,
+            limits,
+            too_few,
+            cards,
+            service,
+        })
     })
     .await;
     if res.status().is_success() {

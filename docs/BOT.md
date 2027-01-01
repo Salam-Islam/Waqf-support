@@ -185,6 +185,10 @@ opaque propre à la version, jamais son numéro.
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
    arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un (annulé :
    l'élément a repris exactement la valeur en ligne ; tout autre texte, même corrigé, se confirme, et de même quand le bloc a changé de sorte ou de sorties).
+   Un bouton retiré ou ajouté ne compte que pour la suite de son bloc : les autres se retrouvent par leur libellé, puis par le bloc où ils
+   mènent. La marque d'un libellé porte le rang du bouton dans la version en ligne, qui ne bouge pas ; elle retient aussi la mise en ligne
+   quand ce libellé passe à un autre bouton du bloc ; si le nombre de boutons avait changé, tout libellé du bloc qui diffère dans sa langue la retient. Un bouton
+   que le retour écarte en entier (ajouté) a sa propre marque, à part de la suite du bloc.
    Une langue servie d'un seul côté est marquée aussi. Le texte d'une réponse s'annule par une nouvelle révision de la bibliothèque ; une
    traduction remise ainsi est « à revoir ». La marque d'une réponse que la version en ligne ne montre plus attend qu'elle soit citée de nouveau. Les macros reviennent aussi.
    Après une correction seule ou un retrait, un retour marque aussi l'écart avec la version quittée, et garde les marques qui restaient ;

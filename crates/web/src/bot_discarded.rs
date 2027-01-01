@@ -9,7 +9,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use domain::authz::{can_edit_bot, can_edit_shared_responses, can_follow_bot, can_publish_bot};
-use domain::bot::graph::{BlockId, Flow, FlowId, Graph};
+use domain::bot::graph::{BlockId, Button, Flow, FlowId, Graph, became};
 use domain::ports::SecretRng;
 use domain::{BotOpId, Locale, ResponseId};
 use serde::Deserialize;
@@ -50,6 +50,8 @@ pub(crate) struct Aside {
     /// Révision du texte de la réponse.
     pub(crate) seen: Option<u32>,
     of: Option<Target>,
+    /// Le libellé d'un bouton : son rang dans la version en ligne, et sa langue.
+    button: Option<(usize, Option<String>)>,
     /// Où le voir sur le dessin.
     pub(crate) see: Option<String>,
 }
@@ -68,10 +70,42 @@ pub(crate) fn place(asides: &mut [Aside], changes: &[Change], before: &Graph, af
         if moved && aside.what == tr.msg("aside-block-removed") {
             aside.what = tr.msg("aside-block-moved");
         }
+        // Comme la comparaison plus bas, le rang qu'il a maintenant ; si ce n'est pas lui qui diffère, son rang égarerait.
+        if let Some((rank, lang)) = &aside.button
+            && let (Some(old), Some(new)) = (buttons(before, id), buttons(after, id))
+        {
+            let said = |list: &[Button], rank: usize| {
+                let button = list.get(rank)?;
+                let text = button.label.entries().iter().find(|(l, _)| Some(l.as_str()) == lang.as_deref());
+                text.map(|(_, text)| text.as_str().to_owned())
+            };
+            let now = became(old, new).get(*rank).copied().filter(|now| *now < new.len());
+            let now = now.filter(|now| said(old, *rank) != said(new, *now));
+            aside.what = match now {
+                Some(now) => button(now, lang.as_deref(), tr),
+                None => spoken(tr.msg("aside-button-any"), lang.as_deref(), tr),
+            };
+        }
         if let Some((_, name)) = is.or(was) {
             aside.what.push_str(separators(tr).1);
             aside.what.push_str(&tr.with("bot-log-flow-title", name));
         }
+    }
+}
+
+fn buttons(graph: &Graph, id: BlockId) -> Option<&[Button]> {
+    graph.flows().iter().flat_map(|flow| &flow.blocks).find(|block| block.id == id).map(|block| block.kind.buttons())
+}
+
+/// Le libellé du bouton de ce rang, dans cette langue.
+fn button(rank: usize, lang: Option<&str>, tr: &Tr<'_>) -> String {
+    spoken(tr.with("aside-button", rank + 1), lang, tr)
+}
+
+fn spoken(said: String, lang: Option<&str>, tr: &Tr<'_>) -> String {
+    match lang {
+        Some(lang) => format!("{said} ({})", language_name(tr, lang)),
+        None => said,
     }
 }
 
@@ -110,14 +144,15 @@ fn what_key(change: &str) -> &'static str {
 }
 
 fn what(mark: &Discarded, tr: &Tr<'_>) -> String {
-    let said = match mark.button {
-        Some(rank) => tr.with("aside-button", i64::from(rank) + 1),
-        None => tr.msg(what_key(&mark.change)),
-    };
-    match &mark.lang {
-        Some(lang) => format!("{said} ({})", language_name(tr, lang)),
-        None => said,
+    let lang = mark.lang.as_deref();
+    match rank(mark) {
+        Some(rank) => button(rank, lang, tr),
+        None => spoken(tr.msg(what_key(&mark.change)), lang, tr),
     }
+}
+
+fn rank(mark: &Discarded) -> Option<usize> {
+    mark.button.and_then(|rank| usize::try_from(rank).ok())
 }
 
 /// Les écarts à trancher, avec le titre que leur donne la comparaison montrée plus bas.
@@ -137,6 +172,7 @@ pub(crate) fn asides(waiting: &[Waiting], changes: &[Change], tr: &Tr<'_>) -> Ve
             },
             seen: *revision,
             of,
+            button: rank(mark).map(|rank| (rank, mark.lang.clone())),
             see: None,
         }
     };
@@ -448,6 +484,31 @@ mod tests {
         let mut found = asides(&[of("block_removed", 3)], &[], &tr);
         place(&mut found, &[], &after, &after, &tr);
         assert_eq!(found.first().map(|a| a.what.as_str()), Some("bloc retiré ; Parcours « Deux »"));
+        Ok(())
+    }
+
+    /// Un bouton retiré devant : le libellé d'un suivant se dit au rang qu'il a maintenant, comme dans la comparaison.
+    #[test]
+    fn ac_p5_t18_set_aside_button_says_its_rank_of_today() -> R {
+        let graph = |labels: &[&str]| -> R<_> {
+            let buttons = labels.iter().map(|said| format!(r#"{{"label":{{"fr":"{said}"}},"next":3}}"#));
+            let file = format!(
+                r#"{{"format":3,"flows":[{{"id":1,"name":"Un","kind":"default","blocks":[{{"id":1,"type":"start","next":2}},{{"id":2,"type":"buttons","text":{{"fr":"Quoi ?"}},"buttons":[{}]}},{{"id":3,"type":"team"}}]}}],"responses":[]}}"#,
+                buttons.collect::<Vec<_>>().join(",")
+            );
+            Ok(kb::bot_format::read_graph_for_compare(file.as_bytes())?.0)
+        };
+        let i18n = I18n::load()?;
+        let tr = i18n.of_address("fr");
+        let said = |rank| {
+            let mark = Discarded { block: Some(2), button: Some(rank), lang: Some("fr".to_owned()), ..mark("text") };
+            Waiting { mark, undo: true, revision: None }
+        };
+        let mut found = asides(&[said(2), said(0)], &[], &tr);
+        place(&mut found, &[], &graph(&["Compte", "Son", "Autre"])?, &graph(&["Son", "Reste"])?, &tr);
+        let told: Vec<_> = found.iter().map(|aside| aside.what.as_str()).collect();
+        // Retiré, son rang désignerait un autre bouton.
+        assert_eq!(told, ["bouton 2 (Français) ; Parcours « Un »", "libellé d’un bouton (Français) ; Parcours « Un »"]);
         Ok(())
     }
 

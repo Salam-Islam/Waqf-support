@@ -2,6 +2,7 @@
 //! attente, la valeur de la version en ligne pour ce seul élément. Le geste passe ensuite par `GraphDraft::decide`, qui
 //! refuse un graphe mal formé. Les restaurations viennent ici du serveur (version en ligne), jamais d'une requête.
 
+use super::compare::became;
 use super::ops::set_exit;
 use super::{Block, BlockId, BlockKind, Flow, FlowId, Graph, GraphChange, GraphOp, TextOf};
 use std::mem::discriminant;
@@ -118,6 +119,7 @@ pub(super) fn restore(live: &Graph, draft: &Graph, id: BlockId) -> Option<GraphO
     Some(GraphOp::RestoreBlock { flow: from.id, at, block: old.clone(), relink, instead: None })
 }
 
+/// Le texte `at` de `live`, remis dans `kind`.
 pub(super) fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, locale: Locale) -> Option<()> {
     match (kind, live, at) {
         (BlockKind::Message { text, .. }, BlockKind::Message { text: old, .. }, TextOf::Block)
@@ -134,7 +136,9 @@ pub(super) fn put_text(kind: &mut BlockKind, live: &BlockKind, at: TextOf, local
             *text = put(text, old, locale)?;
         }
         (BlockKind::Buttons { buttons, .. }, BlockKind::Buttons { buttons: old, .. }, TextOf::Button(rank)) => {
-            let button = buttons.get_mut(rank)?;
+            // Un bouton ajouté ou retiré depuis l'a déplacé ; retiré, il n'a plus de libellé.
+            let now = *became(old, buttons).get(rank)?;
+            let button = buttons.get_mut(now)?;
             button.label = put(&button.label, &old.get(rank)?.label, locale)?;
         }
         // Sorte sans texte, ou texte que ce bloc n'a pas.

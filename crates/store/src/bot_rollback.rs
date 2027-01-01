@@ -12,7 +12,9 @@
 use domain::audit::{AuditActor, AuditCode, AuditValue};
 use domain::authz::{CanEditBot, CanFollowBot, CanPublishBot};
 use domain::bot::Message;
-use domain::bot::graph::{self, BlockId, BlockKind, Flow, FlowId, Graph, GraphChange, GraphDraft, TextOf, compare};
+use domain::bot::graph::{
+    self, BlockId, BlockKind, Button, Flow, FlowId, Graph, GraphChange, GraphDraft, TextOf, became, compare,
+};
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::rights::Right;
 use domain::{BotOpId, Locale, ResponseId, Timestamp, limits};
@@ -224,7 +226,13 @@ async fn once(
     } else {
         Content::read(served, pending.as_bytes())?
     };
-    let mut marks = marks(&restored, &pending)?;
+    let quit = |aside: &Content| -> Result<Vec<Mark>, BotStoreError> {
+        let mut all = self::marks(&restored, aside)?;
+        let added = added_labels(&restored.graph, &aside.graph)?;
+        all.extend(added.into_iter().filter(|mark| !all.contains(mark)).collect::<Vec<_>>());
+        Ok(all)
+    };
+    let mut marks = quit(&pending)?;
     // Une correction ou un retrait mis en ligne seul depuis cette mise en ligne : ce que le retour en écarte se marque aussi.
     let alone: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM bot_versions WHERE origin IN ('fix', 'withdraw')
@@ -246,7 +254,7 @@ async fn once(
         draft.as_ref().and_then(|draft| kind(draft.graph())).is_some_and(|now| Some(now) == kind(&restored.graph))
     };
     if alone {
-        for mark in self::marks(&restored, &content_at(&mut tx, None).await?)? {
+        for mark in quit(&content_at(&mut tx, None).await?)? {
             if !given_back(mark.block) && !marks.contains(&mark) {
                 marks.push(mark);
             }
@@ -625,6 +633,7 @@ async fn judged(
         }
     }
     let changes = marks(&live, next)?;
+    let aside = set_aside(tx, &left).await?;
     let moved = |d: &Discarded| {
         let block = d.block.and_then(|id| u32::try_from(id).ok()).and_then(|id| BlockId::new(id).ok());
         block.is_some_and(|block| elsewhere(&live.graph, &next.graph, block))
@@ -641,9 +650,90 @@ async fn judged(
         }
         // Le même écart, et non un autre qui a depuis remanié son bloc : [`undo`] ne reprend que lui.
         let undo = changes.iter().any(|m| same(d, m));
-        if changes.iter().any(|m| still(d, m)) { Fate::Blocks { undo } } else { Fate::Undone }
+        let holds = |m: &Mark| still(d, m) || relabelled(d, m, (&live.graph, &next.graph), aside.get(&d.version));
+        if changes.iter().any(holds) { Fate::Blocks { undo } } else { Fate::Undone }
     };
     Ok(left.into_iter().map(|d| (fate(&d), d)).map(|(fate, d)| (d, fate)).collect())
+}
+
+/// Ce que le retour de la marque a quitté : la dernière mise en ligne, que valaient les changements en attente, et la version
+/// alors en ligne (une correction seule, ou un autre retour). Lu seulement pour un libellé de bouton ; `None` : caviardé, ou illisible.
+async fn set_aside(
+    tx: &mut PgConnection,
+    left: &[Discarded],
+) -> Result<BTreeMap<i64, [Option<Content>; 2]>, BotStoreError> {
+    let mut out = BTreeMap::new();
+    for d in left.iter().filter(|d| d.button.is_some()) {
+        if out.contains_key(&d.version) {
+            continue;
+        }
+        let published: Option<i64> = sqlx::query_scalar(
+            "SELECT max(number) FROM bot_versions WHERE origin IN ('first', 'publish') AND number < $1",
+        )
+        .bind(d.version)
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut left = [None, None];
+        for (slot, number) in left.iter_mut().zip([published, d.version.checked_sub(1)]) {
+            let Some(number) = number else { continue };
+            *slot = match content_at(tx, Some(number)).await {
+                Ok(content) => Some(content),
+                Err(BotStoreError::Redacted | BotStoreError::Corrupt) => None,
+                Err(error) => return Err(error),
+            };
+        }
+        out.insert(d.version, left);
+    }
+    Ok(out)
+}
+
+/// Le bouton ajouté par ce que le retour écarte n'a pas de rang dans la version remise, et la marque `links` ne dit rien de
+/// son libellé : il a sa marque, une par langue, au rang le plus proche.
+fn added_labels(restored: &Graph, aside: &Graph) -> Result<Vec<Mark>, BotStoreError> {
+    let mut out = Vec::new();
+    for (flow, old) in restored.flows().iter().flat_map(|f| f.blocks.iter().map(move |b| (f.id, b))) {
+        let home = aside.flows().iter().find(|f| f.id == flow);
+        let Some(new) = home.and_then(|f| f.blocks.iter().find(|b| b.id == old.id)) else { continue };
+        let (was, is) = (old.kind.buttons(), new.kind.buttons());
+        // D'une autre sorte, le bloc est marqué en entier.
+        let Some(last) = was.len().checked_sub(1) else { continue };
+        let known = became(was, is);
+        for (rank, button) in is.iter().enumerate().filter(|(rank, _)| !known.contains(rank)) {
+            for (locale, _) in button.label.entries() {
+                let at = TextOf::Button(rank.min(last));
+                let mark = mark(GraphChange::Text { block: old.id, at, locale: *locale })?;
+                if !out.contains(&mark) {
+                    out.push(mark);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Vrai si l'écart `m` peut être le libellé fautif de la marque `d`, passé à un autre bouton du même bloc : il est l'un des
+/// libellés écartés. Quand le nombre de boutons avait changé, ou que le contenu écarté ne se lit plus, rien ne dit quel
+/// bouton avait été réécrit : tout libellé différent retient la marque.
+fn relabelled(d: &Discarded, m: &Mark, (live, next): (&Graph, &Graph), aside: Option<&[Option<Content>; 2]>) -> bool {
+    let (Some(_), Some(rank), true) = (d.button, m.button, (d.block, &d.lang) == (m.block, &m.lang)) else {
+        return false;
+    };
+    let buttons = |graph: &Graph| -> Vec<Option<String>> {
+        let blocks = graph.flows().iter().flat_map(|f| &f.blocks);
+        let found = blocks.filter(|b| Some(i64::from(b.id.get())) == d.block).flat_map(|b| b.kind.buttons());
+        let label = |b: &Button| {
+            let texts = b.label.entries().iter();
+            texts.clone().find(|(l, _)| Some(l.as_str()) == d.lang.as_deref()).map(|(_, t)| t.as_str().to_owned())
+        };
+        found.map(label).collect()
+    };
+    let (kept, now) = (buttons(live), buttons(next));
+    let said = usize::try_from(rank).ok().and_then(|rank| now.get(rank));
+    aside.into_iter().flatten().any(|content| {
+        let Some(content) = content else { return true };
+        let was = buttons(&content.graph);
+        was.len() != kept.len() || said.is_some_and(|said| said.is_some() && was.contains(said))
+    })
 }
 
 /// Vrai si ce bloc part en ligne dans un autre parcours que celui de la version en ligne, ou dans un parcours neuf (P5-T7l). La
