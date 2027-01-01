@@ -136,6 +136,31 @@ async fn ac_p6_t11_relay_only_opens_listed_names() -> R {
     Ok(())
 }
 
+/// Note les noms qu'on lui demande.
+struct Notes(SocketAddr, mpsc::UnboundedSender<String>);
+
+impl Resolve for Notes {
+    async fn resolve(&self, host: &str) -> Result<Vec<SocketAddr>, Refusal> {
+        let _ = self.1.send(host.to_owned());
+        Ok(vec![self.0])
+    }
+}
+
+/// Un nom hors liste n'est même pas cherché : une recherche de nom sort du serveur, et porterait ce qu'on y a écrit.
+#[tokio::test]
+async fn ac_p6_t11_relay_never_looks_up_an_unlisted_name() -> R {
+    let service = TcpListener::bind("127.0.0.1:0").await?;
+    let (tell, mut asked) = mpsc::unbounded_channel();
+    let relay = start(Allowed::with(&[])?, Notes(service.local_addr()?, tell), Times::LIMITS).await?;
+    let (_, answer) = ask(relay, &connect("mot-secret.pirate.example")).await?;
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    let (_open, answer) = ask(relay, &connect("api.openai.com")).await?;
+    assert_eq!(answer, OPENED);
+    assert_eq!(asked.recv().await.as_deref(), Some("api.openai.com"), "le premier nom cherché");
+    assert!(asked.try_recv().is_err());
+    Ok(())
+}
+
 /// Un passage ouvert pour un service de la liste ne sert pas à en joindre un autre derrière la même adresse.
 #[tokio::test]
 async fn ac_p6_t11_relay_checks_the_name_inside_tls() -> R {

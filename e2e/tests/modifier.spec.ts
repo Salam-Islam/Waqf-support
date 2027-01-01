@@ -366,7 +366,9 @@ test("ac_p5_t7_caret_and_state_stay_true_e2e", async ({ page }) => {
   await page.locator("#bloc-1").click();
   await expect(state(page)).toHaveText("Enregistré");
   await expect(page.locator("iframe[name=apercu]")).toHaveAttribute("src", /lang=ar(&block=\d+)?$/);
-  // Le droit de modifier est retiré : on le dit, et la saisie reste.
+  // Le droit de modifier est retiré : on le dit, et la saisie reste. Le battement de présence se tait : il l'apprendrait parfois avant
+  // le geste et rechargerait la page (c'est `ac_p5_t12_right_withdrawn_seen_on_the_page_e2e`).
+  await page.route("**/bot/presence", (route) => route.abort());
   sql(`UPDATE agents SET role = 'viewer' WHERE id = '${agent}';`);
   try {
     await page.locator("#bloc-4").click();
@@ -1347,7 +1349,12 @@ test("ac_p5_t7_image_sent_from_a_block_e2e", async ({ page, context }, info) => 
 });
 
 const offset = (id: number) => sql(`SELECT x || ',' || y FROM bot_layout WHERE block = ${id}`);
-const box = async (page: Page, id: number) => (await page.locator(`#bloc-${id}`).boundingBox())!;
+/** Place du bloc ; attend qu'il soit là : après un geste, la page redessine et il manque un instant. */
+async function box(page: Page, id: number) {
+  let found = await page.locator(`#bloc-${id}`).boundingBox();
+  await expect.poll(async () => (found = await page.locator(`#bloc-${id}`).boundingBox())).not.toBeNull();
+  return found!;
+}
 async function drag(page: Page, id: number, by: [number, number], drop = true) {
   const { x, y } = await box(page, id);
   await page.mouse.move(x + 40, y + 12);
@@ -1977,7 +1984,7 @@ test("ac_p5_t7_move_by_clicks_e2e", async ({ page }, info) => {
   const move = page.locator("#fiche-4").getByRole("group", { name: "Place dans le dessin" });
   await move.getByRole("button", { name: "Déplacer vers le bas" }).dblclick();
   await move.getByRole("button", { name: "Déplacer vers la droite" }).click();
-  expect((await box(page, 4)).y).toBeGreaterThan(from.y);
+  await expect.poll(async () => (await box(page, 4)).y).toBeGreaterThan(from.y);
   await expect.poll(() => offset(4)).toBe("40,80");
   await expect(move.getByRole("button", { name: "Déplacer vers la droite" })).toBeFocused();
   await look(page, info, "place");
