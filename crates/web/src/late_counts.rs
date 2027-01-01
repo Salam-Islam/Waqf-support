@@ -152,14 +152,17 @@ mod tests {
     async fn ac_p2_t56_a_failed_count_is_told_to_every_waiting_screen() {
         let (shared, tries) = (Shared::default(), AtomicI64::new(0));
         let ask = || {
-            shared.read(async {
-                tries.fetch_add(1, Ordering::SeqCst);
-                tokio::task::yield_now().await;
-                Err(RepoError::Corrupt)
+            store::tally::carried(async {
+                let count = async {
+                    tries.fetch_add(1, Ordering::SeqCst);
+                    tokio::task::yield_now().await;
+                    Err(RepoError::Corrupt)
+                };
+                (shared.read(count).await.is_err(), store::tally::crowded())
             })
         };
         let (a, b, c, d) = tokio::join!(ask(), ask(), ask(), ask());
-        assert!([a, b, c, d].iter().all(Result::is_err));
+        assert_eq!([a, b, c, d], [(true, false); 4], "une panne n'est pas un manque de connexion");
         assert_eq!(tries.load(Ordering::SeqCst), 2, "un pour le premier écran, un pour les trois arrivés pendant");
     }
     /// Faute de connexion, chaque écran qui attendait le sait pour lui-même : le sien aussi répondra 503.
