@@ -42,7 +42,8 @@ const FILL: &str = "Range maintenant cette demande dans une fiche, sans rien rec
 Si aucun sujet ne convient : topic = \"other\". Si le produit n'est pas dit : null.";
 
 /// Appels au pire : choix, fiche, puis deux rédactions, chez l'un ou chez l'autre.
-const CALLS_MAX: u32 = 2 + WRITINGS_MAX;
+const CALLS_MAX: u32 = 4;
+/// Les rédactions parmi elles.
 const WRITINGS_MAX: u32 = 2;
 /// Appels sans second essai : en dessous, le brouillon n'est pas commencé.
 pub const CALLS_MIN: u32 = limits::AI_SERVICE_CALLS_MIN;
