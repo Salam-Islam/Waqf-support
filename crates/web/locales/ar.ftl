@@ -3496,7 +3496,7 @@ sending-waiting-notices = { $v ->
 sending-gaps = ما ينقص
 sending-gap-acks = لا إشعار بالاستلام، لأن المرسل لا يمكن التحقق منه (إعداد «الخادم الذي يتحقق من المرسلين»).
 sending-gap-check = لا يُبحث في الرسائل المرسلة عن بريد مجهول النتيجة (إعداد «مجلد الرسائل المرسلة»).
-sending-gaps-hint = يُضبط ذلك في «صناديق البريد»، صندوقًا بصندوق.
+sending-gaps-hint = يُضبط ذلك في صفحة كل صندوق.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = نسخة من جميع البيانات
