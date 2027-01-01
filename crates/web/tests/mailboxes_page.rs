@@ -355,6 +355,22 @@ async fn ac_p2_t38_refused_mailbox_keeps_what_was_typed() -> R {
 
 /// P1-T22t : une boîte réglée hors de l'écran, sans le dossier où l'hébergeur range les réponses, se modifie quand même.
 #[tokio::test]
+async fn ac_p1_t27_password_name_proposed_for_a_new_mailbox() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let dir = folder("propose")?;
+    let (app, owner) = (app(&pool, Some(&dir), true)?, account(&pool, "owner", 1).await?);
+    let (status, html) = get(&app, "/admin/mailboxes/edit", &owner).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"<input name="secret" value="mailbox-support""#), "{html}");
+    // Le nom du mot de passe d'envoi, facultatif, reste vide.
+    assert!(html.contains(r#"<input name="send_secret" value="""#), "{html}");
+    // Un champ vidé à la main n'est pas rempli de nouveau.
+    let (_, html) = get(&app, &query(&form(&[("secret", "")])), &owner).await?;
+    assert!(html.contains(r#"<input name="secret" value="""#), "{html}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn ac_p1_t22_mailbox_without_its_folder_still_changes() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let (app, owner) = (app(&pool, Some(&folder("sans-dossier")?), true)?, account(&pool, "owner", 1).await?);

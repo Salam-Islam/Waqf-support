@@ -175,6 +175,24 @@ async fn ac_p2_t38_mailbox_added_then_changed() -> R {
     Ok(())
 }
 
+/// Le nom proposé n'est lié à aucun serveur, même après qu'une boîte l'a quitté ; rien de l'adresse n'y entre.
+#[tokio::test]
+async fn ac_p1_t27_password_name_proposed_is_free() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    accounts(&pool).await?;
+    let free = async || store::mailbox_setup::free_secret(&pool).await;
+    assert_eq!(free().await?.as_deref(), Some("mailbox-support"));
+    let id = add(&pool, "contact@example.org", &typed("example.org", "mailbox-support")).await??;
+    assert_eq!(free().await?.as_deref(), Some("mailbox-support2"));
+    change(&pool, id, &typed("example.org", "mailbox-support2"), 1).await??;
+    assert_eq!(free().await?.as_deref(), Some("mailbox-support3"), "un nom quitté reste lié à ses serveurs");
+    sqlx::query("INSERT INTO mailbox_servers (name, imap_host) SELECT 'mailbox-support' || n, 'imap.example.org' FROM generate_series(3, 99) AS n")
+        .execute(&pool)
+        .await?;
+    assert_eq!(free().await?, None);
+    Ok(())
+}
+
 /// Sans clé pour ce geste, compte bloqué (délai de sécurité coché) ou propriétaire rétrogradé : rien n'est écrit.
 #[tokio::test]
 async fn ac_p2_t38_mailbox_refused_without_the_owner_and_the_key() -> R {

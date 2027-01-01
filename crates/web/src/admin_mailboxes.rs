@@ -277,8 +277,17 @@ pub(crate) async fn edit(
         Ok(known) => known,
         Err(status) => return status.into_response(),
     };
-    let start = Typed { smtp_port: SmtpPort::Tls.number().to_string(), ..Typed::default() };
-    let typed = known.as_ref().map_or(start, |found| found.settings.clone());
+    let typed = match &known {
+        Some(found) => found.settings.clone(),
+        None => match mailbox_setup::free_secret(&state.pool).await {
+            Ok(free) => Typed {
+                smtp_port: SmtpPort::Tls.number().to_string(),
+                secret: free.unwrap_or_default(),
+                ..Typed::default()
+            },
+            Err(error) => return internal(&error),
+        },
+    };
     let address = known.as_ref().map(|found| found.address.clone()).unwrap_or_default();
     show(&state, &headers, &principal, (StatusCode::OK, None), (known.as_ref(), address, typed)).await
 }

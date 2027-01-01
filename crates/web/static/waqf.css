@@ -1854,7 +1854,7 @@ main > .droits-revue { max-inline-size: var(--texte); }
 .reglages-form > .plus { margin-block: var(--u4); }
 .reglages-form td > input + .hint { margin-inline-start: var(--u2); }
 /* Au téléphone, tout ce qu'on touche dans un réglage fait 44 px, et 16 px de texte évitent le zoom de l'iPhone (P1-T27e). */
-@media (max-width: 47.9375rem) { .reglages-form { --bouton: 44px; } .reglages-form :is(input, select, textarea) { font-size: 16px; } .reglages-form td > input + .hint { display: block; margin-inline-start: 0; } }
+@media (max-width: 47.9375rem) { :is(.reglages-form, .droits-heures) { --bouton: 44px; } :is(.reglages-form, .droits-heures) :is(input, select, textarea) { font-size: 16px; } .reglages-form td > input + .hint { display: block; margin-inline-start: 0; } }
 /* Choisir un fichier (P1-T27e) : le bouton parle la langue de l'outil, pas celle du navigateur ; le vrai champ est dessus, invisible. */
 .fichier { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u3); }
 .fichier label { position: relative; margin: 0; }

@@ -190,8 +190,8 @@ ici. Il ne contient aucun secret. Le site public, l'envoi, la boîte, l'IA et le
 
 ## Brancher la boîte mail
 
-1. Dans l'application : « Réglages », « Boîtes mail », « Ajouter une boîte ». Recopiez les serveurs donnés par votre hébergeur, écrivez
-   `mailbox-support` comme nom du mot de passe (ou gardez le nom proposé, et écrivez-le aussi à l'étape 2), ne cochez pas encore « En service », puis « Voir l'effet avant de confirmer »,
+1. Dans l'application : « Réglages », « Boîtes mail », « Ajouter une boîte ». Recopiez les serveurs donnés par votre hébergeur, gardez
+   `mailbox-support`, le nom proposé pour le mot de passe, ne cochez pas encore « En service », puis « Voir l'effet avant de confirmer »,
    « Confirmer avec ma passkey » et « Enregistrer ». Relisez les serveurs : ce nom leur est lié pour toujours. Après une faute de frappe, prenez un autre nom (`mailbox-support2`).
 2. Sur le serveur, le mot de passe, tapé sans s'afficher (la page montre la commande exacte) :
 

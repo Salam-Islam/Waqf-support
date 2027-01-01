@@ -164,6 +164,17 @@ pub async fn activity(db: impl PgExecutor<'_>) -> Result<Vec<(MailboxId, Activit
         .collect()
 }
 
+/// Un nom de mot de passe encore lié à aucun serveur, à proposer pour une boîte neuve (P1-T27e) : `mailbox-support`, puis
+/// `mailbox-support2`… Jamais tiré de l'adresse, car ce nom va dans les journaux. `None` : tous pris.
+pub async fn free_secret(db: impl PgExecutor<'_>) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT name FROM (SELECT n, 'mailbox-support' || CASE n WHEN 1 THEN '' ELSE n::text END AS name FROM generate_series(1, 99) AS n) AS s
+         WHERE NOT EXISTS (SELECT 1 FROM mailbox_servers p WHERE p.name = s.name) ORDER BY n LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await
+}
+
 /// Ce qui ferait refuser ces réglages, à dire avant de demander la clé ; `id` : la boîte changée. L'enregistrement refait
 /// ces contrôles sous verrou.
 pub async fn check(
