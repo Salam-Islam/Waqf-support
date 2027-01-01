@@ -364,6 +364,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 23 d�
 | POST | `/c/{number}/ai-draft` | agent | Demander un brouillon à l'IA, puis `HX-Location` ; 409 : éteinte, demande fermée, rien à lire ou trop de demandes | **Existe** (P6-T5b2c) |
 | POST | `/c/{number}/m/{message}/translate` | agent | Demander la traduction par l'IA d'un message reçu, puis `HX-Location` ; 409 : éteinte ou trop de demandes | **Existe** (P6-T3a) |
 | POST | `/c/{number}/translate` | agent | Demander la traduction par l'IA de sa réponse en cours (`body`), puis `HX-Location` ; 409 : éteinte, langue inconnue, demande fermée ou trop de demandes ; 422 : vide ou trop longue | **Existe** (P6-T3b) |
+| POST | `/c/{number}/summary` | agent | Demander le résumé par l'IA de l'échange, puis `HX-Location` ; 409 : éteinte, échange trop court ou trop de demandes | **Existe** (P6-T3c) |
 | POST | `/c/{number}/draft` | agent | Brouillon de la réponse (version vue, texte ; vide : effacé), `204` | **Existe** (P1-T12f2) |
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler pendant le délai réglé | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) ; les deux renvoient `HX-Location` (P1-T20) |
 | POST | `/c/{number}/note` | agent (`can_note`) | Note interne, puis `HX-Location` : la page est relue sans rechargement (P1-T20c) | **Existe** (P1-T10a) |

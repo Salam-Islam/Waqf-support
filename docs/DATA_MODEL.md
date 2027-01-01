@@ -432,7 +432,8 @@ CREATE TABLE inbound_purges (
 -- Effacement d'un contact (P2-T8b). État : Existe (migration 0091).
 -- Registre des contacts effacés, identifiants seulement ; `listed_at` : copié dans la liste hors base `<blob_dir>/erasures.list`
 -- (tâche `effacement`), rejouée après toute restauration. app_rw : SELECT, INSERT, UPDATE (listed_at).
--- Rempli aussitôt, sans y être copié, pour une personne rendue anonyme par la règle des vieilles demandes (P2-T8b5).
+-- Rempli aussitôt, sans y être copié, pour une personne rendue anonyme par la règle des vieilles demandes (P2-T8b5) :
+-- `listed_at = erased_at` ne veut dire que cela, une vraie copie est toujours notée après. Remis à NULL si la liste l'a perdu (P2-T8b8).
 CREATE TABLE contact_erasures (
   contact_id  uuid PRIMARY KEY REFERENCES contacts(id),
   erased_at   timestamptz NOT NULL,
@@ -488,10 +489,10 @@ CREATE TABLE conversations (
   product          text,                          -- code d'un produit de `catalogue_items` (P3-T3c2 : choisi dans le formulaire ; P2-T29b : par l'agent)
   topic            text,                          -- code d'un thème de `catalogue_items` (P2-T29b : choisi par l'agent)
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
-  bot_path         text[] NOT NULL DEFAULT '{}',   -- P1-T22w : sorties prises dans le bot (`Tap::code`), si elles mènent à `bot_from` ; vide : aucune, ou chemin inconnu (demandes d'avant)
+  bot_path         text[] NOT NULL DEFAULT '{}',   -- P1-T22w : sorties prises dans le bot (`Tap::code`), si elles mènent à `bot_from` ; vide : aucune, ou chemin inconnu (demandes d'avant) ; vidé avec la personne (0208)
   bot_version      bigint REFERENCES bot_versions(number), -- 0141 : version du bot suivie avant d'écrire, déclarée par le visiteur
-  bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées ; lue aussi par `bot_stats::handed` (P6-T8)
-  bot_answers_lost boolean NOT NULL DEFAULT false, -- 0142 : une réponse au bot au moins n'a pas pu être lue ; écrite à la création seulement
+  bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées, sauf vidées avec la personne (0209) ; lue aussi par `bot_stats::handed` (P6-T8)
+  bot_answers_lost boolean NOT NULL DEFAULT false, -- 0142 : une réponse au bot au moins n'a pas pu être lue ; écrite à la création seulement, remise à faux avec la personne (0209)
   first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
                                                 --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
                                                 --   figé, EXECUTE pour app_rw seul (migration 0090), lue par la liste et les compteurs
@@ -841,6 +842,7 @@ CREATE TABLE service_settings (
   ai_on              boolean NOT NULL DEFAULT false,
   ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
+  ai_uses            text[] NOT NULL DEFAULT '{}',   -- migration 0207 (P6-T12), sous ai_version : « fonction:choix », seulement ce qui n'est pas le modèle du serveur
   ai_topics_version  bigint NOT NULL DEFAULT 0,      -- migration 0203 (P6-T10), avec sa propre version
   ai_topics          text[] NOT NULL DEFAULT '{}',   -- sujets réservés par l'organisation, « nom : mot, mot », 20 au plus
   -- Durée des connexions (migration 0172, P2-T40c), avec sa propre version. Le maximum est la règle du service.
@@ -1267,8 +1269,8 @@ CREATE TABLE tracking_tokens (
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- ai_texts : (migration 0205, P6-T3, `store::ai_texts`) un texte que l'IA écrit pour un agent, et sa file d'attente. id, kind (message : traduction d'un
---           message reçu, vue de l'équipe ; reply : celle de sa réponse, vue de son auteur ; summary : lot c), conversation_id, message_id, requested_by → agents,
---           requested_at, lang (langue demandée), source (la réponse à traduire), puis comme `ai_runs` (started_at, finished_at, calls,
+--           message reçu, vue de l'équipe ; reply : celle de sa réponse, vue de son auteur ; summary : résumé de l'échange, vu de l'équipe), conversation_id, message_id, requested_by → agents,
+--           requested_at, lang (langue demandée), source (la réponse à traduire), read_mark (résumé : empreinte des messages lus), puis comme `ai_runs` (started_at, finished_at, calls,
 --           input_used, output_used, dans le même budget du jour, model, rules_version) ; à la fin body ou reason, source_cut, numbers_differ.
 --           [DB] une seule demande pas finie par message, sorte et langue ; pour une réponse, par demande et auteur. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
 --           fini : un jour (`purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
@@ -1444,6 +1446,7 @@ l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse
 | `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file (un accusé de réception en file est annulé d'abord, P1-T16a ; de même une copie à déposer dans « Envoyés », P1-T9b3, et l'effacement attend la fin d'un dépôt en cours ; la copie déjà déposée est dans la boîte IMAP, que l'application ne vide pas : OPERATIONS §3) ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
 | `tracking_tokens` | **Fait (0104)** : révoqués, dans la transaction qui marque le contact effacé (empreinte seule en base, aucune donnée personnelle) |
 | `bot_answers` | **Fait (0142)** : lignes de ses conversations supprimées, dans la transaction qui marque le contact effacé ; aucune ligne neuve ensuite |
+| `conversations.bot_path`, `bot_version`, `bot_from`, `bot_answers_lost` | **Fait (0208, 0209)** : boutons choisis dans le bot, dernier bloc, version et mention d'une réponse perdue vidés, dans la transaction qui marque le contact effacé ; l'application ne peut changer les trois derniers que pour cela (`bot_step_erasure_only`). La demande ne compte donc plus parmi celles venues du bot ; les compteurs anonymes (`bot_stats_daily`) ne bougent pas |
 | `bot_list_entries`, `bot_list_answers` | **Fait (0145)** : toute entrée dont une réponse « email » est une adresse du contact, y compris celle qu'annonçaient ses emails sans être sur sa fiche, supprimée en entier dans la transaction qui marque le contact effacé (même règle qu'ailleurs pour une adresse annoncée qui est celle d'une autre fiche : elle reste) ; et l'entrée dont une demande du contact est née (0147), même si son email a déjà été purgé. Une adresse ou un nom écrits dans un texte libre ne se retrouvent pas seuls : recherche par un administrateur (P5-T16c). Sans contact, ni l'effacement ni l'export d'une fiche ne la trouvent : une entrée se cherche par son email et se supprime à la main (P5-T16c) ; restaurer une sauvegarde d'avant la ferait revenir |
 | `ai_runs`, `ai_drafts`, `ai_run_sources` | **Fait (0161)** : passages de ses demandes, et ceux qui répondent à un de ses messages dans la demande d'un autre, supprimés avec leur texte dans la transaction qui marque le contact effacé ; aucun neuf ensuite |
 | `ai_texts` | **Fait (0205)** : comme `ai_runs`, texte compris |

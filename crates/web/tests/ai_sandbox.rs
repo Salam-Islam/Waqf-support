@@ -43,7 +43,7 @@ fn settings() -> R<Settings> {
 
 fn app(pool: &PgPool, model: bool) -> R<Router> {
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    let options = Options { ai: model.then_some(|_| 0), ..Options::default() };
+    let options = Options { ai: model.then(|| web::AiModel::new(web::AiPlace::Ours, |_| 0)), ..Options::default() };
     Ok(web::router_with_options(settings()?, pool.clone(), clock, options)?)
 }
 

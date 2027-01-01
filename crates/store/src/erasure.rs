@@ -442,10 +442,12 @@ pub async fn unlisted(pool: &PgPool) -> Result<Vec<ContactId>, RepoError> {
     contact_ids(ids)
 }
 
-/// Note que ces identifiants sont écrits dans la liste hors base (après l'écriture et sa synchronisation sur le disque).
+/// Note que ces identifiants sont écrits dans la liste hors base (après l'écriture et sa synchronisation sur le disque),
+/// toujours après l'effacement : la même date veut dire « rendu anonyme, jamais dans la liste » (`anonymise`).
 pub async fn mark_listed(pool: &PgPool, ids: &[ContactId], now: Timestamp) -> Result<(), RepoError> {
     sqlx::query(
-        "UPDATE contact_erasures SET listed_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+        "UPDATE contact_erasures
+            SET listed_at = greatest('epoch'::timestamptz + $2 * interval '1 microsecond', erased_at + interval '1 microsecond')
          WHERE contact_id = ANY($1::uuid[]) AND listed_at IS NULL",
     )
     .bind(texts(ids))
@@ -453,6 +455,33 @@ pub async fn mark_listed(pool: &PgPool, ids: &[ContactId], now: Timestamp) -> Re
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Ce que la base croit écrit dans la liste hors base et qui n'y est pas (liste perdue, coupée ou remplacée) redevient à
+/// écrire ; rend le nombre d'entrées. Les empreintes ne se distinguent de celles des personnes rendues anonymes que s'il
+/// n'y en a aucune : sinon elles sont laissées, la liste est bornée.
+pub async fn relist(pool: &PgPool, ids: &[ContactId], shas: &[RawSha256]) -> Result<usize, RepoError> {
+    // Ensemble ou rien : une moitié faite puis un échec laisserait la perte sans alerte.
+    let mut tx = pool.begin().await?;
+    let contacts = sqlx::query(
+        "UPDATE contact_erasures e SET listed_at = NULL WHERE e.listed_at > e.erased_at
+            AND NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) AS l(id) WHERE l.id = e.contact_id)",
+    )
+    .bind(texts(ids))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let raws = sqlx::query(
+        "UPDATE erased_raws r SET listed_at = NULL WHERE r.listed_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM unnest($1::bytea[]) AS l(sha) WHERE l.sha = r.raw_sha256)
+            AND NOT EXISTS (SELECT 1 FROM contact_erasures WHERE listed_at = erased_at)",
+    )
+    .bind(shas.iter().map(|sha| sha.as_bytes().to_vec()).collect::<Vec<_>>())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    usize::try_from(contacts.saturating_add(raws)).map_err(|_| RepoError::Corrupt)
 }
 
 /// Parmi ces identifiants de la liste, ceux d'un contact présent et pas effacé, dans l'ordre de la liste (les plus
@@ -481,7 +510,8 @@ pub async fn due_blobs(pool: &PgPool) -> Result<Vec<RawSha256>, RepoError> {
 
 /// Sous le verrou de l'empreinte (celui des pièces jointes et des fichiers joints) : `delete` supprime le contenu s'il
 /// ne sert plus à rien, puis la ligne part. Sert encore : une pièce jointe ou une copie non purgée, un fichier joint à
-/// une réponse, ou le brut d'un email reçu qui n'est pas purgé. `delete` échoue ⇒ la ligne reste (nouvel essai).
+/// une réponse, le brut d'un email reçu qui n'est pas purgé, ou celui d'un message absent du registre (comme `raw_in_use`,
+/// mais le message d'une personne effacée ne retient rien). `delete` échoue ⇒ la ligne reste (nouvel essai).
 pub async fn clean_blob<F, E>(pool: &PgPool, sha: RawSha256, delete: F) -> Result<(), E>
 where
     F: AsyncFnOnce(RawSha256) -> Result<(), E>,
@@ -493,7 +523,9 @@ where
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE (blob_sha256 = $1 OR rendered_sha256 = $1) AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1 AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM inbound_emails i WHERE i.raw_sha256 = $1
-                         AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id))",
+                         AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id))
+             OR (EXISTS (SELECT 1 FROM messages m WHERE m.raw_blob_sha256 = $1 AND NOT message_of_erased(m.id))
+                 AND NOT EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1))",
     )
     .bind(&sha.as_bytes()[..])
     .fetch_one(&mut *tx)

@@ -56,6 +56,12 @@ const APPROVED: &[(&str, &str)] = &[
         "0181_no_wait_by_default.sql",
         "update public.service_settings set bot_next_at = now ( ) where bot_next_at > now ( )",
     ),
+    // Étape du bot des personnes déjà effacées ou anonymisées (P2-T8b9) : perte voulue, limitée à elles. La version précédente
+    // lit déjà ces colonnes vides (une demande sans bot) : elle marche sans restaurer la sauvegarde.
+    (
+        "0209_bot_step_erasure.sql",
+        "update public.conversations v set bot_path = '' , bot_version = null , bot_from = null , bot_answers_lost = false from public.contacts c where c.id = v.contact_id and c.erased_at is not null and ( v.bot_path <> '' or v.bot_version is not null or v.bot_answers_lost )",
+    ),
 ];
 
 /// Découpe un script en instructions normalisées : minuscules, espaces simples, parenthèses et virgules isolées,

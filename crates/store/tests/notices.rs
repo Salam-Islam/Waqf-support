@@ -434,3 +434,37 @@ async fn ac_p2_t41_unused_language_never_in_a_notice() -> R {
     assert_eq!(languages(drain(&pool, NOW + 11).await?), ["fr", "fr", "fr"]);
     Ok(())
 }
+
+/// Un autre travailleur est en train de réserver l'annonce, sa transaction encore ouverte : celui-ci ne la réserve pas à son
+/// tour, sinon elle partirait deux fois.
+#[tokio::test]
+async fn ac_p5_t14_notice_being_claimed_is_never_claimed_again() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let manager = can_manage_team(&testkit::active_principal(id(ADMIN)?, Role::Admin)?)?;
+    team::set_role(&mut *app(&pool).await?, &manager, id(VIEWER)?, Role::Agent, at(NOW)?).await?;
+    let mut other = pool.begin().await?;
+    let taken = sqlx::query(
+        "UPDATE outbox SET attempts = attempts + 1, lease_until = 'epoch'::timestamptz + $1 * interval '1 microsecond'
+         WHERE kind = 'notify_agent'",
+    )
+    .bind(NOW + 300_000_000)
+    .execute(&mut *other)
+    .await?;
+    assert_eq!(taken.rows_affected(), 3);
+    let mut second = {
+        let (pool, now) = (pool.clone(), at(NOW)?);
+        tokio::spawn(async move { notices::claim(&pool, &cap(), now).await })
+    };
+    let released = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        other.commit().await
+    };
+    // Code sain : la ligne prise est sautée, sans attendre. Sinon la réservation attend l'autre, puis reprend la ligne.
+    let claimed = tokio::select! {
+        claimed = &mut second => claimed,
+        done = released => { done?; second.await }
+    };
+    assert_eq!(claimed??, None, "réservée deux fois");
+    Ok(())
+}

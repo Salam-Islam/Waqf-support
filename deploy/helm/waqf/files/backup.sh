@@ -33,7 +33,12 @@ readonly KEPT="SELECT blob_sha256 FROM public.attachments WHERE purged_at IS NUL
 	UNION SELECT raw_sha256 FROM public.inbound_emails i WHERE raw_sha256 IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM public.inbound_purges p WHERE p.inbound_id = i.id)
 		AND (NOT EXISTS (SELECT 1 FROM public.erased_raws e WHERE e.raw_sha256 = i.raw_sha256)
-			OR EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT public.message_of_erased(m.id)))"
+			OR EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT public.message_of_erased(m.id)))
+	UNION SELECT raw_blob_sha256 FROM public.messages m WHERE raw_blob_sha256 IS NOT NULL AND NOT public.message_of_erased(m.id)
+		AND NOT EXISTS (SELECT 1 FROM public.inbound_emails i WHERE i.raw_sha256 = m.raw_blob_sha256)"
+# Personnes effacées à la demande, notées depuis plus d'une heure : `erasures.list` doit toutes les nommer. Une personne rendue anonyme
+# n'y est pas (même date dans les deux colonnes, store::anonymise).
+readonly ERASED="SELECT contact_id FROM public.contact_erasures WHERE listed_at IS DISTINCT FROM erased_at AND erased_at < now() - interval '1 hour'"
 readonly SECRET=${WAQF_SUPERUSER_SECRET:-/run/secrets/superuser_password}
 export PGHOST=/run/waqf-pg PGUSER=postgres
 
@@ -126,6 +131,7 @@ answer() {
 	echo "dump $latest" >"$DIR/.part.list"
 	psql -d waqf -v ON_ERROR_STOP=1 -tAX >>"$DIR/.part.list" <<<"SELECT 'days ' || org_backup_days FROM public.service_settings WHERE org_backup_days IS NOT NULL;
 SELECT 'file ' || encode(blob_sha256, 'hex') FROM ($KEPT) k;
+SELECT 'contact ' || contact_id FROM ($ERASED) e;
 SELECT 'fin';" || return 1
 	chmod 640 "$DIR/.part.list" && mv "$DIR/.part.list" "$DIR/kept.list"
 }

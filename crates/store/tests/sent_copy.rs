@@ -223,3 +223,84 @@ async fn ac_p1_t9b_copy_context_only_for_a_sent_reply() -> R<()> {
     }
     Ok(())
 }
+
+/// Un autre travailleur est en train de réserver la copie, sa transaction encore ouverte : celui-ci ne la
+/// réserve pas à son tour.
+#[tokio::test]
+async fn ac_p1_t9b_copy_being_claimed_is_never_claimed_again() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = sent(&pool).await?;
+    assert!(claim(&app, DUE).await?.is_some());
+    let mut other = app.begin().await?;
+    let taken = sqlx::query(
+        "UPDATE outbox SET attempts = attempts + 1, lease_until = 'epoch'::timestamptz + $1 * interval '1 microsecond'
+         WHERE kind = 'sent_copy' AND lease_until IS NULL",
+    )
+    .bind(DUE + 300 * SECOND)
+    .execute(&mut *other)
+    .await?;
+    assert_eq!(taken.rows_affected(), 1);
+    let mut second = {
+        let (app, now) = (app.clone(), at(DUE)?);
+        tokio::spawn(async move { sent_copy::claim(&app, &cap(), now).await })
+    };
+    let released = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        other.commit().await
+    };
+    // Code sain : la ligne prise est sautée, sans attendre. Sinon la réservation attend l'autre, puis reprend la ligne.
+    let claimed = tokio::select! {
+        claimed = &mut second => claimed,
+        done = released => { done?; second.await }
+    };
+    assert_eq!(claimed??, None, "réservée deux fois");
+    Ok(())
+}
+
+/// Une boîte en panne : une seule connexion à la fois. L'essai en cours fait attendre ses autres copies, pas celles d'une
+/// autre boîte ; désactivée, elle n'est plus essayée.
+#[tokio::test]
+async fn ac_p1_t9b_copy_queue_tries_a_broken_mailbox_once_at_a_time() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = sent(&pool).await?;
+    let first = claim(&app, DUE).await?.ok_or("due")?;
+    let hour = Some(Duration::from_hours(1));
+    sent_copy::finish(&app, &cap(), &first, Some((sent_copy::IMAP_AUTH, hour)), at(DUE)?).await?;
+    let trial = claim(&app, DUE + HOUR).await?.and_then(|copy| copy.handover).ok_or("reprise")?;
+    assert_eq!(trial.sent.message_id, FIRST);
+    assert_eq!(claim(&app, DUE + HOUR).await?, None, "l'essai en cours vaut pour toute la boîte");
+    // La seconde réponse passe dans une autre boîte.
+    sqlx::raw_sql(
+        "INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000b2', 'autre@example.org', 'reply.example.org', 'imap.example.org', 993,
+                   'smtp.example.org', 587, 'mailbox-autre', false);
+         WITH c AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+                      VALUES ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000b2', 'email', 'Suite', 'open', now())
+                      RETURNING id)
+         UPDATE messages SET conversation_id = c.id FROM c WHERE messages.id = '0190a8f0-0000-7000-8000-0000000000e2';",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(claim(&app, DUE + HOUR).await?, None, "boîte désactivée");
+    sqlx::query("UPDATE mailboxes SET enabled = true WHERE address = 'autre@example.org'").execute(&pool).await?;
+    let other = claim(&app, DUE + HOUR).await?.and_then(|copy| copy.handover).ok_or("retenue par une autre boîte")?;
+    assert_eq!(other.sent.message_id, SECOND_REPLY);
+    Ok(())
+}
+
+/// Un dépôt qui finit après l'abandon de sa copie ne la fait pas revenir : ni déposée, ni reprise.
+#[tokio::test]
+async fn ac_p1_t9b_late_copy_outcome_never_reopens_an_abandoned_one() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = sent(&pool).await?;
+    let copy = claim(&app, DUE).await?.ok_or("due")?;
+    let end = T0 + 72 * HOUR;
+    assert_eq!(sent_copy::sweep(&app, &cap(), at(end)?).await?, 2);
+    let gone = line(&pool, FIRST).await?;
+    assert!(gone.1, "{gone:?}");
+    for outcome in [None, Some(("network", Some(Duration::from_mins(1))))] {
+        sent_copy::finish(&app, &cap(), &copy, outcome, at(end)?).await?;
+        assert_eq!(line(&pool, FIRST).await?, gone, "{outcome:?}");
+    }
+    Ok(())
+}

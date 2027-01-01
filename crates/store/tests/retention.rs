@@ -287,6 +287,112 @@ async fn ac_p2_t8b_purged_uses_no_longer_hold_other_contents() -> TestResult {
     Ok(())
 }
 
+/// Un contenu gardé pour un seul usage ne part par aucun des quatre chemins qui suppriment : pièce reçue échue, copie
+/// échue, fichier de réponse retiré, effacement. Un correspondant peut renvoyer la copie reconstruite qu'il a reçue : la
+/// copie de l'un est alors la pièce de l'autre.
+#[tokio::test]
+async fn ac_p2_t8b_content_in_use_survives_every_purge() -> TestResult {
+    let uses = [
+        ("pièce reçue", "UPDATE attachments SET blob_sha256 = X WHERE filename = 'karim-commun.pdf'", 0),
+        ("copie", "UPDATE attachments SET rendered_sha256 = X WHERE filename = 'karim-commun.pdf'", 0),
+        ("fichier envoyé", "UPDATE reply_files SET blob_sha256 = X", 0),
+        ("brut", "UPDATE inbound_emails SET raw_sha256 = X WHERE uid = 2", 0),
+        ("aucun", "SELECT 1", 3),
+    ];
+    // La pièce échue porte le contenu `07` elle-même, ou par sa copie.
+    for (due, own, copy) in [("pièce échue", "X", "NULL"), ("copie échue", "sha256('autre')", "X")] {
+        for (usage, change, removals) in uses {
+            let (pool, _db) = testkit::db::fresh().await?;
+            seed(&pool).await?;
+            let sql = format!(
+                "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, expires_at, rendered_sha256)
+                   VALUES ('0190a8f0-0000-7000-8000-0000000002e1', {own}, 'vieille.png', 'image/png', 10, 'clean', 'epoch', {copy});
+                 INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (X, '-infinity'); {change}"
+            );
+            let sql = sql.replace('X', "decode(repeat('07', 32), 'hex')");
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await?;
+            let app = app_pool(&pool).await?;
+            let mut removed = 0;
+            let old = store::attachments::due(&app, ago(0)?, 10).await?;
+            let [old] = old.as_slice() else { return Err("une seule pièce échue".into()) };
+            let remove = async || {
+                removed += 1;
+                Ok::<_, RepoError>(())
+            };
+            if old.rendered.is_some() {
+                store::attachments::purge_rendered_one(&app, old, ago(0)?, remove).await?;
+            } else {
+                store::attachments::purge_one(&app, old, ago(0)?, remove).await?;
+            }
+            assert_eq!(removed, i32::from(removals > 0), "{due}, contenu gardé par : {usage}");
+            let checks = store::reply_files::due_cleanups(&app, ago(0)?).await?;
+            store::reply_files::clean_one(&app, checks.first().ok_or("vérification absente")?, async |_| {
+                removed += 1;
+                Ok::<_, RepoError>(())
+            })
+            .await?;
+            removed += i32::from(cleaned(&app, 7).await?);
+            assert_eq!(removed, removals, "fichier retiré ou effacement ({due}), contenu gardé par : {usage}");
+        }
+    }
+    Ok(())
+}
+
+/// Le brut d'un message absent du registre de réception (0095, `raw_in_use`) sert encore : un fichier joint au même
+/// contenu ne l'emporte pas en partant. Inscrit au registre puis purgé, il ne retient plus rien.
+#[tokio::test]
+async fn ac_p2_t8b_raw_outside_the_register_still_holds_its_content() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    aged(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE messages SET raw_blob_sha256 = decode(repeat('0c', 32), 'hex') WHERE body_text = 'karim-texte';
+         INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('0c', 32), 'hex'), '-infinity')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let removed = async || -> TestResult<Vec<bool>> {
+        let mut seen = Vec::new();
+        for cleanup in store::reply_files::due_cleanups(&app, ago(0)?).await? {
+            let mut deleted = false;
+            store::reply_files::clean_one(&app, &cleanup, async |_| {
+                deleted = true;
+                Ok::<_, RepoError>(())
+            })
+            .await?;
+            seen.push(deleted);
+        }
+        Ok(seen)
+    };
+    assert_eq!(removed().await?, [false], "seul le message connaît ce brut");
+    assert!(!cleaned(&app, 0x0c).await?, "l'effacement d'une autre personne non plus");
+    // Le message d'une personne effacée ne retient rien.
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql(
+        "SET LOCAL session_replication_role = replica;
+         UPDATE contacts SET erased_at = now(), display_name = NULL, notes = NULL, mosque_ref = NULL, unverified_email = NULL
+          WHERE id IN (SELECT author_contact_id FROM messages WHERE body_text = 'karim-texte')",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert!(cleaned(&app, 0x0c).await?, "message d'une personne effacée");
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql("SET LOCAL session_replication_role = replica; UPDATE contacts SET erased_at = NULL")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    sqlx::raw_sql(
+        "UPDATE inbound_emails SET raw_sha256 = decode(repeat('0c', 32), 'hex') WHERE uid = 8;
+         INSERT INTO inbound_purges (inbound_id, reason) SELECT id, 'retention' FROM inbound_emails WHERE uid = 8;
+         INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('0c', 32), 'hex'), '-infinity')",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(removed().await?, [true]);
+    Ok(())
+}
+
 /// Un brut purgé pour rétention, puis son contact effacé : l'effacement aboutit, l'empreinte reste au registre (l'email
 /// est encore reconnu si la boîte est relue) et le brut n'est pas marqué deux fois.
 #[tokio::test]
@@ -386,6 +492,73 @@ async fn ac_p2_t8b_erasure_and_retention_mark_the_same_raw() -> TestResult {
     freed?;
     swept?;
     assert!(texts(&pool, QUEUED).await?.contains(&"04".to_owned()), "son fichier part quand même");
+    Ok(())
+}
+
+/// Un même contenu arrive pendant qu'une purge le regarde : l'arrivée tient le verrou de son empreinte, sa ligne n'est pas
+/// encore validée. Chacun des quatre chemins qui suppriment attend, voit la ligne, et laisse le fichier.
+#[tokio::test]
+async fn ac_p2_t8b_purge_waits_for_a_file_being_received() -> TestResult {
+    for path in ["pièce échue", "copie échue", "fichier retiré", "effacement"] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        seed(&pool).await?;
+        sqlx::raw_sql(
+            "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, expires_at, rendered_sha256)
+               SELECT '0190a8f0-0000-7000-8000-0000000002e1', b, 'vieille.png', 'image/png', 10, 'clean', 'epoch', r
+                 FROM (VALUES (decode(repeat('07', 32), 'hex'), NULL), (sha256('autre'), decode(repeat('08', 32), 'hex'))) AS due (b, r);
+             INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES (decode(repeat('09', 32), 'hex'), '-infinity')",
+        )
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        let now = ago(0)?;
+        let mut arriving = pool.begin().await?;
+        for n in ["07", "08", "09", "0a"] {
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(('x' || encode(substr(decode(repeat($1, 32), 'hex'), 1, 8), 'hex'))::bit(64)::bigint)",
+            )
+            .bind(n)
+            .execute(&mut *arriving)
+            .await?;
+            sqlx::query(
+                "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, expires_at)
+                   VALUES ('0190a8f0-0000-7000-8000-0000000002e4', decode(repeat($1, 32), 'hex'), 'neuve.png', 'image/png', 10,
+                           'clean', now() + interval '90 days')",
+            )
+            .bind(n)
+            .execute(&mut *arriving)
+            .await?;
+        }
+        let mut removed = false;
+        let purge = async {
+            let mut remove = async || {
+                removed = true;
+                Ok::<_, RepoError>(())
+            };
+            let due = store::attachments::due(&app, now, 10).await?;
+            let copied = path == "copie échue";
+            let old = due.iter().find(|file| file.rendered.is_some() == copied).ok_or("pièce échue absente")?;
+            match path {
+                "pièce échue" => store::attachments::purge_one(&app, old, now, remove).await?,
+                "copie échue" => store::attachments::purge_rendered_one(&app, old, now, remove).await?,
+                "fichier retiré" => {
+                    let checks = store::reply_files::due_cleanups(&app, now).await?;
+                    let check = checks.first().ok_or("vérification absente")?;
+                    store::reply_files::clean_one(&app, check, async |_| remove().await).await?;
+                }
+                _ => erasure::clean_blob(&app, RawSha256::from_bytes([10; 32]), async |_| remove().await).await?,
+            }
+            TestResult::Ok(())
+        };
+        let (purged, arrived) = tokio::join!(purge, async {
+            wait_for_a_waiter(&pool).await?;
+            arriving.commit().await?;
+            TestResult::Ok(())
+        });
+        purged?;
+        assert!(!removed, "{path} : contenu supprimé sous une pièce qui arrive");
+        arrived?;
+    }
     Ok(())
 }
 

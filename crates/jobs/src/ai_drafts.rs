@@ -21,6 +21,7 @@ use ai::profile::{Hosting, Profile};
 use ai::summary::Summary;
 use ai::verify::{Blocked, HandoffReason, Outcome};
 use domain::ai_run::{Proposal, Reason, Usage};
+use domain::ai_use::AiUse;
 use domain::ports::{Clock, SecretRngError};
 use domain::response::AllowedLinks;
 use domain::source::{Source, SourceId};
@@ -150,14 +151,14 @@ impl<C: LlmClient + Sync> Drafter<C> {
         } else {
             (left.calls < draft::CALLS_MIN).then_some(Reason::Budget)
         };
-        let barred = if settings.on() { limited } else { Some(Reason::Unavailable) };
+        let barred = if settings.runs(AiUse::Drafts) { limited } else { Some(Reason::Unavailable) };
         let plan = |barred: Option<Reason>| {
             let worst = if barred.is_some() { Usage::default() } else { draft::worst(profile) };
             Plan { model: &self.model, rules_version: draft::RULES_VERSION, worst }
         };
         let Some(job) = ai_runs::claim(&mut conn, plan(barred), now).await? else {
             drop(conn);
-            if self.text_pass(clock, settings.on(), left, now).await? {
+            if self.text_pass(clock, settings, left, now).await? {
                 return Ok(1);
             }
             let mut conn = self.pool.acquire().await?;
@@ -336,8 +337,8 @@ impl<C: LlmClient + Sync> Drafter<C> {
 
 /// Fiches qui ne tiennent pas dans le sommaire que lit le modèle : la page des réglages le dit (P6-T5b2d).
 #[must_use]
-pub fn left_out(cards: &[Source]) -> usize {
-    Summary::build(&Profile::local(), draft::RULES, cards).left_out()
+pub fn left_out(profile: &Profile, cards: &[Source]) -> usize {
+    Summary::build(profile, draft::RULES, cards).left_out()
 }
 
 async fn aside<T: Send + 'static>(work: impl Future<Output = Result<T, Failed>> + Send + 'static) -> Result<T, Failed> {

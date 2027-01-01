@@ -156,6 +156,24 @@ pub enum TextKind {
     Message,
     /// La traduction de la réponse de l'agent : entière, ou rien.
     Reply,
+    /// Le résumé d'un échange.
+    Summary,
+}
+
+/// Qui parle dans un échange à résumer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Voice {
+    Contact,
+    Team,
+}
+
+/// Un message d'un échange à résumer. Pas de `Debug` : c'est du contenu.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub voice: Voice,
+    pub text: String,
+    /// La fin du message n'est pas dans `text`.
+    pub cut: bool,
 }
 
 impl TextKind {
@@ -164,11 +182,12 @@ impl TextKind {
         match self {
             Self::Message => "message",
             Self::Reply => "reply",
+            Self::Summary => "summary",
         }
     }
 
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        [Self::Message, Self::Reply].into_iter().find(|kind| kind.as_str() == raw)
+        [Self::Message, Self::Reply, Self::Summary].into_iter().find(|kind| kind.as_str() == raw)
     }
 }

@@ -576,3 +576,50 @@ fn ac_p2_t10_too_many_waiting_says_what_to_do() {
     assert!(text.contains("send_replies"), "{text}");
     assert!(text.contains("OPERATIONS §2"), "{text}");
 }
+
+/// Une réponse entre dans la boîte pendant que son envoi est coupé : le changement attend qu'elle soit écrite, puis la
+/// retient et la compte.
+#[tokio::test]
+async fn ac_p2_t10_mode_change_waits_for_a_reply_in_progress() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_B, REPLY_A, 0).await?;
+    let mut writer = pool.begin().await?;
+    // La clé étrangère prend la boîte en partage (`FOR KEY SHARE`), comme la mise en file d'une réponse.
+    sqlx::query("UPDATE conversations SET mailbox_id = $1::uuid").bind(BOX_A).execute(&mut *writer).await?;
+    let (mut conn, a, now) = (pool.acquire().await?, address("a")?, at(T0)?);
+    let change =
+        tokio::spawn(async move { send_mode::set(&mut conn, &a, SendMode::Parallel, Waiting::Hold, now).await });
+    testkit::db::wait_for_locks(&pool, 1).await?;
+    writer.commit().await?;
+    assert_eq!(change.await??.held, 1);
+    assert_eq!(reply_state(&pool, REPLY_A).await?, held());
+    Ok(())
+}
+
+/// Une réponse qui attend dans une autre boîte n'empêche pas de couper l'envoi de celle-ci.
+#[tokio::test]
+async fn ac_p2_t10_switch_ignores_replies_of_another_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_B, REPLY_B, 0).await?;
+    let mut conn = app_pool(&pool).await?.acquire().await?;
+    let change = send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Refuse, at(T0)?).await?;
+    assert_eq!(change.held, 0);
+    assert_eq!(reply_state(&pool, REPLY_B).await?, queued());
+    Ok(())
+}
+
+/// Le passage du travailleur ne retient pas une réponse déjà réservée : elle est peut-être déjà partie, son issue reste à inscrire.
+#[tokio::test]
+async fn ac_p2_t10_worker_hold_leaves_a_claimed_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(claim(&app, T0).await?.as_deref(), Some(REPLY_A));
+    parallel(&pool, BOX_A).await?;
+    send::hold(&app, &testkit::send_worker_capability(), at(T0)?).await?;
+    assert_eq!(reply_state(&pool, REPLY_A).await?, queued());
+    Ok(())
+}

@@ -484,7 +484,7 @@ async fn ac_p6_t8_handoffs_grouped_by_where_they_left() -> R {
     ] {
         room.request(at, version, from, status, said).await?;
     }
-    // Une personne effacée compte encore, mais ne prend pas la place d'un message lisible.
+    // La demande d'une personne effacée ne dit plus d'où elle vient : elle ne compte plus ici.
     room.request("2026-11-17 00:00:00+00", 2, "1.3.0.b", "open", ("À effacer", None)).await?;
     sqlx::query(
         "SELECT erase_contact(contact_id, now()) FROM conversations WHERE created_at = '2026-11-17 00:00:00+00'",
@@ -496,7 +496,7 @@ async fn ac_p6_t8_handoffs_grouped_by_where_they_left() -> R {
         room.handed().await?,
         [
             format!("1.2.0.d false 4: 2026-11-13 {cut} | 2026-11-12 Trois | 2026-11-11 Deux"),
-            "1.3.0.b false 2: 2026-11-16 Autre | 2026-11-17 ".to_owned(),
+            "1.3.0.b false 1: 2026-11-16 Autre".to_owned(),
             "1.3.0.b true 1: 2026-11-15 Reçu fiscal".to_owned(),
         ]
     );
