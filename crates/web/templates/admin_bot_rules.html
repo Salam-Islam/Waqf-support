@@ -1,6 +1,9 @@
 {#- Protections de la mise en ligne du bot (P5-T17), dans la page des réglages. #}
+<div>
 <h2 id="bot">{{ tr.msg("bot-rules-title") }}</h2>
 <p>{{ tr.msg("bot-rules-help") }}{% if !owner %} {{ tr.msg("bot-rules-owner-only") }}{% endif %}</p>
+</div>
+<div>
 {%- if let Some((hours, second, from)) = bot.next %}
 <p>{{ tr.msg("bot-rules-waiting") }} <b><time dir="ltr" data-local{% if let Some(iso) = from.iso %} datetime="{{ iso }}"{% endif %}>{{ from.at }} UTC</time></b></p>
 <ul>
@@ -29,3 +32,4 @@
 <p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
 {%- endif %}
 </form>
+</div>

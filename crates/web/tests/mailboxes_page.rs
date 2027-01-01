@@ -224,6 +224,9 @@ async fn ac_p2_t38_mailbox_added_then_put_in_use() -> R {
     // Une boîte neuve part du port chiffré dès la connexion.
     let (_, html) = get(&app, EDIT, &owner).await?;
     assert!(html.contains("<option selected>465</option>"), "{html}");
+    // P1-T27 : avant le premier champ, la page dit qu'il faudra la personne qui gère le serveur.
+    let (before, _) = html.split_once("<form class=\"reglages-form\"").ok_or("formulaire")?;
+    assert!(before.contains("le mot de passe ne se tape pas ici"), "{before}");
     // En service tout de suite : la confirmation dit ce qui manque, sans bouton ; l'envoi direct est refusé.
     let on = form(&[("enabled", "1")]);
     let (status, html) = get(&app, &query(&on), &owner).await?;
@@ -307,14 +310,14 @@ async fn ac_p2_t38_refused_mailbox_keeps_what_was_typed() -> R {
         assert!(field.contains(r#"aria-invalid="true""#), "{name} : {field}");
         assert!(name == "smtp_port" || field.contains(&format!(r#"value="{wrong}""#)), "{name} : {field}");
         assert_eq!(html.matches("aria-invalid").count(), 1, "{name}");
-        assert_eq!(html.contains("<details open>"), matches!(name, "send_user" | "authserv_id"), "{name}");
+        assert_eq!(html.contains("<details class=\"plus\" open>"), name == "send_user", "{name}");
         key(&pool).await?;
         assert_eq!(save(&app, &owner, &typed, true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
     }
     // Un seul réglage facultatif rempli : la saisie rendue ne le cache pas.
     for (name, value) in [("server_copies", "1"), ("plus_addressing", "1"), ("junk_folder", "Junk")] {
         let (_, html) = get(&app, &query(&form(&[("address", "x"), (name, value)])), &owner).await?;
-        assert!(html.contains("<details open>"), "{name} : {html}");
+        assert!(html.contains("<details class=\"plus\" open>"), "{name} : {html}");
     }
     key(&pool).await?;
     let first = form(&[("enabled", "1")]);

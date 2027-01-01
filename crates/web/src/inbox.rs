@@ -429,6 +429,17 @@ impl Nav {
         }
     }
 
+    /// Pages montrées dans la bande (P1-T26) : toutes jusqu'à trois, sinon la première seule ; les autres sont sous « Plus ».
+    pub(crate) fn front(&self) -> &[ToolLink] {
+        let shown = if self.tools.len() > 3 { 1 } else { self.tools.len() };
+        self.tools.split_at_checked(shown).unwrap_or_default().0
+    }
+
+    /// Pages rangées sous « Plus » : trois au moins, un menu plus court coûterait un clic pour rien.
+    pub(crate) fn beyond(&self) -> &[ToolLink] {
+        self.tools.split_at_checked(self.front().len()).unwrap_or_default().1
+    }
+
     /// En absence : la bande le rappelle, dès qu'elle est dépliée.
     pub(crate) fn away(&self) -> bool {
         self.availability == Some(Availability::Away)

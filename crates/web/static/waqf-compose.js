@@ -68,6 +68,15 @@
     const area = field();
     if (button && area && Object.hasOwn(actions, button.dataset.format)) actions[button.dataset.format](area);
   });
+  // Ctrl Entrée (Cmd Entrée sur Mac) dans le champ : même chemin qu'un clic sur « Envoyer » ou « Ajouter la note » (annulation,
+  // fichier en route, collègue qui écrit). Une touche tenue n'envoie qu'une fois (P1-T26).
+  document.addEventListener("keydown", (event) => {
+    const area = event.target;
+    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
+    if (event.defaultPrevented || !(area instanceof HTMLTextAreaElement) || !area.matches("#reply-body, #note-body")) return;
+    event.preventDefault();
+    if (!event.repeat) area.form?.requestSubmit();
+  });
   // Ctrl B (Cmd B sur Mac) dans le champ : gras. La touche est lue aussi par sa position (clavier arabe).
   document.addEventListener("keydown", (event) => {
     const key = (event.key || "").toLowerCase();
@@ -293,12 +302,14 @@
       const body = ctx.request?.body;
       const sent = typeof body?.get === "function" ? body.get("body") : null;
       store.set(keyOf("sent"), typeof sent === "string" ? sent : area.value);
-      store.set(keyOf("draft"), "");
+      // Écrit à la suite pendant l'envoi (Ctrl Entrée laisse le curseur dans le champ) : gardé, c'est le texte suivant.
+      const next = typeof sent === "string" && area.value.startsWith(sent) ? area.value.slice(sent.length).trimStart() : "";
+      store.set(keyOf("draft"), next);
       base = {};
       store.set(keyOf("base"), "");
       setOthers([]);
       tellFiles([]);
-      area.value = "";
+      area.value = next;
       refreshing = "sent";
       // Les actions de macro sont parties avec la réponse : la file sous le champ est vidée.
       store.set(keyOf("sent-actions"), store.get(keyOf("actions")) ?? "");
@@ -843,6 +854,9 @@
         mark();
       } else if ((event.key === "Enter" || event.key === "Tab") && !(event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) {
         choose(chosen);
+      } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        // Ctrl Entrée range la note : la liste ouverte finit d'abord le nom, sinon le collègue ne serait pas prévenu (P1-T26).
+        return choose(chosen);
       } else if (event.key === "Escape") {
         close();
         event.stopPropagation();

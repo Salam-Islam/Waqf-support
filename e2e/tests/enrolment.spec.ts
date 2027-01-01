@@ -2038,6 +2038,54 @@ test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t26_ctrl_enter_sends_once_and_can_be_undone", async ({ browser }, info) => {
+  // Ctrl Entrée dans le champ : même envoi que le bouton, annulable. Entrée seule va à la ligne, une touche tenue n'envoie rien
+  // de plus, et le même geste range une note interne sans rien envoyer.
+  const number = replyableConversation("Envoi au clavier");
+  const count = (where: string) => sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                                        WHERE c.number = ${number} AND ${where}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const reply = tab.getByLabel("Répondre au contact");
+  await reply.fill("Bonjour,");
+  await reply.press("Enter");
+  await reply.pressSequentially("on regarde.");
+  await expect(reply).toHaveValue("Bonjour,\non regarde.");
+  await reply.evaluate((area) => area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, repeat: true, bubbles: true, cancelable: true })));
+  expect(await count("m.kind = 'public_reply'")).toBe("0");
+  // Ce qui est tapé avant la réponse du serveur n'est pas perdu : c'est le texte suivant.
+  await tab.route(/\/reply$/, async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  await reply.press("Control+Enter");
+  await reply.pressSequentially("Ensuite");
+  const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
+  await expect(cancel).toBeVisible();
+  await expect(reply).toHaveValue("Ensuite");
+  expect(await count("m.kind = 'public_reply'")).toBe("1");
+  await cancel.click();
+  await expect(reply).toHaveValue("Bonjour,\non regarde.\n\nEnsuite");
+  await expect.poll(() => sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id
+                                JOIN conversations c ON c.id = m.conversation_id
+                                WHERE c.number = ${number} AND o.cancelled_at IS NOT NULL`)).toBe("1");
+  await tab.locator("#onglet-note").click();
+  await tab.locator("#note-body").fill("Vu avec le bureau.");
+  await tab.locator("#note-body").press("Meta+Enter");
+  await expect(tab.locator("#main").getByText("Vu avec le bureau.").first()).toBeVisible();
+  await expect(tab.locator("#note-body")).toHaveValue("");
+  expect(await count("m.kind = 'public_reply'")).toBe("1");
+  // Un geste replié dans un panneau fermé (fenêtre étroite) s'atteint par la palette, qui ouvre les deux.
+  await tab.setViewportSize({ width: 1100, height: 800 });
+  await tab.locator("#fiche").evaluate((panel: HTMLDetailsElement) => (panel.open = false));
+  await tab.keyboard.press("Control+k");
+  await tab.locator("#palette-input").fill("Gérer cette");
+  await tab.keyboard.press("Enter");
+  await expect(tab.locator("#gerer-personne")).toBeFocused();
+  await expect(tab.locator("#gerer a").last()).toBeVisible();
+  await context.close();
+});
+
 test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browser }, info) => {
   // Après l'envoi, le champ est vide ; « Annuler l'envoi » remet le texte annulé dans le champ (il était perdu).
   const number = replyableConversation("Envoi puis annulation");
@@ -6181,6 +6229,8 @@ test("ac_p4_t1f_help_center_editor_with_keyboard_e2e", async ({ browser }, info)
     };
     const { keyboard } = tab;
     await tab.goto("/inbox");
+    // Page rangée sous « Plus » (P1-T26) : ouverte au clavier, comme le menu.
+    await tab.locator(".rail-autres > summary").press("Enter");
     await tab.locator('#volet a[href="/kb"]').press("Enter");
     await tab.waitForURL("**/kb");
     await accessible("liste");
@@ -7027,18 +7077,23 @@ test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
     const w = words[language];
     await tab.goto("/inbox?view=mine");
     await openRailMenu(tab);
+    // Page moins courante : sous « Plus » sur un grand écran, déjà dans le menu d'un téléphone (P1-T26).
+    const others = tab.locator(".rail-autres > summary");
+    if (await others.isVisible()) await others.click();
     await tab.locator(".rail-pages").getByRole("link", { name: w.nav }).click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await expect(tab.locator('.rail-lien[href="/reports"]')).toHaveAttribute("aria-current", "true");
     await expect(tab.locator("#weeks ~ .tableau thead th")).toHaveCount(5);
     // La dernière semaine est la première colonne, en vue même sur un téléphone.
-    const latest = tab.locator("#weeks ~ .tableau tbody tr").nth(12).locator("td").first();
+    const fold = (id: string) => tab.locator(`details.plus:has(#${id})`);
+    await fold("weeks-detail").locator("> summary").click();
+    const latest = fold("weeks-detail").locator(".tableau tbody tr").nth(4).locator("td").first();
     await expect(latest).toHaveText(w.delay);
     const box = (await latest.boundingBox())!;
     expect(box.x >= 0 && box.x + box.width <= width, `${language} ${width} : dernière semaine en vue`).toBe(true);
     // 3 formulaires du site sur 40 demandes : ni leur nombre, ni le voisin qui le trahirait.
-    await expect(tab.locator("#channels ~ .tableau tbody tr").last().locator("td").first()).toHaveText(w.few);
-    await expect(tab.locator("#agents ~ .tableau tbody").first().locator("tr")).toHaveCount(4);
+    await expect(tab.locator("#channels ~ .tableau tbody tr").last().locator("td .visually-hidden").first()).toHaveText(w.few);
+    await expect(fold("agents").locator(".tableau tbody").first().locator("tr")).toHaveCount(4);
     await tab.locator(".segments").getByRole("link", { name: w.long }).click();
     await expect(tab.locator("#weeks ~ .tableau thead th")).toHaveCount(14);
     await expect(tab.locator(".segments [aria-current]")).toHaveText(w.long);
@@ -7046,6 +7101,7 @@ test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
     const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${language} ${colorScheme} ${width} : ${v.id} (${v.nodes.length})`)).toEqual([]);
     const downloading = tab.waitForEvent("download");
+    await fold("channels").locator("> summary").click();
     await tab.locator('a[href="/reports/csv?table=channels&weeks=13"]').click();
     const file = await downloading;
     expect(file.suggestedFilename()).toMatch(/^waqf-channels-13-\d{4}-\d\d-\d\d\.csv$/);
@@ -7083,6 +7139,8 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await tab.goto("/inbox?view=mine");
     await openRailMenu(tab);
     await tab.locator("#reglages").click();
+    // Un réglage rare est sous un repli nommé (P1-T27).
+    await tab.locator('#reglages-liste details:has(a[href="/admin/settings#reply_cancel_secs"]) > summary').click();
     await tab.locator('#reglages-liste a[href="/admin/settings#reply_cancel_secs"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await sound("page");
@@ -7098,6 +7156,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     // La page dit déjà « enregistrés » : c'est la version qui montre que ce second envoi est revenu.
     const version = tab.locator('input[name="reminders_version"]');
     const seen = Number(await version.inputValue());
+    // Rappels et pauses sont sous un repli qui dit ce qui est en place (P1-T27).
+    const unfold = (field: string) => tab.locator(`details:has(input[name="${field}"]) > summary`).click();
+    await unfold("sla_soon_hours");
     await review.fill(secs % 2 ? "90" : "");
     await soon.focus();
     await tab.keyboard.press("ControlOrMeta+a");
@@ -7113,6 +7174,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     // P2-T40a : les durées de pause aussi ; vidée, une durée n'est plus proposée.
     const [last, pauses] = [tab.locator('input[name="pause_5_hours"]'), tab.locator('input[name="pauses_version"]')];
     const before = Number(await pauses.inputValue());
+    await unfold("pause_5_hours");
     await last.fill(secs % 2 ? "336" : "");
     await tab.keyboard.press("Enter");
     await expect(pauses).toHaveValue(String(before + 1));
@@ -7939,6 +8001,7 @@ test("ac_p2_t8b_export_screen_e2e", async ({ browser }, info) => {
     const w = words[language];
     if (width > 390) {
       await tab.goto(`/c/${number}`);
+      await tab.locator("#gerer-personne").click();
       await tab.getByRole("link", { name: w.link }).click();
     } else await tab.goto(`/c/${number}/export`);
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
@@ -8165,6 +8228,7 @@ test("ac_p2_t8b_erase_screen_e2e", async ({ browser }, info) => {
     const w = words[language];
     if (width > 390) {
       await tab.goto(`/c/${number}`);
+      await tab.locator("#gerer-personne").click();
       await tab.getByRole("link", { name: w.link }).click();
     } else await tab.goto(`/c/${number}/erase`);
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();

@@ -15,6 +15,9 @@
 <div role="option" id="palette-view-{{ name }}" aria-selected="false" data-run="go" data-href="/inbox?view={{ name }}"><span class="palette-label">{{ tr.msg(label) }}</span></div>
 {%- endfor %}
 <div role="option" id="palette-view-search" aria-selected="false" data-run="go" data-href="/search"><span class="palette-label">{{ tr.msg("go-search") }}</span><kbd class="touche" dir="ltr">/</kbd></div>
+{%- for (href, label, _) in nav.tools %}
+<div role="option" id="palette-page-{{ loop.index }}" aria-selected="false" data-run="go" data-href="{{ href }}"><span class="palette-label">{{ tr.msg(label) }}</span></div>
+{%- endfor %}
 </div>
 </div>
 <p id="palette-status" class="palette-status" role="status" data-empty='{{ tr.msg("palette-empty") }}'></p>

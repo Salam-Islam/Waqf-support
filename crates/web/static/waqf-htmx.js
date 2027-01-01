@@ -270,7 +270,7 @@
     const says = (name) => ctx.response.headers?.get(name);
     const reread = Boolean(says("HX-Location"));
     if (!form || !(reread || says("HX-Redirect") || says("HX-Refresh"))) return;
-    const mine = { form, reread, inFiche: form.closest("#fiche") !== null };
+    const mine = { form, reread, inFiche: form.closest("#fiche") !== null, sent: ctx.request?.body?.get?.("body") };
     accepted = mine;
     if (!reread) window.setTimeout(() => accepted === mine && (accepted = null), LEAVING_MS);
   });
@@ -278,7 +278,7 @@
     // La relecture part de `body` (htmx.ajax) : c'est sa cible, `#main`, qui dit qu'il s'agit d'elle.
     const target = event.detail?.ctx?.target;
     if (!(target instanceof Element) || target.id !== "main" || !accepted || event.detail.ctx.live) return;
-    const { form, inFiche } = accepted;
+    const { form, inFiche, sent } = accepted;
     accepted = null;
     syncAll();
     const zone = form.getAttribute("hx-target");
@@ -293,7 +293,7 @@
     // Note ajoutée ou réponse envoyée (P1-T20) : le fil est ramené en bas, où elle paraît (avec « Annuler l'envoi »).
     if (form.isConnected && form.matches(".note-form, form.reply")) {
       const area = form.querySelector("textarea");
-      if (area && form.matches(".note-form")) area.value = "";
+      if (area && form.matches(".note-form")) area.value = typeof sent === "string" && area.value.startsWith(sent) ? area.value.slice(sent.length).trimStart() : "";
       const thread = document.getElementById("fil");
       if (thread) thread.scrollTop = thread.scrollHeight;
     }
@@ -306,7 +306,7 @@
         onward.focus();
         return;
       }
-      const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
+      const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || !focused.checkVisibility();
       // Réponse envoyée : le focus revient dans son champ, prêt pour la suite, sauf si l'agent est allé ailleurs.
       const reply = form.isConnected && form.matches("form.reply") ? form.querySelector("textarea") : null;
       if (reply && (lost || form.contains(focused))) {

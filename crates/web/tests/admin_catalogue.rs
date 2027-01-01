@@ -119,7 +119,7 @@ async fn ac_p2_t33_catalogue_screen_needs_right_and_edits() -> R<()> {
     assert_eq!(get(&app, PAGE, &agent).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(post(&app, PAGE, &agent, ITEM).await?.0, StatusCode::NOT_FOUND);
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(2)).await?;
-    assert!(get(&app, "/admin/settings", &admin).await?.1.contains(r#"href="/admin/catalogue""#));
+    assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/catalogue""#));
     assert_eq!(post(&app, PAGE, &admin, ITEM).await?, (StatusCode::OK, PAGE.to_owned()));
     let shown = get(&app, PAGE, &admin).await?.1;
     for title in ["Produits", "Plateformes", "Thèmes"] {

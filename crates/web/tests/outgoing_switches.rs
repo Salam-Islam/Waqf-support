@@ -272,7 +272,10 @@ async fn ac_p2_t37_page_tells_what_leaves_and_what_is_missing() -> R {
     let html = get(&app, PAGE, &owner).await?.2;
     assert!(html.contains("Aucun email en attente."), "{html}");
     assert!(html.contains("aide@example.org") && !html.contains("complete@example.org"), "{html}");
-    assert!(html.contains("authserv_id") && html.contains("sent_folder"), "{html}");
+    assert!(
+        html.contains("Serveur qui vérifie les expéditeurs") && html.contains("Dossier des emails envoyés"),
+        "{html}"
+    );
     sqlx::query(
         "WITH k AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               c AS (INSERT INTO conversations (subject, contact_id, mailbox_id, channel, status, status_since)
@@ -324,5 +327,21 @@ async fn ac_p2_t37_page_closes_only_what_would_send_more() -> R {
         let values: Vec<_> = inputs.filter_map(|input| input.split(r#"value=""#).nth(1)?.split('"').next()).collect();
         assert_eq!(values.join(" "), closed, "{start:?} {lock:?} : {html}");
     }
+    Ok(())
+}
+
+/// P1-T27 : l'accueil des réglages dit qu'aucun accusé ne part seulement si une boîte en service n'en envoie pas.
+#[tokio::test]
+async fn ac_p1_t27_home_tells_when_no_receipt_leaves() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (app, _) = app(&pool, on(Sending::RepliesAndAcks, false), None, ORIGIN)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let silent = "Aucun accusé de réception ne part";
+    mailbox(&pool, "complete@example.org", true).await?;
+    let html = get(&app, "/admin", &owner).await?.2;
+    assert!(!html.contains(silent), "{html}");
+    assert!(html.contains("Les réponses de l&#39;équipe et un accusé de réception"), "{html}");
+    mailbox(&pool, "aide@example.org", false).await?;
+    assert!(get(&app, "/admin", &owner).await?.2.contains(silent));
     Ok(())
 }

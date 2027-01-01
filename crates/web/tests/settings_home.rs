@@ -189,7 +189,7 @@ async fn ac_p2_t36_home_follows_the_rights() -> R {
     // Une seule entrée marquée dans la navigation, ici comme sur une page de réglage.
     for page in [HOME, "/admin/tags", "/admin/settings", "/admin/routing", "/admin/audit"] {
         let (_, html) = get(&app, page, &admin, "fr").await?;
-        let rail = html.split_once(r#"class="rail""#).ok_or("bande")?.1.split("</details>").next().ok_or("fin")?;
+        let rail = html.split_once(r#"class="rail""#).ok_or("bande")?.1.split("profile-menu").next().ok_or("fin")?;
         assert_eq!(rail.matches("aria-current").count(), 1, "{page}");
         let marked =
             if page == HOME { r#"href="/admin" aria-current="page""# } else { r#"href="/admin" aria-current="true""# };
@@ -225,7 +225,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("#signature", "Aucune"),
         ("#auto_close_hours", "jamais"),
         ("#reply_cancel_secs", "10 secondes"),
-        ("#auto_resolve_hours", "168 heures"),
+        ("#auto_resolve_hours", "7 jours"),
         ("/admin/team", "1 personne"),
         ("/admin/tags", "0 en service"),
         ("/admin/emails", "Aucun"),
@@ -260,7 +260,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("#nom-outil", "Aide &#60;Exemple&#62;"),
         ("#repartition", "Coupée"),
         ("#signature", "2 langues"),
-        ("#auto_close_hours", "720 heures"),
+        ("#auto_close_hours", "30 jours"),
         ("#raw_days", "90 jours"),
         ("/admin/team", "2 personnes"),
         ("/admin/tags", "2 en service"),
@@ -411,5 +411,139 @@ fn ac_p2_t51_version_parsed_strictly() -> R {
         assert!(Version::parse(wrong).is_err(), "{wrong}");
     }
     assert!(Version::parse("123456.2.3").is_ok(), "six chiffres au plus par partie");
+    Ok(())
+}
+
+/// P1-T27 : un réglage rare est rangé sous un repli qui dit ce qu'il contient ; ce qui protège un compte ou des données n'y est
+/// jamais. Une recherche montre tout.
+#[tokio::test]
+async fn ac_p1_t27_seldom_settings_folded_under_a_name() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = get(&app, HOME, &owner, "fr").await?;
+    let list = html.split_once(r#"id="reglages-liste""#).ok_or("liste absente")?.1;
+    let folds: Vec<_> = list.split("<details").skip(1).filter_map(|part| part.split("</details>").next()).collect();
+    assert_eq!(folds.len(), 5, "{list}");
+    let folded = folds.concat();
+    assert!(!folded.contains(" open"), "{folded}");
+    for name in ["Logo, couleur, fuseau horaire", "Rappels de relecture"] {
+        assert!(folded.contains(name), "{name}");
+    }
+    let hidden = |place: &str| folded.contains(&format!(r#"href="{place}""#));
+    for seldom in ["/admin/organisation#logo", "/admin/settings#pauses", "/admin/settings#bot_report_days"] {
+        assert!(hidden(seldom), "{seldom}");
+    }
+    for shown in [
+        "/admin/team",
+        "/admin/role-rights",
+        "/admin/sessions",
+        "/admin/audit",
+        "/admin/sending",
+        "/admin/mailboxes",
+        "/admin/updates",
+        "/admin/links",
+        "/admin/ai",
+        "/admin/gaps",
+        "/admin/settings#bot",
+        "/admin/settings#raw_days",
+        "/admin/settings#received_file_days",
+        "/admin/settings#bot_list_email_months",
+        "/admin/organisation#confidentialite",
+    ] {
+        assert!(!hidden(shown) && list.contains(shown), "{shown}");
+    }
+    let (_, html) = get(&app, &format!("{HOME}?q=logo"), &owner, "fr").await?;
+    let list = html.split_once(r#"id="reglages-liste""#).ok_or("liste absente")?.1;
+    assert!(list.contains("/admin/organisation#logo") && !list.contains("<details"), "{list}");
+    Ok(())
+}
+
+/// P1-T27 : un réglage dans un état anormal est redit en haut de la page, avec son lien, et marqué à sa place.
+#[tokio::test]
+async fn ac_p1_t27_abnormal_state_said_first() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let first = |html: &str| -> R<String> {
+        let top = html.split_once(r#"class="a-regarder""#).ok_or("bloc absent")?.1;
+        Ok(top.split("</section>").next().ok_or("fin")?.to_owned())
+    };
+    let (_, html) = get(&app, HOME, &owner, "fr").await?;
+    let top = first(&html)?;
+    // Un seul propriétaire, et aucune boîte en service.
+    assert!(top.contains(r#"href="/admin/team""#), "{top}");
+    assert!(top.contains(r#"href="/admin/mailboxes""#) && top.contains("0 en service"), "{top}");
+    assert!(!top.contains("/admin/tags"), "une étiquette absente est normale : {top}");
+    let list = html.split_once(r#"id="reglages-liste""#).ok_or("liste absente")?.1;
+    assert!(list.contains(r#"class="badge-alerte prudence">0 en service"#), "{list}");
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('aide@example.org', 'example.org', 'imap.example.org', 993, 'smtp.example.org', 465, 'mailbox-aide')",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, HOME, &owner, "fr").await?;
+    assert!(!first(&html)?.contains("/admin/mailboxes"), "{html}");
+    // L'envoi est éteint au départ : rien ne partirait.
+    assert!(first(&html)?.contains(r#"href="/admin/sending""#), "{html}");
+    // Pour qui n'a pas le droit d'ouvrir la page, rien n'est dit.
+    account(&pool, "agent", 2).await?;
+    grant(&pool, "tag_catalog").await?;
+    let agent = format!("__Host-sid={}", BASE64URL_NOPAD.encode(&[2; 32]));
+    assert!(!get(&app, HOME, &agent, "fr").await?.1.contains("a-regarder"));
+    Ok(())
+}
+
+/// P1-T27 : sur la page des délais, chaque bouton dit ce qu'il enregistre, dans les trois langues ; aucun n'est en double.
+#[tokio::test]
+async fn ac_p1_t27_each_save_button_says_what_it_saves() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    for (lang, bare) in [("fr", "Enregistrer"), ("en", "Save"), ("ar", "حفظ")] {
+        let (_, html) = get(&app, "/admin/settings", &owner, lang).await?;
+        let main = html.split_once("<main").ok_or("page")?.1;
+        let mut names: Vec<_> = main
+            .split("<button class=\"button-neutral\">")
+            .skip(1)
+            .filter_map(|b| b.split_once("</button>"))
+            .map(|(name, _)| name.trim())
+            .collect();
+        let count = names.len();
+        assert!(count >= 8 && !names.contains(&bare), "{lang} : {names:?}");
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count, "{lang} : {names:?}");
+    }
+    Ok(())
+}
+
+/// P1-T27 : rappels, pauses et signature sont sous un repli qui dit ce qui est en place ; ce qui ferme, supprime ou
+/// protège le bot n'y est jamais.
+#[tokio::test]
+async fn ac_p1_t27_seldom_sections_say_their_value_when_folded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = get(&app, "/admin/settings", &owner, "fr").await?;
+    let folds: Vec<_> = html
+        .split("<details class=\"plus\">")
+        .skip(1)
+        .filter_map(|f| f.split_once("</details>"))
+        .map(|f| f.0)
+        .collect();
+    let [reminders, pauses, signature] = folds.as_slice() else { return Err(format!("{} replis", folds.len()).into()) };
+    for (fold, said, field) in [
+        (reminders, "4 heures avant", "article_review_days"),
+        (pauses, "1 heure · 4 heures · 1 jour", "pause_5_hours"),
+        (signature, "Aucune", "signature_fr"),
+    ] {
+        let (summary, inside) = fold.split_once("</summary>").ok_or("repli")?;
+        assert!(summary.contains(said) && inside.contains(field), "{said} : {summary}");
+        for name in ["auto_close_hours", "raw_days", "anonymise_on", "bot_lockout_on"] {
+            assert!(!fold.contains(name), "{name}");
+        }
+    }
     Ok(())
 }

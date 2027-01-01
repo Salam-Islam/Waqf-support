@@ -570,6 +570,12 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 **[x] P1-T22v** : deuxième essai complet du 31 déc. 2026 (lot 1) : recharger la page en écrivant remettait un texte plus ancien, dit « écrit ailleurs » : la page ne reconnaissait que son dernier enregistrement, pas le précédent dont la réponse s'était perdue. Test : `ac_p1_t22_reload_while_writing_keeps_the_last_text_e2e`.
 **[x] P1-T22w** : deuxième essai du 31 déc. 2026 (lot 2) : le trajet du visiteur dans le bot était le plus court chemin vers le dernier bloc, donc faux dès que plusieurs boutons y mènent, et « Signaler ce texte… » visait un bloc jamais lu. Les sorties prises, déjà envoyées par la page, sont gardées avec la demande (`bot_path`, sans migration) ; une demande d'avant dit « Chemin suivi non connu ». Tests : AC-INBOX-18.
 
+**[~] P1-T27 — Réglages et administration plus simples** (ajoutée le 31 déc. 2026, demande du propriétaire : montrer le nécessaire, ranger le reste, une vraie touche humaine). Principes et sources : `docs/DESIGN.md`, « Pages de réglages ».
+**[x] P1-T27a** : page « Réglages » : ce qui demande qu'on le regarde en haut, les sujets sur deux colonnes, le rare sous un repli nommé. Tests : AC-ADMIN-4-3.
+**[x] P1-T27b** : « Délais et conservation » et « Association et confidentialité » : l'explication d'un côté, le réglage de l'autre ; le repli d'une boîte mail dit ce qu'il contient.
+**[x] P1-T27c** : chiffres de l'équipe sur un écran, le détail sous des replis nommés ; un bulletin commence par la langue de l'écran. Tests : AC-REPORT-3, AC-REPORT-8, AC-BULLETIN-3.
+**[ ] P1-T27d** : page « IA » et boîtes mail, même disposition, après la fusion de P6-T12.
+
 **[x] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
 **[x] P1-T23a** : bulles du contact et de l'équipe de part et d'autre, email d'origine à un clic à côté de la bulle, citations et marques d'image nettoyées à l'affichage. Tests : AC-INBOX-13.
 **[x] P1-T23b** : échanges précédents de la même personne dans le même fil, au-dessus de la demande, un par clic ; mêmes limites que l'historique (P1-T15) : rien pour une adresse non confirmée. Dans l'aperçu de la liste, une image porte son nom sans `[image: …]`. Tests : AC-INBOX-14.
@@ -579,6 +585,8 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 **[x] P1-T23e** : « ••• » ouvre l'original à la place de la bulle, entier dans la zone de lecture (il s'ouvrait dessous, hors de l'écran) ; une longue adresse dans une cellule ou une ligne de code n'élargit plus l'email, coupé à droite. Tests : AC-INBOX-13, AC-INBOX-16.
 
 **[x] P1-T24 — Demandes d'un collègue absent, et suite d'une demande fermée** (ajoutée le 31 déc. 2026, issues 56 point 4 et 60 point 3) : l'absence d'un collègue se voit dans la liste, sur la demande et dans « Passer à » ; filtre « Un collègue absent » et ligne en tête de liste ; la suite d'une demande fermée revient à qui la suivait, au choix de l'organisation. Aucune demande ne change de main toute seule. Tests : AC-COLLAB-7, AC-INBOX-19.
+
+**[x] P1-T26 — L'écran des demandes : le nécessaire visible, le rare replié** (ajoutée le 31 déc. 2026, demande du propriétaire) : a) éléments communs (choix d'un menu en lien, repli `details.plus`, `select.calme`, alerte de prudence) ; b) Ctrl Entrée envoie, annulation gardée ; c) en-tête, liste, panneau, champ et filtres allégés ; d) pages rares sous « Plus ». Chaque choix vient d'une source citée dans la PR. Tests : AC-INBOX-22.
 
 ---
 

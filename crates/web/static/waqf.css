@@ -255,6 +255,15 @@ bdi { overflow-wrap: anywhere; }
 .rail :is(.rail-vues, .rail-pages) { display: flex; flex-direction: column; gap: 2px; }
 .rail-pages { margin-block-start: var(--u1); border-block-start: 1px solid var(--nuit-2); padding-block-start: var(--u2); }
 .rail-lien { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; min-block-size: 52px; padding: var(--u1) 2px; border-radius: var(--angle-ligne); line-height: 1.25; text-align: center; list-style: none; cursor: pointer; }
+/* « Plus » (P1-T26) : le menu s'ouvre à côté de la bande ; il porte la marque de la page ouverte. */
+.rail-autres { position: relative; }
+.rail-autres > summary::-webkit-details-marker { display: none; }
+.rail-autres:is([open], :has([aria-current])) > summary { background: var(--nuit-2); color: var(--sur-nuit); }
+.rail-autres > ul { position: absolute; z-index: var(--z-flotte); inset-block-start: 0; inset-inline-start: calc(100% + var(--u2)); min-inline-size: 12rem; padding: 5px; border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); box-shadow: var(--ombre); color: var(--encre); font-size: var(--t-13); }
+.rail-autres > ul .rail-lien { flex-direction: row; justify-content: flex-start; gap: 10px; min-block-size: var(--bouton); padding: 0 10px; border-radius: var(--angle); text-align: start; }
+.rail-autres > ul .rail-lien .icon { inline-size: 1rem; block-size: 1rem; color: var(--encre-2); }
+.rail-autres > ul .rail-lien:is(:hover, [aria-current]) { background: var(--lettre); color: var(--encre); }
+.rail .rail-autres > ul a:focus-visible { outline-color: var(--action); }
 #rail-menu { display: none; border: 0; background: none; color: inherit; font: inherit; }
 #rail-plus { display: contents; color: inherit; }
 #rail-plus > * { position: relative; }
@@ -280,7 +289,7 @@ bdi { overflow-wrap: anywhere; }
 .profile-choices .profile-nom { color: var(--encre); font-size: var(--t-14); font-weight: var(--gras-titre); }
 .liste { position: relative; display: flex; flex-direction: column; box-sizing: border-box; inline-size: var(--liste); min-block-size: 0; border-inline-end: 1px solid var(--trait-doux); background: var(--lettre); color: var(--encre); }
 .liste-tete { position: relative; z-index: 1; display: flex; align-items: center; gap: 2px; flex: none; min-block-size: 60px; padding-inline: var(--u5) var(--u2); }
-.liste-tete h2 { flex: 1; min-inline-size: 0; overflow: hidden; font-size: var(--t-20); font-weight: var(--gras-titre); white-space: nowrap; text-overflow: ellipsis; }
+.liste-tete h2 { flex: 1; min-inline-size: 0; overflow: hidden; font-size: var(--t-20); font-weight: var(--gras-titre); line-height: 1.7; white-space: nowrap; text-overflow: ellipsis; }
 .liste-tete .icon-button { display: flex; align-items: center; inline-size: var(--bouton); block-size: var(--bouton); border-radius: var(--angle); color: var(--encre-2); list-style: none; cursor: pointer; }
 .liste-tete .icon-button::-webkit-details-marker { display: none; }
 .liste-tete .icon-button:hover, .tri[open] > .icon-button { background: var(--trait-doux); color: var(--encre); }
@@ -289,7 +298,12 @@ bdi { overflow-wrap: anywhere; }
 :is(.autres-vues, .tri-plus) a:hover { background: var(--lettre); }
 .autres-vues a[aria-current] { background: var(--action-fond); color: var(--action-fort); font-weight: var(--gras-nom); }
 .tri-corps > :is(.list-filter, .tri-plus) { margin-block-start: var(--u2); padding: var(--u2) 0 0; border-block-start: 1px solid var(--trait-doux); }
-.tri-corps .list-filter { padding-inline: var(--u2); }
+.tri-corps .list-filter { padding-inline: var(--u2); gap: var(--u1); }
+.tri-corps .list-filter :is(select, label) { font-size: var(--t-13); }
+.tri-corps .list-filter select { padding-inline: var(--u1); }
+/* Le tri a des libellés longs : sa ligne entière, sous son nom (P1-T26). */
+.tri-corps .list-filter p:has(> #sort-filter) { flex-wrap: wrap; gap: 0; }
+.tri-corps .list-filter #sort-filter { flex-basis: 100%; margin-block-end: var(--u1); }
 .tri-corps select { min-inline-size: 0; inline-size: 100%; }
 .liste-onglets ul { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 var(--u3) 10px; }
 .liste-onglets a { display: inline-flex; align-items: center; gap: 5px; min-block-size: 30px; padding: 0 var(--u2); border-radius: var(--angle); color: var(--encre-2); white-space: nowrap; }
@@ -319,7 +333,10 @@ bdi { overflow-wrap: anywhere; }
 .volet .filter-chips { padding: var(--u1) var(--u1) var(--u3); }
 .conversation { position: relative; display: flex; gap: 11px; padding: 10px var(--u3); border-radius: var(--angle-ligne); }
 .conversation:hover { background: color-mix(in srgb, var(--encre) 6%, var(--lettre)); }
-.conversation[aria-current="true"] { background: var(--papier); box-shadow: inset 0 0 0 1.5px var(--action); }
+/* Demande ouverte : un fond et un nom de la couleur d'action ; le cadre reste au clavier (P1-T26). */
+.conversation[aria-current="true"] { background: var(--action-fond); }
+.conversation[aria-current="true"] .conv-name { color: var(--action-fort); }
+.conversation[aria-current="true"] :is(.conv-head time, .preview) { color: var(--encre-2); }
 .pastille { flex: none; display: grid; place-items: center; inline-size: 36px; block-size: 36px; border-radius: 50%; background: var(--trait-doux); color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-titre); }
 .conv-body { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 2px; }
 .conv-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--u2); }
@@ -378,6 +395,13 @@ bdi { overflow-wrap: anywhere; }
   }
   #rail-plus :is(a, summary, button):focus-visible { outline-color: var(--action); }
   #rail-plus .rail-pages { margin: 0; padding: 0; border: 0; }
+  /* Déjà dans un menu : « Plus » y est à plat ; un navigateur qui ne sait pas l'ouvrir d'ici (avant 2025) garde son bouton. */
+  @supports selector(::details-content) {
+    #rail-plus .rail-pages .rail-autres > summary.rail-lien { display: none; }
+    .rail-autres::details-content { display: contents; content-visibility: visible; }
+  }
+  .rail-autres > ul { position: static; padding: 0; border: 0; box-shadow: none; font-size: inherit; }
+  .rail-autres > ul .rail-lien .icon { color: inherit; }
   #rail-plus .rail-pied { gap: 2px; margin: var(--u1) 0 0; border-block-start: 1px solid var(--trait-doux); padding-block-start: var(--u1); }
   #rail-plus :is(.rail-lien, .rail-clavier > .icon-button, .profile-menu > summary) { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--u3); box-sizing: border-box; inline-size: 100%; min-block-size: 44px; padding: 0 var(--u2); border-radius: var(--angle); color: var(--encre); font-size: inherit; font-weight: var(--gras-texte); text-align: start; }
   #rail-plus .icon { margin: 0; inline-size: 20px; block-size: 20px; stroke-width: 1.3; }
@@ -434,11 +458,14 @@ bdi { overflow-wrap: anywhere; }
 .conv-contact { font-weight: var(--gras-titre); }
 .conv-number { color: var(--encre-3); font-weight: var(--gras-texte); font-variant-numeric: tabular-nums; }
 .badge-alerte { display: inline-flex; padding: 2px var(--u2); border-radius: var(--angle-signe); background: var(--alerte-fond); color: var(--alerte); font-size: var(--t-12); font-weight: var(--gras-nom); }
+/* À vérifier, sans danger immédiat : le rouge reste à l'urgent, au refus et au danger. */
+.badge-alerte.prudence { background: var(--prudence-fond); color: var(--prudence); }
 .statut { color: var(--encre-2); }
 .statut .pri { color: var(--alerte); font-weight: var(--gras-nom); }
 .conv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-inline-start: auto; }
 .conv-actions form { margin: 0; }
 .conv-actions .btn-2 { margin-inline-start: var(--u1); }
+.conv-actions .btn-3 { padding-inline: var(--u2); }
 .conv-actions .btn-2 .icon { color: var(--fait); }
 #triage-status { margin: var(--u1) 0 0; font-size: var(--t-13); }
 #triage-status:empty { display: none; }
@@ -457,6 +484,20 @@ bdi { overflow-wrap: anywhere; }
 .menu-choix button { inline-size: 100%; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre); font-size: var(--t-13); font-weight: var(--gras-texte); text-align: start; }
 .menu-choix .menu-fin { margin-block-start: var(--u1); }
 .menu-choix button:hover { background: var(--lettre); }
+/* Dans un menu, un lien a l'allure d'un choix ; le geste risqué vient en dernier, après un trait (P1-T26). */
+.menu-choix a { display: flex; align-items: center; box-sizing: border-box; min-block-size: var(--bouton); padding: 0 10px; border-radius: var(--angle); color: var(--encre); font-size: var(--t-13); text-decoration: none; }
+.menu-choix a:hover { background: var(--lettre); }
+.menu-choix .risque { margin-block-start: 5px; border-block-start: 1px solid var(--trait-doux); padding-block-start: 5px; }
+/* Ce qui sert à peu de monde, rangé sous une ligne nommée (P1-T26) : un chevron, pas de cadre ; un seul niveau. */
+.plus > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--u2); min-block-size: var(--bouton); padding: 0; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); list-style: none; cursor: pointer; }
+.plus > summary::-webkit-details-marker { display: none; }
+.plus > summary:hover { color: var(--encre); }
+.plus > summary > .icon { transition: transform var(--vite) var(--courbe); }
+.plus[open] > summary > .icon { transform: rotate(180deg); }
+/* Liste de choix au repos (P1-T26) : la valeur se lit comme du texte, le cadre vient au survol et au clavier. Son libellé reste. */
+select.calme { border-color: transparent; background-color: transparent; }
+select.calme:hover { border-color: var(--trait); }
+select.calme:focus-visible { border-color: var(--action); background-color: var(--papier); }
 .thread { display: flex; flex-direction: column; gap: var(--u4); }
 .thread-note, .day, .change, .changes { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
 /* Jours et événements au milieu : ils ne parlent pour personne (P1-T23). */
@@ -704,11 +745,15 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .reply-actions .reply-action-remove:hover { color: var(--text); }
 .reply-bar { position: sticky; inset-block-end: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: var(--u1) 10px 10px; border-radius: 0 0 var(--angle-bloc) var(--angle-bloc); background: var(--papier); }
 .reply-bar p { margin: 0; }
-.reply-tools { display: flex; flex: none; gap: 0.125rem; }
+.reply-tools { display: flex; flex: none; gap: 0.125rem; margin-inline-start: var(--u3); }
+/* Champ vide et sans curseur : la mise en forme et le délai d'annulation attendent, à leur place ; Tab et la souris les montrent
+   (P1-T26). */
+:is(.reply-tools, .reply-preview, .gestes small) { transition: opacity var(--vite) var(--courbe); }
+@media (hover: hover) { .composer:not(:focus-within, :hover):has(#reply-body:placeholder-shown) :is(.reply-tools, .reply-preview, .gestes small:not(.reply-parallel)) { opacity: 0; } }
 .reply-tools span { font-weight: 600; }
 .reply-bar #reply-status { flex: 1; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
-.reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; padding-inline: 6px; }
+.reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; padding-inline: 6px; color: var(--encre-2); font-size: var(--t-13); }
 /* Fichiers joints : celui qui part, puis chaque refus avec son nom, sur leur propre ligne (jamais masqués). */
 .reply-attach-status { order: -1; flex-basis: 100%; color: var(--encre-2); font-size: var(--t-13); overflow-wrap: anywhere; }
 .reply-attach-status:empty { position: absolute; }
@@ -751,12 +796,11 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
   .reply-bar { position: static; }
   .fiche[open] { position: fixed; inset: 0; z-index: var(--z-flotte); inline-size: auto; }
   .fiche[open] > summary { position: fixed; }
-  .conv-actions { margin-inline: -10px 0; }
-  .conv-actions .btn-3 .icon { display: none; }
+  .conv-actions { margin-inline: calc(-1 * var(--u2)) 0; }
   /* Un menu prend la largeur des gestes : il ne sort pas de l'écran. */
   .conv-actions { position: relative; }
   .conv-actions .menu { position: static; }
-  .conv-actions .menu-choix { inset-inline: 10px 0; }
+  .conv-actions .menu-choix { inset-inline: var(--u2) 0; }
   /* Panneau ouvert par-dessus tout : « Enregistré » ou le refus se lisent au bas de l'écran. */
   .flux:has(+ .fiche[open]) #triage-status:not(:empty) { position: fixed; inset-block-end: 0; inset-inline: 0; z-index: calc(var(--z-flotte) + 1); padding: var(--u3) var(--u4); border-block-start: 1px solid var(--trait); background: var(--papier); }
 }
@@ -979,8 +1023,16 @@ main > .warnings { margin-block: 0.75rem; }
 .chip::after { content: "×"; margin-inline-start: 0.125rem; color: var(--muted); }
 .chip:hover { border-color: var(--field); }
 .chip-kind { color: var(--muted); }
-.tag-list { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; padding: 0; list-style: none; inline-size: 100%; }
-.tag-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.tag-list { display: flex; flex-wrap: wrap; gap: var(--u1); margin: 0; padding: 0; list-style: none; inline-size: 100%; }
+.tag-list li { display: inline-flex; align-items: center; max-inline-size: 100%; min-block-size: 28px; padding-inline-start: var(--u2); border-radius: var(--angle-signe); background: var(--trait-doux); }
+.tag-list li:not(:has(form)) { padding-inline-end: var(--u2); }
+.tag-list .icon-button { inline-size: 28px; block-size: 28px; border-radius: var(--angle-signe); }
+.tag-list .icon-button .icon { inline-size: 12px; block-size: 12px; }
+#gerer a[href$="/erase"] { color: var(--alerte); }
+/* « Ajouter » vient avec une étiquette choisie, comme « Enregistrer » (P1-T26). */
+.tag-add:has(select:invalid) button { display: none; }
+.facts select.calme { padding-inline: 0; }
+.facts select.calme:is(:hover, :focus-visible) { padding-inline: var(--u2) 0; margin-inline-start: calc(-1 * var(--u2)); inline-size: calc(100% + var(--u2)); }
 .tag-list form { flex-direction: row; inline-size: auto; }
 .facts .tag-add button { align-self: flex-start; }
 a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13); }
@@ -1093,7 +1145,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .recherche .colonnes { display: flex; gap: var(--u9); align-items: flex-start; margin-block-start: 22px; }
 .recherche .col { flex: 1; min-inline-size: 0; }
 .recherche .resultats { flex: 1.5; }
-.recherche .grp { display: flex; gap: var(--u2); margin: 0; font-size: var(--t-13); font-weight: var(--gras-nom); padding-block: 14px 5px; border-block-end: 1px solid var(--trait); }
+.recherche .grp { display: flex; gap: var(--u2); margin: 0; font-size: var(--t-13); font-weight: var(--gras-nom); padding-block: 14px 5px; border-block-end: 1px solid var(--trait-doux); }
 .recherche .grp b { font-weight: inherit; }
 .recherche .grp span { margin-inline-start: auto; font-weight: var(--gras-texte); color: var(--encre-3); }
 .res-liste { list-style: none; margin: 0; padding: 0; }
@@ -1626,3 +1678,48 @@ main > .droits-revue { max-inline-size: var(--texte); }
 }
 /* Page très agrandie ou fenêtre très basse : rien ne reste collé, sinon il ne reste presque plus de place pour le tableau. */
 @media (max-height: 20rem) { .droits thead th, .droits-barre { position: static; } }
+/* Page « Réglages » (P1-T27) : ce qui demande qu'on le regarde, puis les sujets sur deux colonnes. Toute la ligne s'ouvre. */
+.a-regarder { box-sizing: border-box; margin-block-end: var(--u6); padding: var(--u3) var(--u4); border-inline-start: 3px solid var(--prudence-trait); background: var(--prudence-fond); }
+.a-regarder h2 { margin: 0 0 var(--u1); color: var(--prudence); }
+.a-regarder ul { margin: 0; padding: 0; list-style: none; }
+.a-regarder li { padding-block: 2px; font-size: var(--t-13); }
+.a-regarder a { display: inline-block; padding-block: 3px; margin-inline-end: var(--u2); color: var(--encre); font-weight: var(--gras-nom); }
+.entrees-cherche + #reglages-liste > .sujets { margin-block-start: var(--u5); }
+.sujets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); gap: var(--u6) var(--u12); margin-block-end: var(--u6); }
+.sujets h2 { margin: 0; padding-block-end: var(--u2); border-block-end: 1px solid var(--trait); }
+.sujets .cles { margin: 0; }
+.sujets .cles li { position: relative; flex-wrap: nowrap; align-items: baseline; padding-block: 9px; border-block-end-color: var(--trait-doux); }
+.sujets .cles :is(a, span) { flex: 1 1 60%; color: var(--encre); text-decoration: none; }
+.sujets .cles a::after { content: ""; position: absolute; inset: 0; }
+.sujets .cles li:has(a):hover { background: var(--cote); }
+.sujets .cles li:hover a { color: var(--action); text-decoration: underline; }
+.sujets .cles bdi { flex: 0 1 auto; color: var(--encre-2); font-size: var(--t-13); text-align: end; overflow-wrap: anywhere; }
+.sujets .cles .badge-alerte { color: var(--prudence); font-size: var(--t-12); }
+.sujets .plus > summary { padding-block: 5px; }
+/* Un réglage par bloc (P1-T27) : son nom et ce qu'il fait d'un côté, ce qu'on règle de l'autre ; un nombre se lit en face de son nom. */
+.reglage-bloc { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); gap: var(--u2) var(--u12); padding-block-start: var(--u5); border-block-start: 1px solid var(--trait-doux); }
+.seule > main > .reglage-bloc + .reglage-bloc { margin-block-start: var(--u6); }
+.reglage-bloc > div > :first-child { margin-block-start: 0; }
+.reglage-bloc .hint { font-size: var(--t-13); }
+.reglage-bloc .reglages-form > label:has(> input[type="number"]) { display: flex; align-items: center; justify-content: space-between; gap: var(--u4); }
+.reglage-bloc .reglages-form > label > input[type="number"] { flex: none; inline-size: 6.5rem; margin: 0; }
+.reglage-bloc .reglages-form > label > select { display: block; margin-block-start: var(--u1); }
+@media (max-width: 59.9375rem) { .reglage-bloc { grid-template-columns: minmax(0, 1fr); } }
+.reglage-bloc .reglages-form > label:first-of-type { margin-block-start: 0; }
+.reglages-form .plus { max-inline-size: 34rem; }
+.reglages-form fieldset { margin: 0; padding: 0; border: 0; }
+.reglages-form legend { padding: 0; font-weight: var(--gras-nom); }
+/* Un repli d'un seul tableau : son titre est le nom du repli (P1-T27). */
+.plus > summary > h2 { margin: 0; color: inherit; font: inherit; }
+.seule > main > .plus { border-block-start: 1px solid var(--trait-doux); padding-block: var(--u1); }
+.seule > main > .plus > section + section { margin-block-start: var(--u5); }
+.seule > main > :not(.plus) + .plus { margin-block-start: var(--u6); }
+.a-regarder .hint { color: var(--encre-2); }
+/* Une ligne par nombre : son nom reste près de lui. Le texte d'une case reste à côté d'elle quand il passe à la ligne. */
+.reglage-bloc .reglages-form > :is(label, .hint) { max-inline-size: 34rem; }
+.reglages-form label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; align-items: flex-start; gap: var(--u2); }
+.reglages-form label > input:is([type="checkbox"], [type="radio"]) { flex: none; }
+.reglages-form > .plus { margin-block: var(--u4); }
+.sommaire ul { display: flex; flex-wrap: wrap; gap: 0 var(--u5); margin: 0 0 var(--u6); padding: 0; list-style: none; font-size: var(--t-13); }
+.sommaire a { display: inline-block; padding-block: 6px; }
+@media (max-width: 47.9375rem) { .plus > summary { min-block-size: 44px; } .sujets .cles li { padding-block: var(--u3); } }

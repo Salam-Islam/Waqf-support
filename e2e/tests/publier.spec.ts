@@ -383,6 +383,8 @@ test("ac_p2_t42_settings_file_e2e", async ({ page, context }, info) => {
   const kept = "SELECT tool_name, sla_soon_hours, sent_file_days FROM service_settings;";
   const before = sql(kept);
   await page.goto("/admin");
+  // P1-T27 : rarement ouvert, donc sous un repli qui le nomme.
+  await page.getByText("copie des réglages").click();
   await page.getByRole("link", { name: "Fichier des réglages" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Fichier des réglages" })).toBeVisible();
   await expect(page.locator("#revue-cle")).toBeHidden();

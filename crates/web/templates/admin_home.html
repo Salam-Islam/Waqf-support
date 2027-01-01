@@ -1,5 +1,9 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("rail-settings") }} · {% endblock %}
+{% macro row(item) %}
+<li>{% if let Some(href) = item.href %}<a href="{{ href }}">{{ item.label }}</a>{% else %}<span>{{ item.label }}</span>{% endif %}{% if !item.state.is_empty() %}
+<bdi{% if item.watch %} class="badge-alerte prudence"{% endif %}>{{ item.state }}</bdi>{% endif %}</li>
+{% endmacro %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -7,8 +11,18 @@
 <p>{{ tr.msg("hub-intro") }}</p>
 </div>
 </header>
+{%- if owner_warning.is_some() || !watch.is_empty() %}
+<section class="a-regarder" aria-labelledby="a-regarder">
+<h2 id="a-regarder">{{ tr.msg("hub-watch") }}</h2>
+<ul role="list">
 {%- if let Some(warning) = owner_warning %}
-<div class="warnings"><p>{{ tr.msg(warning) }} <a href="/admin/team">{{ tr.msg("rail-team") }}</a></p></div>
+<li><a href="/admin/team">{{ tr.msg("rail-team") }}</a> <span>{{ tr.msg(warning) }}</span></li>
+{%- endif %}
+{%- for (href, label, state) in &watch %}
+<li>{% if let Some(href) = href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span>{{ label }}</span>{% endif %} <bdi>{{ state }}</bdi></li>
+{%- endfor %}
+</ul>
+</section>
 {%- endif %}
 <form class="entrees-cherche" role="search" method="get" action="/admin" hx-get="/admin" hx-trigger="input delay:250ms, submit" hx-target="#reglages-liste" hx-select="#reglages-liste" hx-swap="outerMorph" hx-sync="this:replace">
 <label>{{ tr.msg("hub-search") }}
@@ -21,15 +35,24 @@
 {%- if too_long %}
 <p role="alert" class="form-error">{{ tr.msg("search-too-long") }}</p>
 {%- endif %}
+<div class="sujets">
 {%- for topic in topics %}
+<section>
 <h2>{{ topic.title }}</h2>
 <ul class="cles" role="list">
-{%- for item in topic.items %}
-<li>{% if let Some(href) = item.href %}<a href="{{ href }}">{{ item.label }}</a>{% else %}<span>{{ item.label }}</span>{% endif %}{% if !item.state.is_empty() %}
-<bdi>{{ item.state }}</bdi>{% endif %}</li>
-{%- endfor %}
+{%- for item in topic.items %}{% call row(item) %}{% endcall %}{% endfor %}
 </ul>
+{%- if let Some((name, rare)) = topic.more %}
+<details class="plus">
+<summary>{{ name }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+<ul class="cles" role="list">
+{%- for item in rare %}{% call row(item) %}{% endcall %}{% endfor %}
+</ul>
+</details>
+{%- endif %}
+</section>
 {%- endfor %}
+</div>
 </div>
 <p id="version" class="hint">
 {%- match version %}

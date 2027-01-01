@@ -84,8 +84,7 @@
       if (element.closest(".composer[hidden]")) document.getElementById("fait-rester")?.click();
       const panel = element.closest('[role="tabpanel"][hidden]');
       if (panel) document.getElementById(panel.getAttribute("aria-labelledby"))?.click();
-      const folded = element.closest("details");
-      if (folded) folded.open = true;
+      for (let folded = element.closest("details"); folded; folded = folded.parentElement?.closest("details")) folded.open = true;
       const hidden = element.closest("form[hidden]");
       if (hidden) hidden.hidden = false;
     }

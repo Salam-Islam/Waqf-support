@@ -2,7 +2,7 @@
 <h2 id="shortcuts-help-title">{{ tr.msg("shortcuts-open") }}</h2>
 <dl>
 {%- for (key, label) in shortcuts %}
-<dt><kbd dir="ltr">{{ key }}</kbd></dt>
+<dt><kbd dir="ltr">{% if *key == "Ctrl Enter" %}Ctrl {{ tr.msg("key-enter") }}{% else %}{{ key }}{% endif %}</kbd></dt>
 <dd>{{ tr.msg(label) }}</dd>
 {%- endfor %}
 </dl>
