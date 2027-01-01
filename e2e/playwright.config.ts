@@ -19,6 +19,7 @@ const desktop = {
 // Deux runners en CI (P2-T22o) : WAQF_E2E_PART vaut 1 ou 2 ; sans elle, tout tourne, comme en local.
 // Dans « chromium », la part 2 prend les tests de `second`, la part 1 tous les autres : un test nouveau est donc toujours dans
 // l'une des deux. Les tests `ac_p0_` (premier compte, connexion) ouvrent la session des suivants : ils tournent dans les deux.
+// Un test `ac_p2_` ne peut donc pas s'appuyer sur ce qu'un test `ac_p1_t1…` a laissé, même s'il le suit dans le fichier.
 // Un autre projet tourne dans la part 1 s'il est dans `firstPart`, sinon dans la part 2.
 const part = process.env.WAQF_E2E_PART ?? "";
 if (!["", "1", "2"].includes(part)) throw new Error(`WAQF_E2E_PART : 1 ou 2, reçu « ${part} »`);
@@ -31,8 +32,12 @@ const split = (projects: Project[]): Project[] => {
   return kept.map((p) => ({
     ...p,
     ...(p.name !== "chromium" ? {} : part === "1" ? { grepInvert: second } : { grep: [second, /\bac_p0_/] }),
-    // « modifier » n'attend « formulaire » que s'ils partagent la même base.
-    dependencies: p.dependencies?.filter((d) => names.includes(d)),
+    // « modifier » n'attend « formulaire » que s'ils partagent la même base. Toute autre attente coupée par le partage est une erreur.
+    dependencies: p.dependencies?.filter((d) => {
+      if (names.includes(d)) return true;
+      if (p.name === "modifier" && d === "formulaire") return false;
+      throw new Error(`« ${p.name} » attend « ${d} », qui est dans l'autre part : voir firstPart`);
+    }),
   }));
 };
 

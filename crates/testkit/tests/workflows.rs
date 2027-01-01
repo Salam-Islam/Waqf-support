@@ -797,8 +797,11 @@ fn ac_p2_t22o_tests_split_without_losing_any() -> TestResult {
         let job = job(&ci, name).ok_or(format!("job {name} absent"))?;
         let matrix = "\n    strategy:\n      fail-fast: false\n      matrix:\n        part: [1, 2]\n";
         assert!(job.contains(matrix), "{name} : deux parts, chacune va au bout");
+        assert!(!job.contains("exclude:") && !job.contains("include:"), "{name} : aucune part retirée");
         assert!(!job.contains("continue-on-error"), "{name} : aucun échec toléré");
     }
+    let publish = job(&ci, "publish").ok_or("job publish absent")?;
+    assert!(publish.contains("\n    needs: [check, gitleaks, kani, e2e, image]\n"), "publish attend toutes les parts");
     let check = job(&ci, "check").ok_or("job check absent")?;
     assert!(check.contains("\n      - if: matrix.part == 1\n        run: just clippy\n"), "clippy dans la part 1");
 
