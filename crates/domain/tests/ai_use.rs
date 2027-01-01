@@ -33,6 +33,7 @@ fn ac_p6_t12_unknown_choice_is_off_unknown_use_skipped() -> Result<(), UsesError
     let uses = read(&["later:off", "drafts:off"])?;
     assert_eq!(uses, AiUses::default().with(AiUse::Drafts, UseModel::Off));
     assert_eq!(read(&["later:off", "drafts:cloud"])?, uses);
+    assert_eq!(read(&["drafts:off", "drafts:server"])?, AiUses::default());
     for line in ["drafts", ""] {
         assert_eq!(read(&[line]), Err(UsesError), "{line}");
     }
@@ -49,4 +50,12 @@ fn ac_p6_t12_use_runs_only_with_the_ai_on() -> Result<(), SettingError> {
         assert_eq!(set.uses(), uses);
     }
     Ok(())
+}
+
+/// Le formulaire ne porte que des nombres : chaque choix a le sien, chaque fonction son champ.
+#[test]
+fn ac_p6_t12_choices_have_their_own_numbers() {
+    assert_eq!(UseModel::ALL.map(UseModel::number), [0, 1]);
+    assert_eq!([0, 1, 2].map(UseModel::from_number), [Some(UseModel::Off), Some(UseModel::Server), None]);
+    assert_eq!(AiUse::ALL.map(AiUse::setting), ["ai_use_drafts", "ai_use_translate", "ai_use_summary"]);
 }
