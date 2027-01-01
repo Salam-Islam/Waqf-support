@@ -1034,6 +1034,53 @@ async fn ac_p5_t3_discarded_text_survives_reshaped_block() -> R {
     Ok(())
 }
 
+/// Un bouton retiré au milieu, puis retour : un seul changement écarté, pas un par bouton suivant. Un libellé réécrit en même
+/// temps garde sa marque au rang du bouton en ligne : le bouton remis, la faute bloque encore, suite déjà gardée ou non.
+#[tokio::test]
+async fn ac_p5_t18_removed_button_leaves_one_mark() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let tap = |t: &&str| -> R<Button> {
+        Ok(Button { label: testkit::bot::label(&[fr()?], t)?, next: Some(BlockId::new(4)?) })
+    };
+    let menu = |labels: &[&str]| -> R<Vec<GraphOp>> {
+        let buttons = labels.iter().map(tap).collect::<R<_>>()?;
+        let kind = BlockKind::Buttons { text: testkit::bot::message(&[fr()?], "Quel souci ?")?, buttons };
+        Ok(vec![GraphOp::SetBlock { id: BlockId::new(2)?, kind }])
+    };
+    let mut n = 100;
+    let mut act = async |gestures: Vec<GraphOp>| -> R<u32> {
+        for gesture in gestures {
+            let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+            bot::apply(&mut conn, &editor()?, op(n)?, revision, gesture, now()?).await?;
+            n += 1;
+        }
+        n += 1;
+        Ok(n - 1)
+    };
+    let marked = async || -> R<Vec<(String, Option<i16>)>> {
+        Ok(sqlx::query_as("SELECT change, button FROM bot_discarded ORDER BY id").fetch_all(&pool).await?)
+    };
+    let (links, said) = (("links".to_owned(), None), |rank| ("text".to_owned(), Some(rank)));
+    let mut first = menu(&["Compte", "Horaires", "Son", "Autre"])?;
+    first.insert(0, GraphOp::RemoveBlock { id: BlockId::new(3)? });
+    assert_eq!(publish(&pool, act(first).await?).await, Ok(3));
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Son", "Autre"])?).await?).await, Ok(4));
+    assert_eq!(rollback(&pool, 10, 3).await, Ok(5));
+    assert_eq!(marked().await?, std::slice::from_ref(&links));
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Horaires", "Son", "Autre"])?).await?).await, Ok(6));
+
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Son", "Fautif"])?).await?).await, Ok(7));
+    assert_eq!(rollback(&pool, 11, 6).await, Ok(8));
+    assert_eq!(marked().await?, [links, said(3)]);
+    confirm(&pool, mark_of(&pool, "links").await?).await?;
+    let back = act(menu(&["Compte", "Horaires", "Son", "Fautif"])?).await?;
+    assert_eq!(publish(&pool, back).await, Err(BotStoreError::Discarded));
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Horaires", "Son", "Autre"])?).await?).await, Ok(9));
+    Ok(())
+}
+
 /// Un bloc passé dans un sous-parcours garde son numéro, mais plus rien ne dit ce qui change en lui : sa marque attend une
 /// décision, qu'il soit écarté pour son texte ou pour avoir été ajouté.
 #[tokio::test]

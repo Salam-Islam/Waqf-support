@@ -37,9 +37,15 @@ pub enum GraphOpError {
     /// Recopié, un texte de ce bloc ou le nom de sa réponse ne tient plus : le raccourcir d'abord.
     #[error("un texte du bloc {0:?} ne tient plus une fois recopié")]
     CopyText(BlockId),
-    /// Copie sans place dans ce parcours : Début, fin d'un autre sous-parcours, appel dans un sous-parcours.
+    /// Bloc sans place ici : un Début recopié, ou un bloc que l'on ne peut pas ranger dans un sous-parcours.
     #[error("bloc sans place dans ce parcours")]
     Misplaced,
+    /// Fin copiée hors de son sous-parcours.
+    #[error("fin copiée hors de son sous-parcours")]
+    EndElsewhere,
+    /// Appel copié dans un sous-parcours : un seul niveau d'appel.
+    #[error("appel copié dans un sous-parcours")]
+    CallInSub,
     /// Collés sur une sortie reliée, ces blocs finissent la marche : ce qui suivait resterait sans chemin.
     #[error("la suite de cette sortie n'aurait plus de chemin")]
     Ends,
@@ -426,11 +432,11 @@ fn copy_blocks(
     };
     let sub = matches!(into.kind, FlowKind::Sub { .. });
     let blocks: Vec<&Block> = source.blocks.iter().filter(|b| ids.contains(&b.id)).collect();
-    let fits = |block: &&Block| match &block.kind {
-        BlockKind::Start { .. } => false,
+    let misfit = |block: &&Block| match &block.kind {
+        BlockKind::Start { .. } => Some(GraphOpError::Misplaced),
         // Une fin désigne sa sortie par son rang : ailleurs, ce serait une autre sortie.
-        BlockKind::SubEnd { .. } => into.id == source.id,
-        BlockKind::GoTo { .. } => !sub,
+        BlockKind::SubEnd { .. } => (into.id != source.id).then_some(GraphOpError::EndElsewhere),
+        BlockKind::GoTo { .. } => sub.then_some(GraphOpError::CallInSub),
         BlockKind::Message { .. }
         | BlockKind::Buttons { .. }
         | BlockKind::Answer(_)
@@ -441,10 +447,10 @@ fn copy_blocks(
         | BlockKind::Video { .. }
         | BlockKind::Image { .. }
         | BlockKind::Article { .. }
-        | BlockKind::List { .. } => true,
+        | BlockKind::List { .. } => None,
     };
-    if !blocks.iter().all(fits) {
-        return Err(GraphOpError::Misplaced);
+    if let Some(error) = blocks.iter().find_map(misfit) {
+        return Err(error);
     }
     let mut new = BTreeMap::new();
     for block in &blocks {

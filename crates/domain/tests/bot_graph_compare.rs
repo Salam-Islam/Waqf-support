@@ -3,7 +3,7 @@
 use domain::bot::graph::Filing;
 use domain::bot::graph::{
     AnswerKind, AnswerName, Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphChange,
-    GraphDraft, GraphOp, Skip, TextOf, Trigger, compare,
+    GraphDraft, GraphOp, Skip, TextOf, Trigger, became, compare,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId};
@@ -457,5 +457,58 @@ proptest! {
             };
             prop_assert!(known, "{change:?}");
         }
+    }
+}
+
+/// Un bloc Boutons par libellé, chacun vers l'équipe, à la place du bloc 2.
+#[cfg(test)]
+fn menu(labels: &[&str]) -> Graph {
+    let mut all = flows();
+    let buttons = labels.iter().map(|said| Button { label: label(said), next: Some(b(4)) }).collect();
+    *kind_of(&mut all, 2) = BlockKind::Buttons { text: text("Que voulez-vous ?"), buttons };
+    Graph::new(all).unwrap()
+}
+
+/// Un bouton retiré ou ajouté au milieu ne fait pas passer les suivants pour changés ; un libellé vraiment réécrit garde
+/// son écart, au rang qu'il a dans le premier graphe.
+#[test]
+fn ac_p5_t18_removed_button_is_one_change() {
+    let said = |rank| GraphChange::Text { block: b(2), at: TextOf::Button(rank), locale: fr() };
+    let links = GraphChange::Links(b(2));
+    let (all, less) = (menu(&["Compte", "Horaires", "Son", "Autre"]), menu(&["Compte", "Son", "Autre"]));
+    assert_eq!(compare(&all, &less), [links]);
+    assert_eq!(compare(&less, &all), [links]);
+    assert_eq!(compare(&all, &menu(&["Compte", "Son", "Reste"])), [links, said(3)]);
+    assert_eq!(compare(&less, &menu(&["Compte", "Neuf", "Audio", "Autre"])), [links, said(1)]);
+    // Autant de boutons : rang par rang.
+    assert_eq!(compare(&less, &menu(&["Son", "Compte", "Autre"])), [said(0), said(1)]);
+}
+
+#[test]
+fn ac_p5_t18_each_button_is_found_again() {
+    let buttons = |letters: &str| -> Vec<Button> {
+        letters.chars().map(|letter| Button { label: label(&letter.to_string()), next: Some(b(3)) }).collect()
+    };
+    for (old, new, wanted) in [
+        ("ab", "xy", vec![0, 1]),
+        ("ab", "xab", vec![1, 2]),
+        ("ab", "axb", vec![0, 2]),
+        // Un bloc d'une autre sorte n'a pas de bouton.
+        ("ab", "", vec![0, 1]),
+        ("abc", "bc", vec![2, 0, 1]),
+        ("abc", "ac", vec![0, 3, 1]),
+        ("abc", "xy", vec![0, 1, 4]),
+        ("aqb", "azwb", vec![0, 1, 3]),
+        ("abcz", "acy", vec![0, 4, 1, 2]),
+        // Deux du même nom : le premier reste le premier.
+        ("aab", "ab", vec![0, 3, 1]),
+        // Déplacé : on garde ce qui en retrouve le plus.
+        ("ab", "bax", vec![3, 0]),
+        ("abc", "cxab", vec![2, 3, 6]),
+        ("ab", "baa", vec![3, 0]),
+        ("axb", "bayz", vec![4, 5, 0]),
+        ("aa", "bac", vec![0, 1]),
+    ] {
+        assert_eq!(became(&buttons(old), &buttons(new)), wanted, "{old} > {new}");
     }
 }

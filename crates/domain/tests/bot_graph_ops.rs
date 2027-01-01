@@ -809,12 +809,12 @@ fn ac_p5_t7_copy_refused_where_it_has_no_place() {
     let draft = draft.decide(GraphOp::NewFlow { name: name("Autre"), kind }).unwrap().0;
     let copy = |id, at| draft.decide(copy_of(&[id], at)).map(|_| ());
     // Une fin désigne une sortie de son sous-parcours : ailleurs, le même rang en serait une autre.
-    assert_eq!(copy(8, Some((b(9), 0))), Err(GraphOpError::Misplaced));
-    assert_eq!(copy(8, Some((b(5), 0))), Err(GraphOpError::Misplaced));
+    assert_eq!(copy(8, Some((b(9), 0))), Err(GraphOpError::EndElsewhere));
+    assert_eq!(copy(8, Some((b(5), 0))), Err(GraphOpError::EndElsewhere));
     assert_eq!(copy(8, None), Ok(()));
     assert_eq!(copy(8, Some((b(7), 0))), Err(GraphOpError::Ends));
     // Un seul niveau d'appel.
-    assert_eq!(copy(4, Some((b(7), 0))), Err(GraphOpError::Misplaced));
+    assert_eq!(copy(4, Some((b(7), 0))), Err(GraphOpError::CallInSub));
     assert_eq!(copy(4, Some((b(5), 0))), Ok(()));
     // Un parcours n'a qu'un Début.
     assert_eq!(copy(1, None), Err(GraphOpError::Misplaced));

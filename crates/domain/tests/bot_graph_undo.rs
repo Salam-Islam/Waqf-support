@@ -168,3 +168,32 @@ fn ac_p5_t3_undo_links_keeps_texts() {
     list.push(list[1].clone());
     assert_eq!(back(&edit(list)), Some(GraphOp::SetBlock { id: id(2), kind: buttons("Aide") }));
 }
+
+/// Un bouton retiré devant : annuler le libellé d'un suivant touche ce bouton-là, pas celui qui a pris son rang, et
+/// laisse le bouton retiré ; annuler la suite remet tout le bloc.
+#[test]
+fn ac_p5_t18_undo_finds_the_button_again() {
+    let menu = |labels: &[&str]| {
+        let said = |t: &&str| Texts::new(vec![(Locale::parse("fr").unwrap(), label(t))]).unwrap();
+        let buttons = labels.iter().map(|t| Button { label: said(t), next: Some(id(4)) }).collect();
+        BlockKind::Buttons { text: message("Un choix ?"), buttons }
+    };
+    let set = |draft: &GraphDraft, kind| draft.decide(GraphOp::SetBlock { id: id(2), kind }).unwrap().0;
+    let live = set(&live(), menu(&["Compte", "Horaires", "Son", "Autre"]));
+    let draft = set(&live, menu(&["Compte", "Audio", "Autre"]));
+    // Deux libellés ont disparu, un est venu : le premier des deux est tenu pour réécrit, l'autre pour retiré.
+    let changes = compare(live.graph(), draft.graph());
+    let text =
+        |rank| GraphChange::Text { block: id(2), at: TextOf::Button(rank), locale: Locale::parse("fr").unwrap() };
+    assert_eq!(changes, [GraphChange::Links(id(2)), text(1)]);
+    let back = |draft: &GraphDraft, change| undo(live.graph(), draft.graph(), change);
+    let kind = menu(&["Compte", "Horaires", "Autre"]);
+    assert_eq!(back(&draft, text(1)), Some(GraphOp::SetBlock { id: id(2), kind }));
+    let draft = set(&live, menu(&["Horaires", "Son", "Reste"]));
+    let kind = menu(&["Horaires", "Son", "Autre"]);
+    assert_eq!(back(&draft, text(3)), Some(GraphOp::SetBlock { id: id(2), kind }));
+    // Le bouton retiré n'a plus de libellé à reprendre.
+    assert_eq!(back(&draft, text(0)), None);
+    let whole = GraphOp::SetBlock { id: id(2), kind: menu(&["Compte", "Horaires", "Son", "Autre"]) };
+    assert_eq!(back(&draft, GraphChange::Links(id(2))), Some(whole));
+}

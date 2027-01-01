@@ -718,7 +718,10 @@ async fn ac_p5_t18_pending_page_tells_what_visitors_see() -> R {
             let (_, html) = get(site, "/bot", &cookie, "fr").await?;
             assert!(html.contains(said), "{state} : {html}");
             let (_, live) = get(site, "/bot?version=live", &cookie, "fr").await?;
-            assert!(live.contains("Les visiteurs ne la voient pas encore"), "{state} : {live}");
+            let (said, other) =
+                ("Les visiteurs ne la voient pas encore", "Le bot est arrêté et n’est pas ouvert sur le site");
+            let (said, other) = if state == "running" { (said, other) } else { (other, said) };
+            assert!(live.contains(said) && !live.contains(other), "{state} : {live}");
         }
     }
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;

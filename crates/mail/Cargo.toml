@@ -17,7 +17,7 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["all
 rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 tokio = { version = "1.54.1", default-features = false, features = ["net", "time", "io-util", "rt", "sync"] }
-# Analyse MIME (ADR 0015, P1-T3b) : jeux de caractères complets (Windows-1256, ISO-8859-6) ; les versions suivantes ont moins de 7 jours.
+# Analyse MIME (ADR 0015, P1-T3b) : jeux de caractères complets (Windows-1256, ISO-8859-6) ; version exacte, à relire avant chaque mise à jour : elle lit des emails hostiles.
 mail-parser = { version = "=1.1.2", features = ["full_encoding"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
 # Port `InboundMailSource`, types de la relève, `SecretName` et limites.
