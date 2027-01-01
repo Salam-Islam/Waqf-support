@@ -32,6 +32,7 @@ use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
 use crate::session::Signed;
+use crate::triage::spoken_pause;
 use crate::{AppState, admin_bot_rules, assets, i18n, no_store, render, with_nav};
 
 const EVERYDAY: &[Field; 10] = &Everyday::FIELDS;
@@ -149,6 +150,10 @@ struct SettingsPage<'a> {
     review: Vec<Input>,
     /// La personne peut changer les réglages sensibles (D20) : fermeture, suppression, protections du bot.
     owner: bool,
+    /// Rappels, pauses, signature : ce qui est en place, dit sur le repli (P1-T27).
+    folded: [String; 3],
+    /// Une saisie refusée se lit : les replis restent ouverts.
+    unfolded: bool,
 }
 
 /// Une ligne de la page de confirmation.
@@ -335,7 +340,17 @@ pub(crate) async fn show(
         })
         .collect();
     let owner = can_change_sensitive_settings(principal).is_ok();
+    let signed_in = signatures.iter().filter(|sign| !sign.value.trim().is_empty()).count();
+    let unfolded = notice.is_some_and(Notice::is_error);
     let mut res = with_nav(state, headers, principal, "/admin/settings", |tr, csrf_token, nav| {
+        let soon = REMINDERS.iter().zip(set.reminders.values()).next();
+        let soon = soon.map(|(field, value)| spoken(&tr, field, value)).unwrap_or_default();
+        let offered: Vec<_> = set.pauses.choices().into_iter().map(|pause| spoken_pause(&tr, pause)).collect();
+        let folded = [
+            tr.with("settings-reminders-now", soon),
+            offered.join(" · "),
+            tr.with("hub-languages", u32::try_from(signed_in).unwrap_or_default()),
+        ];
         render(&SettingsPage {
             tr,
             nav,
@@ -360,6 +375,8 @@ pub(crate) async fn show(
             bot,
             review,
             owner,
+            folded,
+            unfolded,
         })
     })
     .await;

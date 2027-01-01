@@ -7085,13 +7085,15 @@ test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
     await expect(tab.locator('.rail-lien[href="/reports"]')).toHaveAttribute("aria-current", "true");
     await expect(tab.locator("#weeks ~ .tableau thead th")).toHaveCount(5);
     // La dernière semaine est la première colonne, en vue même sur un téléphone.
-    const latest = tab.locator("#weeks ~ .tableau tbody tr").nth(12).locator("td").first();
+    const fold = (id: string) => tab.locator(`details.plus:has(#${id})`);
+    await fold("weeks-detail").locator("> summary").click();
+    const latest = fold("weeks-detail").locator(".tableau tbody tr").nth(4).locator("td").first();
     await expect(latest).toHaveText(w.delay);
     const box = (await latest.boundingBox())!;
     expect(box.x >= 0 && box.x + box.width <= width, `${language} ${width} : dernière semaine en vue`).toBe(true);
     // 3 formulaires du site sur 40 demandes : ni leur nombre, ni le voisin qui le trahirait.
-    await expect(tab.locator("#channels ~ .tableau tbody tr").last().locator("td").first()).toHaveText(w.few);
-    await expect(tab.locator("#agents ~ .tableau tbody").first().locator("tr")).toHaveCount(4);
+    await expect(tab.locator("#channels ~ .tableau tbody tr").last().locator("td .visually-hidden").first()).toHaveText(w.few);
+    await expect(fold("agents").locator(".tableau tbody").first().locator("tr")).toHaveCount(4);
     await tab.locator(".segments").getByRole("link", { name: w.long }).click();
     await expect(tab.locator("#weeks ~ .tableau thead th")).toHaveCount(14);
     await expect(tab.locator(".segments [aria-current]")).toHaveText(w.long);
@@ -7099,6 +7101,7 @@ test("ac_p2_t6b_team_figures_e2e", async ({ browser }, info) => {
     const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.map((v) => `${language} ${colorScheme} ${width} : ${v.id} (${v.nodes.length})`)).toEqual([]);
     const downloading = tab.waitForEvent("download");
+    await fold("channels").locator("> summary").click();
     await tab.locator('a[href="/reports/csv?table=channels&weeks=13"]').click();
     const file = await downloading;
     expect(file.suggestedFilename()).toMatch(/^waqf-channels-13-\d{4}-\d\d-\d\d\.csv$/);
@@ -7136,6 +7139,8 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await tab.goto("/inbox?view=mine");
     await openRailMenu(tab);
     await tab.locator("#reglages").click();
+    // Un réglage rare est sous un repli nommé (P1-T27).
+    await tab.locator('#reglages-liste details:has(a[href="/admin/settings#reply_cancel_secs"]) > summary').click();
     await tab.locator('#reglages-liste a[href="/admin/settings#reply_cancel_secs"]').click();
     await expect(tab.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await sound("page");
@@ -7151,6 +7156,9 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     // La page dit déjà « enregistrés » : c'est la version qui montre que ce second envoi est revenu.
     const version = tab.locator('input[name="reminders_version"]');
     const seen = Number(await version.inputValue());
+    // Rappels et pauses sont sous un repli qui dit ce qui est en place (P1-T27).
+    const unfold = (field: string) => tab.locator(`details:has(input[name="${field}"]) > summary`).click();
+    await unfold("sla_soon_hours");
     await review.fill(secs % 2 ? "90" : "");
     await soon.focus();
     await tab.keyboard.press("ControlOrMeta+a");
@@ -7166,6 +7174,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     // P2-T40a : les durées de pause aussi ; vidée, une durée n'est plus proposée.
     const [last, pauses] = [tab.locator('input[name="pause_5_hours"]'), tab.locator('input[name="pauses_version"]')];
     const before = Number(await pauses.inputValue());
+    await unfold("pause_5_hours");
     await last.fill(secs % 2 ? "336" : "");
     await tab.keyboard.press("Enter");
     await expect(pauses).toHaveValue(String(before + 1));

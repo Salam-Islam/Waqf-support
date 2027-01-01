@@ -168,8 +168,8 @@ async fn ac_p5_t14_single_owner_warning_on_settings_home() -> R<()> {
     let shown = async |who| Ok::<_, Box<dyn Error>>(get(&app, "/admin", Some(who)).await?);
     for who in [&admin, &owner] {
         let html = shown(who).await?.1;
-        let (_, warning) = html.split_once(r#"<div class="warnings">"#).ok_or("aucun avertissement")?;
-        let warning = warning.split("</div>").next().unwrap_or_default();
+        let (_, warning) = html.split_once(r#"<section class="a-regarder""#).ok_or("aucun avertissement")?;
+        let warning = warning.split("</section>").next().unwrap_or_default();
         assert!(warning.contains("Un seul propriétaire actif"), "{warning}");
         assert!(warning.contains(r#"<a href="/admin/team">Équipe</a>"#), "{warning}");
     }
@@ -179,7 +179,7 @@ async fn ac_p5_t14_single_owner_warning_on_settings_home() -> R<()> {
     sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('p@example.org', 'Paul Proprio', 'owner')")
         .execute(&pool)
         .await?;
-    assert!(!shown(&owner).await?.1.contains(r#"class="warnings""#));
+    assert!(!shown(&owner).await?.1.contains("propriétaire actif"));
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE role = 'owner'").execute(&pool).await?;
     assert!(shown(&admin).await?.1.contains("Aucun propriétaire actif"));
     Ok(())

@@ -168,7 +168,7 @@ impl EditPage<'_> {
         let mut optional = fields(&self.typed).into_iter().skip(4);
         self.typed.server_copies
             || self.typed.plus_addressing
-            || optional.any(|(name, v)| !v.is_empty() || self.wrong(name))
+            || optional.any(|(name, v)| name != "authserv_id" && (!v.is_empty() || self.wrong(name)))
     }
 }
 

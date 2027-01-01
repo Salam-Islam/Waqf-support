@@ -38,7 +38,7 @@ test("ac_p2_t37_sending_page_e2e", async ({ context, page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme });
     await page.goto("/admin");
-    await page.locator('main a[href="/admin/sending"]').press("Enter");
+    await page.locator('main a[href="/admin/sending"]').first().press("Enter");
     await expect(page.getByRole("heading", { level: 1, name: w.title })).toBeVisible();
     await expect(mode("replies_acks")).toBeChecked();
     await look("allume");

@@ -16,6 +16,9 @@
 <p class="back"><a href="/admin/mailboxes">{{ tr.msg("settings-back") }}</a></p>
 <h1>{% if id.is_empty() %}{{ tr.msg("mailbox-add") }}{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}</h1>
 <p>{{ tr.msg("mailbox-edit-intro") }}</p>
+{%- if id.is_empty() %}
+<p id="serveur-d-abord"><strong>{{ tr.msg("mailbox-server-first") }}</strong></p>
+{%- endif %}
 </div>
 </header>
 {%- if let Some(n) = notice %}
@@ -41,8 +44,9 @@
 </select></label>
 <p class="hint" id="aide-smtp_port">{{ tr.msg("mailbox-h-smtp_port") }}</p>
 {% call texte("secret", typed.secret, true) %}{% endcall %}
-<details{% if self.more() %} open{% endif %}>
-<summary>{{ tr.msg("mailbox-more") }}</summary>
+{% call texte("authserv_id", typed.authserv_id, false) %}{% endcall %}
+<details class="plus"{% if self.more() %} open{% endif %}>
+<summary>{{ tr.msg("mailbox-more") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 {% call texte("send_user", typed.send_user, false) %}{% endcall %}
 {% call texte("send_secret", typed.send_secret, false) %}{% endcall %}
 {%- if !id.is_empty() %}
@@ -54,9 +58,8 @@
 {% call texte("sent_folder", typed.sent_folder, false) %}{% endcall %}
 {% call coche("server_copies", typed.server_copies) %}{% endcall %}
 {% call coche("plus_addressing", typed.plus_addressing) %}{% endcall %}
-{% call texte("authserv_id", typed.authserv_id, false) %}{% endcall %}
 </details>
 {% call coche("enabled", typed.enabled) %}{% endcall %}
-<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+<p><button>{{ tr.msg("settings-check") }}</button></p>
 </form>
 {% endblock %}
