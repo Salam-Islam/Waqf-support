@@ -139,7 +139,7 @@ Batch : −50 %. Bedrock régional (EU) : +10 %.
   « Incident en cours ». Le délai de fraîcheur ne les touche pas : ils ont leur propre fin.
 - **Citation** : `source_id` est l'identifiant de la réponse, de la page ou du bulletin, suivi de `#` et du numéro pour une section.
 - **« Après action »** (P6-T2b3) : une réponse qui dit une action de l'équipe comme faite se marque à l'écran, avec sa portée (qui gère les réponses partagées) ; elle
-  n'est alors ni cherchée, ni au sommaire, ni donnée. Rien n'est marqué tout seul, et V12 n'arrête pas toutes ces tournures (« votre
+  n'est alors ni cherchée, ni au sommaire, ni donnée. Rien n'est marqué tout seul, et V12 n'arrête pas toutes ces tournures (« la
   mosquée est corrigée » passe) : marquer ces réponses **avant** d'allumer l'IA. Une réponse marquée pendant qu'un brouillon s'écrit peut encore y être citée ; l'agent relit.
 - **Prévu** : produit et version de l'application d'un article (à donner avec P6-T5b2).
 
@@ -248,7 +248,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   au modèle local deux mots de nos listes : `avis_religieux` (oui, doute, non), puis `sujet` (heure, compte, outil, autre). Seul « non, outil » laisse continuer. Un
   sujet réservé, un doute, une réponse hors liste, une panne ou un budget épuisé laisse la demande à une personne. Il passe **après** les gardes et ne
   lève aucun de leurs refus : une question déjà retenue ne lui est même pas envoyée. Il lit le message masqué **en entier**, y compris la fin que la
-  rédaction ne lit pas (l'objet de l'email n'est lu ni par les gardes, ni par lui, ni par la rédaction) ; trop long pour être lu en entier (`Profile::redact_max_chars`), il va à une personne. Rien ne l'éteint à l'écran : c'est une
+  rédaction ne lit pas (l'objet compte aussi, voir « Objet d'un email » plus bas) ; trop long pour être lu en entier (`Profile::redact_max_chars`), il va à une personne. Rien ne l'éteint à l'écran : c'est une
   protection. Il lit le message, donc reste sur un modèle local (ADR 0026) : `ChatRequest` refuse tout autre lieu. Une réponse écrite par un
   service extérieur (P6-T12) passe par lui aussi, sur le modèle du serveur, avant que quelqu'un la voie.
   **Mesuré le 31 déc. 2026** avec le vrai modèle (Gemma 4 E4B, Q4_K_M, llama.cpp), sur des phrases inventées par une IA qui ne connaissait pas les
@@ -274,7 +274,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   illisible arrête le brouillon). La question est lue non masquée et entière (200 000 caractères au plus, comme pour V5 à V7), avant tout appel ; la réponse, valeurs du contact remises.
   Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات », « ين ») et avec les particules et fins arabes ;
   virgule ou point-virgule séparent les mots, et la page montre la liste telle qu'elle est lue ;
-  « don't » n'est pas « don ». Limites : pluriels irréguliers et verbes s'ajoutent à la main ; l'objet d'un email n'est lu ni par les gardes ni par le modèle. V5 à V7 passent d'abord et n'ont aucun réglage.
+  « don't » n'est pas « don ». Limites : pluriels irréguliers et verbes s'ajoutent à la main. V5 à V7 passent d'abord et n'ont aucun réglage.
 - **V8** : langue déclarée, langue détectée, et écriture (latine ou arabe). À partir de 40 lettres, un texte que la détection ne reconnaît pas est
   refusé si elle connaît la langue demandée ; plus court, il passe.
 - **V9** : une date longue (`16/12/2026`) est lue comme un numéro et bloque aussi.
@@ -351,6 +351,12 @@ que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout
   d'un an » et « le problème a été corrigé » passent aussi : des faits, le plus souvent. Une tournure hors de ces listes passe : l'agent relit.
+  Un état qui dit l'action faite est arrêté (« votre mosquée est corrigée », « your issue is resolved », « مشكلتك محلولة »), mais ni une question, ni une
+  négation, ni une règle (« vos données sont supprimées au bout d'un an »).
+- **Objet d'un email** (P6-T10f) : celui qui ouvre la demande est placé devant son message (au-delà de 200 caractères, une personne répond) ; gardes, masquage, second avis et modèle le
+  lisent. Chacun est d'abord jugé seul : un mot de l'outil dans l'un ne calme jamais une garde que l'autre déclenche. Limites : l'objet des emails suivants n'est pas
+  gardé en base, donc pas lu ; le résumé et la traduction ne lisent pas l'objet ; un objet qui nomme une mosquée devant « mon compte » envoie la
+  demande à une personne.
 
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`, personnes → `[FEMME_1]`, `[HOMME_1]` ou `[PERSONNE_1]`, adresses postales → `[ADR_1]`, mots de passe et codes secrets → `[SECRET_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.

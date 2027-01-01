@@ -231,7 +231,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
                 done = async {
                     let names = job.names.iter().map(|name| Known::Name(name));
                     let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
-                    self.draft((&job.message, job.lang), &known, &ledger, (now, settings.verified_since(now)), &trail, outlet.as_ref()).await
+                    self.draft((&whole(profile, &job, &known)?, job.lang), &known, &ledger, (now, settings.verified_since(now)), &trail, outlet.as_ref()).await
                 } => done.map_err(|failed| told(&failed)),
             },
         };
@@ -450,6 +450,23 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let pool = self.pool.clone();
         aside(async move { Ok(sources::chosen(&mut *pool.acquire().await?, &ids, lang, now, since).await?) }).await
     }
+}
+
+/// L'objet, puis le message. Chacun est d'abord jugé seul : un mot de l'outil dans l'un (« Question sur l'application ») ferait passer pour
+/// une question d'usage ce que les gardes retiennent dans l'autre. Un objet trop long va à une personne : le couper montrerait le début
+/// d'un nom ou d'un numéro que le masquage ne reconnaît qu'entier.
+fn whole(profile: &Profile, job: &ai_runs::Job, known: &[Known<'_>]) -> Result<String, Failed> {
+    let Some(subject) = &job.subject else { return Ok(job.message.clone()) };
+    if subject.chars().count() > limits::AI_SUBJECT_MAX_CHARS {
+        return Err(NoDraft::from(LlmError::RequestTooLarge).into());
+    }
+    for alone in [subject, &job.message] {
+        // Vide ou fait de signes : c'est le tout qui dira s'il y a quelque chose à lire.
+        if let Err(reserved @ NoDraft::Reserved(_)) = draft::screen(profile, alone, known) {
+            return Err(reserved.into());
+        }
+    }
+    Ok(format!("Objet : {subject}\n\n{}", job.message))
 }
 
 /// Ce que l'agent verra, avec les fiches citées.

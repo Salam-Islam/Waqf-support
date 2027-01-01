@@ -304,6 +304,49 @@ async fn ac_p6_t5_task_masks_before_any_call() -> R {
     Ok(())
 }
 
+/// L'objet de l'email qui ouvre la demande compte comme le message : le modèle le lit, masqué, et un sujet réservé qu'il est seul à dire
+/// arrête tout avant le premier appel. Il ne calme jamais une garde que le message seul déclenche. Trop long, une
+/// personne répond ; vide, d'une
+/// demande du site ou d'un message suivant, il ne compte pas.
+#[tokio::test]
+async fn ac_p6_t10_task_reads_the_subject_of_an_email() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.card(0).await?;
+    let quiet = "Bonjour, tout est dans le titre.";
+    let (fits, long) = ("a".repeat(200), "a".repeat(201));
+    for (channel, subject, text, calls) in [
+        ("email", "Écran noir chez Zubayr", quiet, 2),
+        ("email", "Peut-on prier assis ?", quiet, 0),
+        ("email", "Question sur l'application", "Maghrib, c'est quand ?", 0),
+        ("email", "  ", quiet, 2),
+        ("email", "Que dit l'islam sur le porc ?", "Je vous écris depuis l'application.", 0),
+        ("email", &fits, quiet, 2),
+        ("email", &long, quiet, 0),
+        ("widget", "Peut-on prier assis ?", quiet, 2),
+    ] {
+        b.sql("DELETE FROM ai_runs").await?;
+        b.sql("DELETE FROM messages").await?;
+        let set = "UPDATE conversations SET channel = $1::conv_channel, subject = $2";
+        sqlx::query(set).bind(channel).bind(subject).execute(&b.pool).await?;
+        b.asked(text).await?;
+        let requests = b.pass(vec![tool(), Err(LlmError::Timeout)]).await;
+        assert_eq!(requests.len(), calls, "{channel} {subject}");
+        for sent in requests.iter().map(ChatRequest::data) {
+            assert!(!sent.contains("Zubayr"), "{sent}");
+            let read = subject.starts_with('a') || subject.starts_with('É');
+            assert_eq!(sent.contains("Objet : "), read, "{channel} {subject}");
+            assert!(subject.starts_with('É') || !sent.contains("Écran noir chez"), "{sent}");
+        }
+    }
+    // Un message suivant de la même demande : l'objet du premier ne le concerne plus.
+    b.sql("UPDATE conversations SET channel = 'email'").await?;
+    b.sql("UPDATE messages SET created_at = created_at - interval '1 hour'").await?;
+    b.asked("Mon écran est noir.").await?;
+    assert_eq!(b.pass(vec![tool(), Err(LlmError::Timeout)]).await.len(), 2);
+    Ok(())
+}
+
 /// Un nom que rien n'annonce dans le message (ni « je m'appelle », ni « signé »), ou écrit en minuscules : seule la fiche du
 /// contact le dit. Il ne part ni au choix des fiches, ni à la rédaction, et l'agent le retrouve.
 #[tokio::test]
