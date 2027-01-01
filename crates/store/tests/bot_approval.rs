@@ -293,6 +293,21 @@ async fn ac_p5_t3_approver_checked_when_publishing() -> R {
     Ok(())
 }
 
+/// Désactiver une personne n'efface que son accord : celui d'une autre permet toujours la mise en ligne.
+#[tokio::test]
+async fn ac_p5_t3_approval_survives_another_disable() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    let seen = reviewed(&pool).await?;
+    approve(&pool, SECOND, seen, NOW).await?;
+    approve(&pool, THIRD, seen, NOW).await?;
+    let manager = can_manage_team(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
+    team::set_disabled(&mut *pool.acquire().await?, &manager, AgentId::parse(THIRD)?, true, at(NOW)?).await?;
+    assert_eq!(publish(&pool, 10, SecondPersonPolicy::Risky).await?, Ok(2));
+    Ok(())
+}
+
 /// P5-T17b : sans délai coché, un accord reste valable quand son auteur ajoute ensuite une clé d'accès.
 #[tokio::test]
 async fn ac_p5_t17_approval_survives_an_account_change_without_delay() -> R {

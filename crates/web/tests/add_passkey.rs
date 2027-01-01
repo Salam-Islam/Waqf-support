@@ -215,14 +215,16 @@ async fn ac_p0_t8b_reauth_challenge_bound_to_session() -> R<()> {
     let challenge: Value = serde_json::from_str(&body)?;
     assert_eq!(challenge["publicKey"]["allowCredentials"][0]["id"], CRED_ID, "passkeys de l'agent de la session");
 
-    // L'export d'une personne (P2-T8b6) dit laquelle : le jeton ne vaudra que pour elle.
+    // L'export (P2-T8b6) et l'effacement (P2-T8b) d'une personne disent laquelle : le jeton ne vaudra que pour elle.
     for (contact, expected) in [
         ("", StatusCode::UNPROCESSABLE_ENTITY),
         (r#","contact":"x""#, StatusCode::UNPROCESSABLE_ENTITY),
         (r#","contact":"0190a8f0-0000-7000-8000-0000000000c1""#, StatusCode::OK),
     ] {
-        let asked = format!(r#"{{"purpose":"export_person"{contact}}}"#);
-        assert_eq!(reauth(&app, "/reauth/options", &session, &asked).await?.0, expected, "{asked}");
+        for purpose in ["export_person", "erase_person"] {
+            let asked = format!(r#"{{"purpose":"{purpose}"{contact}}}"#);
+            assert_eq!(reauth(&app, "/reauth/options", &session, &asked).await?.0, expected, "{asked}");
+        }
     }
 
     // Seconde session du même agent : pas de défi en cours pour elle.
@@ -270,8 +272,14 @@ async fn ac_p0_t8b_recovery_add_passkey_with_full_account() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let session = agent_with_session(&pool, u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?, "recovery").await?;
-    let (status, _, _) = options(&app, &session, &csrf(&app, &session).await?).await?;
+    let (status, _, sent) = options(&app, &session, &csrf(&app, &session).await?).await?;
     assert_eq!(status, StatusCode::OK);
+    // Jusqu'au bout, sans rien cocher : l'ajout passe et la clé neuve reste seule.
+    let answer = created(&pool, &sent, [99; 16]).await?;
+    let (status, _, body) = with_token(&app, "/passkeys/new/passkey", &session, &answer, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT credential_id FROM agent_passkeys").fetch_all(&pool).await?;
+    assert_eq!(left, [vec![99; 16]]);
     Ok(())
 }
 

@@ -15,7 +15,7 @@ use domain::{ConversationId, ConversationNumber};
 use sqlx::{Connection, PgPool};
 use store::conversation::RepoError;
 use store::erasure::{self, Erased, ErasureError, ErasureReauth, Links, ListEntry, ListKey, Preview};
-use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use store::sessions::SessionHash;
 use testkit::erasure::{
     ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left, reauthenticate_admin,
     replay_capability, seed,
@@ -45,10 +45,6 @@ fn admin_session() -> SessionHash {
     SessionHash::of_token(&ADMIN_SESSION)
 }
 
-fn erase_token() -> ReauthTokenHash {
-    ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson)
-}
-
 /// Efface `contact` sous le rôle `app_rw`, comme l'application, avec la capacité et la ré-authentification données.
 async fn erase_with(
     pool: &PgPool,
@@ -65,8 +61,8 @@ async fn erase_with(
 
 /// L'administrateur se ré-authentifie, puis efface `contact`.
 async fn erase(pool: &PgPool, contact: &str) -> TestResult<Result<Erased, ErasureError>> {
-    reauthenticate_admin(pool, NOW * 1_000_000).await?;
-    let (session, token) = (admin_session(), erase_token());
+    reauthenticate_admin(pool, contact, NOW * 1_000_000).await?;
+    let session = admin_session();
     // Les fiches rangées dans la sienne, comme la page les a lues.
     let merged: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM contacts WHERE merged_into = $1::uuid ORDER BY id")
@@ -74,7 +70,7 @@ async fn erase(pool: &PgPool, contact: &str) -> TestResult<Result<Erased, Erasur
             .fetch_all(pool)
             .await?;
     let merged = merged.iter().map(|id| ContactId::parse(id)).collect::<Result<Vec<_>, _>>()?;
-    let reauth = ErasureReauth { session: &session, token: &token, apart: &[], merged: &merged };
+    let reauth = ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &merged };
     erase_with(pool, &admin_cap()?, Some(reauth), contact).await
 }
 
@@ -258,16 +254,22 @@ async fn ac_p5_t16_erasure_takes_her_list_entries() -> TestResult {
           WHERE id = '0190a8f0-0000-7000-8000-000000000412';
          INSERT INTO bot_list_entries (id, list_id, bot_version, bot_at, locale, created_at, status_since) VALUES
           ('0190a8f0-0000-7000-8000-000000000413', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now()),
-          ('0190a8f0-0000-7000-8000-000000000414', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now());
+          ('0190a8f0-0000-7000-8000-000000000414', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now()),
+          ('0190a8f0-0000-7000-8000-000000000415', '0190a8f0-0000-7000-8000-000000000401', 7, '1.3.0', 'fr', now(), now());
          INSERT INTO bot_list_answers (entry_id, rank, question, is_email, value) VALUES
           ('0190a8f0-0000-7000-8000-000000000413', 1, 3, true, 'nadia-pro@example.org'),
-          ('0190a8f0-0000-7000-8000-000000000414', 1, 2, false, 'nadia-perso@example.net, écrit par un autre')",
+          ('0190a8f0-0000-7000-8000-000000000414', 1, 2, false, 'nadia-perso@example.net, écrit par un autre'),
+          ('0190a8f0-0000-7000-8000-000000000415', 1, 2, false, 'nadia-perso@example.net')",
     )
     .execute(&pool)
     .await?;
     assert_eq!(erase(&pool, NADIA).await??, followed_by(0));
     let left = "SELECT right(id::text, 2) || coalesce(merged_into::text, '') FROM bot_list_entries ORDER BY id";
-    assert_eq!(texts(&pool, left).await?, ["12", "14"], "14 : son adresse dans un texte libre, à chercher à la main");
+    assert_eq!(
+        texts(&pool, left).await?,
+        ["12", "14", "15"],
+        "14 et 15 : son adresse dans un texte libre, à chercher à la main"
+    );
     Ok(())
 }
 
@@ -375,6 +377,26 @@ async fn ac_p2_t8b_erasure_tracking_tokens() -> TestResult {
     Ok(())
 }
 
+/// Un lien déjà révoqué (adresse reniée, lien remplacé) garde sa date : la base refuse d'y retoucher, et l'effacement ne
+/// doit pas s'y heurter, sinon cette personne ne serait jamais effacée.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_passes_an_already_revoked_link() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO tracking_tokens (token_hash, conversation_id, created_at, expires_at, revoked_at)
+         VALUES (sha256('ancien'), $1::uuid, '2026-01-01Z', '2026-04-01Z', '2026-02-01Z'),
+                (sha256('actuel'), $1::uuid, '2026-02-01Z', '2027-04-01Z', NULL)",
+    )
+    .bind(NADIA_CONV)
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    let revoked = "SELECT extract(epoch FROM revoked_at)::bigint::text FROM tracking_tokens ORDER BY created_at";
+    assert_eq!(texts(&pool, revoked).await?, ["1769904000".to_owned(), NOW.to_string()]);
+    Ok(())
+}
+
 /// Lignes « Prévu » de la liste : ces tables n'existent pas encore. Le jour où l'une est créée, ce test échoue tant que
 /// l'effacement ne la traite pas (et son test `ac_p2_t8b_erasure_*` n'est pas écrit).
 #[tokio::test]
@@ -416,6 +438,64 @@ async fn ac_p2_t8b_inv7_no_personal_data_left() -> TestResult {
     for table in ["public.contacts", "public.contact_emails", "public.messages", "public.email_meta", "public.drafts"] {
         assert!(karim.iter().any(|t| t == table), "Karim garde {table}");
     }
+    Ok(())
+}
+
+/// Colonnes des tables liées à une personne (clés étrangères suivies depuis `contacts`) qui ne portent jamais ce qu'elle
+/// a écrit : codes, langues, réglages de l'outil, titres de l'équipe, empreintes. En ajouter une ici, c'est dire qu'elle
+/// peut rester après un effacement (`conversations.bot_from` part quand même : `ac_p2_t8_erasure_takes_the_bot_step`).
+const NOT_PERSONAL: &str = "ai_run_sources.kind ai_run_sources.title ai_runs.lang ai_runs.model ai_runs.proposal ai_runs.reason \
+    ai_texts.kind ai_texts.lang ai_texts.model ai_texts.read_mark ai_texts.reason \
+    attachments.blob_sha256 attachments.rendered_sha256 attachments.sniffed_mime \
+    bot_list_entries.bot_at bot_list_entries.locale bot_list_entries.status contact_form_replies.key_sha256 contact_form_replies.request_sha256 contacts.locale \
+    conversation_events.actor_kind conversation_events.payload conversation_events.type \
+    conversations.bot_from conversations.language conversations.product conversations.status_by_kind \
+    conversations.topic email_meta.category email_meta.message_id_hash email_meta.raw_sha256 email_meta.suspicion \
+    inbound_outcomes.outcome inbound_outcomes.refuse_reason inbound_outcomes.sender_sha256 \
+    messages.language messages.raw_blob_sha256 outbound_emails.raw_sha256 \
+    outbox.idempotency_key outbox.language outbox.send_error outbox.signatures outbox.tool_name \
+    reply_actions.assign reply_actions.status reply_files.blob_sha256 reply_files.sniffed_mime tracking_tokens.token_hash";
+
+/// Colonnes de texte, de JSON ou d'octets des tables liées à une personne, lues dans le schéma : (colonne, porte « nadia » ?).
+const PERSON_COLUMNS: &str = "WITH RECURSIVE linked (id) AS (
+       SELECT 'public.contacts'::regclass::oid
+       UNION SELECT k.conrelid FROM pg_constraint k JOIN linked l ON k.confrelid = l.id WHERE k.contype = 'f')
+     SELECT c.relname || '.' || a.attname,
+            strpos(query_to_xml(format(CASE WHEN y.typname = 'bytea' THEN 'SELECT encode(%I, ''escape'') FROM public.%I'
+                                            ELSE 'SELECT %I::text FROM public.%I' END, a.attname, c.relname), true, false, '')::text, 'nadia') > 0
+     FROM linked l JOIN pg_class c ON c.oid = l.id JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+     JOIN pg_type y ON y.oid = a.atttypid LEFT JOIN pg_type item ON item.oid = y.typelem AND y.typcategory = 'A'
+     WHERE coalesce(item.typname, y.typname) IN ('text', 'varchar', 'citext', 'json', 'jsonb', 'bytea', 'xml') ORDER BY 1";
+
+/// INV-7 : les colonnes viennent du schéma, pas d'une liste. Une colonne nouvelle, dans une table liée à une personne,
+/// fait échouer ce test tant qu'elle n'est ni remplie ici (donc vue effacée) ni rangée dans `NOT_PERSONAL`.
+#[tokio::test]
+async fn ac_p2_t8b_inv7_every_column_of_a_person_is_erased() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    // Ce que le jeu commun laisse vide.
+    sqlx::raw_sql(
+        "UPDATE contacts SET former_names = '{nadia-avant}' WHERE display_name = 'nadia-nom';
+         UPDATE conversations SET reply_email = 'nadia-perso@example.net', bot_path = '{nadia}'
+          WHERE subject = 'nadia-sujet';
+         UPDATE attachments SET declared_mime = 'image/nadia', thumbnail = 'nadia-vignette' WHERE filename = 'nadia-photo.png';
+         UPDATE email_meta SET to_addresses = to_addresses || '{nadia-pro@example.org}' WHERE from_address = 'nadia-perso@example.net';
+         UPDATE bot_list_entries SET note = 'nadia-suivi' WHERE id = '0190a8f0-0000-7000-8000-000000000411';
+         INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang, source)
+           SELECT 'reply', conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'ar', 'nadia-reponse'
+             FROM messages WHERE body_text = 'nadia-texte'",
+    )
+    .execute(&pool)
+    .await?;
+    let columns: Vec<(String, bool)> = sqlx::query_as(PERSON_COLUMNS).fetch_all(&pool).await?;
+    let unfilled: Vec<&str> = columns.iter().filter(|(_, hers)| !hers).map(|(name, _)| name.as_str()).collect();
+    let judged: Vec<&str> = NOT_PERSONAL.split_whitespace().collect();
+    assert_eq!(unfilled, judged, "colonne à remplir ici, ou à ranger dans NOT_PERSONAL");
+
+    erase(&pool, NADIA).await??;
+    let columns: Vec<(String, bool)> = sqlx::query_as(PERSON_COLUMNS).fetch_all(&pool).await?;
+    let left: Vec<&str> = columns.iter().filter(|(_, hers)| *hers).map(|(name, _)| name.as_str()).collect();
+    assert_eq!(left, Vec::<&str>::new(), "colonnes que l'effacement oublie");
     Ok(())
 }
 
@@ -707,8 +787,8 @@ async fn ac_p2_t8b_mail_for_erased_request_opens_new() -> TestResult {
     Ok(())
 }
 
-/// Ré-authentification « clé » (D3) consommée dans la transaction : sans elle, ou avec un jeton d'un autre geste, ou
-/// déjà servie, rien ne change. Le rejeu de la liste n'en a pas besoin (`jobs/tests/erasure.rs`).
+/// Ré-authentification « clé » (D3) consommée dans la transaction : sans elle, ou avec un autre jeton ou la clé d'une
+/// autre personne, ou déjà servie, rien ne change. Le rejeu de la liste n'en a pas besoin (`jobs/tests/erasure.rs`).
 #[tokio::test]
 async fn ac_p2_t8b_erasure_requires_reauth() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -716,14 +796,16 @@ async fn ac_p2_t8b_erasure_requires_reauth() -> TestResult {
     let session = admin_session();
     let cap = admin_cap()?;
     assert!(matches!(erase_with(&pool, &cap, None, NADIA).await?, Err(ErasureError::Reauth)));
-    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-    let other = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ManageTeam);
+    reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
+    let other = [0xe2; 32];
     let wrong = Some(ErasureReauth { session: &session, token: &other, apart: &[], merged: &[] });
     assert!(matches!(erase_with(&pool, &cap, wrong, NADIA).await?, Err(ErasureError::Reauth)));
-    let token = erase_token();
-    let good = || Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+    let aside = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
+    let refused = erase_with(&pool, &cap, aside, KARIM).await?;
+    assert!(matches!(refused, Err(ErasureError::Reauth)), "clé donnée pour une autre personne : {refused:?}");
+    let good = || Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     assert_eq!(erase_with(&pool, &cap, good(), NADIA).await??, ALONE);
-    assert!(matches!(erase_with(&pool, &cap, good(), KARIM).await?, Err(ErasureError::Reauth)), "déjà servie");
+    assert!(matches!(erase_with(&pool, &cap, good(), NADIA).await?, Err(ErasureError::Reauth)), "déjà servie");
     let erased: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM contacts WHERE erased_at IS NOT NULL").fetch_all(&pool).await?;
     assert_eq!(erased, [NADIA]);
@@ -881,15 +963,15 @@ async fn ac_p2_t8b_erasure_spares_the_linked_contacts_shown() -> TestResult {
     let seen = preview().await?;
     assert_eq!(seen, Preview { following: 1, apart: vec![(other, None)], ..alone });
 
-    let (session, token) = (admin_session(), erase_token());
+    let session = admin_session();
     let shadow = ContactId::parse("0190a8f0-0000-7000-8000-0000000000c6")?;
     for (apart, expected) in [
         (vec![ContactId::parse(KARIM)?], None),
         (vec![other, shadow], None),
         (vec![other], Some(Links { following: 1, kept: 1 })),
     ] {
-        reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &apart, merged: &[] });
+        reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
+        let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &apart, merged: &[] });
         let done = erase_with(&pool, &admin_cap()?, reauth, NADIA).await?;
         assert_eq!(done.ok(), expected.map(Erased::Now));
     }
@@ -1139,8 +1221,8 @@ async fn ac_p2_t8b_guard_holds_for_app_rw_members() -> TestResult {
 async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
-    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-    let (session, token) = (admin_session(), erase_token());
+    reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
+    let session = admin_session();
     let hold = "UPDATE contacts SET notes = 'tenu' WHERE id = '0190a8f0-0000-7000-8000-0000000000c1'";
     // Attente trop longue (55P03).
     let mut holder = pool.acquire().await?;
@@ -1148,12 +1230,12 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     sqlx::query(hold).execute(&mut *held).await?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET lock_timeout = '50ms'").execute(&mut *conn).await?;
-    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+    let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     let busy = erasure::erase(&mut conn, &admin_cap()?, reauth, ContactId::parse(NADIA)?, at()?).await;
     assert!(matches!(busy, Err(ErasureError::Busy)), "{busy:?}");
     held.rollback().await?;
     // Sérialisation (40001) : la fiche change après la photo de la transaction d'effacement.
-    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+    reauthenticate_admin(&pool, NADIA, NOW * 1_000_000).await?;
     let mut held = holder.begin().await?;
     sqlx::query(hold).execute(&mut *held).await?;
     sqlx::query("SET lock_timeout = 0").execute(&mut *conn).await?;
@@ -1162,7 +1244,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
         .await?;
     let cap = admin_cap()?;
     let waiting = async {
-        let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+        let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
         erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, at()?).await.map_err(Into::into)
     };
     let release = async {
@@ -1670,5 +1752,85 @@ async fn ac_p3_t3_confirm_never_escapes_an_erasure() -> TestResult {
             "confirmée d'abord : {confirmed_first}"
         );
     }
+    Ok(())
+}
+
+/// Le chemin suivi dans le bot part avec la personne, comme ses réponses au bot ; celui des autres reste.
+#[tokio::test]
+async fn ac_p2_t8_erasure_takes_the_bot_path() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_path = '{0,1}'").execute(&pool).await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    let kept = "SELECT DISTINCT (contact_id = '0190a8f0-0000-7000-8000-0000000000c1')::text || array_to_string(bot_path, '.') \
+                FROM conversations ORDER BY 1";
+    assert_eq!(texts(&pool, kept).await?, ["false0.1", "true"]);
+    Ok(())
+}
+
+/// Le dernier bloc du bot, sa version et la mention d'une réponse perdue partent aussi ; ceux des autres restent.
+#[tokio::test]
+async fn ac_p2_t8_erasure_takes_the_bot_step() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true")
+        .execute(&pool)
+        .await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    Ok(())
+}
+
+const BOT_STEPS: &str = "SELECT concat_ws(' ', right(contact_id::text, 2), bot_version, bot_from, bot_answers_lost) FROM conversations ORDER BY 1";
+
+/// L'application ne peut que vider l'étape du bot, et seulement dans la demande d'une personne effacée.
+#[tokio::test]
+async fn ac_p2_t8_bot_step_only_cleared_by_an_erasure() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let step = "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true";
+    sqlx::query(step).execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let clear = "UPDATE conversations SET bot_version = NULL, bot_from = NULL, bot_answers_lost = false";
+    for sql in
+        [clear, "UPDATE conversations SET bot_from = '1.5.0.b'", "UPDATE conversations SET bot_answers_lost = false"]
+    {
+        assert_eq!(
+            as_role(&mut conn, "app_rw", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "en service : {sql}"
+        );
+    }
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    for sql in [
+        "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b' WHERE bot_version IS NULL",
+        "UPDATE conversations SET bot_answers_lost = true WHERE bot_version IS NULL",
+    ] {
+        assert_eq!(
+            as_role(&mut conn, "app_rw", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "effacée : {sql}"
+        );
+    }
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    Ok(())
+}
+
+/// Les personnes effacées avant la migration 0209 perdent leur étape à la mise à jour ; les autres gardent la leur.
+#[tokio::test]
+async fn ac_p2_t8_bot_steps_of_past_erasures_cleared() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    sqlx::query(
+        "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true, bot_path = '{0,1}'",
+    )
+    .execute(&pool)
+    .await?;
+    let migration = include_str!("../migrations/0209_bot_step_erasure.sql");
+    let start = migration.find("UPDATE public.conversations v").ok_or("reprise")?;
+    let backfill: &'static str = migration[start..].split_inclusive(';').next().ok_or("reprise")?;
+    sqlx::raw_sql(backfill).execute(&pool).await?;
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    let paths = "SELECT array_to_string(bot_path, '.') FROM conversations ORDER BY contact_id";
+    assert_eq!(texts(&pool, paths).await?, ["", "0.1"]);
     Ok(())
 }

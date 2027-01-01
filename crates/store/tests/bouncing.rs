@@ -180,3 +180,35 @@ async fn ac_p2_t27_retry_restores_what_was_there_and_is_audited_once() -> TestRe
     assert_eq!(audit, [("contact.address_retried".to_owned(), want)]);
     Ok(())
 }
+
+/// La réponse a été remise à une adresse, puis renvoyée à une autre : seule la dernière est mise « en échec ». La plus récente
+/// est ici la première inscrite : c'est la date de remise qui compte, pas l'ordre des lignes.
+#[tokio::test]
+async fn ac_p2_t27_only_the_last_address_handed_is_marked() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = start(&pool).await?;
+    run(
+        &pool,
+        "INSERT INTO contact_emails (email, contact_id) VALUES ('autre@example.net', '0190a8f0-0000-7000-8000-0000000000d1');
+         INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+           SELECT outbox_id, message_id, 'autre@example.net', raw_sha256, size_bytes, 2, handed_at - interval '1 minute'
+           FROM outbound_emails",
+    )
+    .await?;
+    marked(&app).await?;
+    let bouncing: Vec<String> =
+        sqlx::query_scalar("SELECT email::text FROM contact_emails WHERE status = 'bouncing'").fetch_all(&pool).await?;
+    assert_eq!(bouncing, [CLIENT]);
+    Ok(())
+}
+
+/// Un email prouvé d'une adresse en service ne lui retire pas sa preuve.
+#[tokio::test]
+async fn ac_p2_t27_proven_email_leaves_a_working_address_alone() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = start(&pool).await?;
+    run(&pool, "UPDATE contact_emails SET status = 'verified'").await?;
+    lift_proven(&mut *app.acquire().await?, &email(CLIENT, AuthVerdict::Pass, "example.net", vec![])).await?;
+    assert_eq!(row(&pool).await?, state("verified", None, false));
+    Ok(())
+}

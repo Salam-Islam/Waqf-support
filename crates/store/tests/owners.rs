@@ -178,3 +178,22 @@ async fn ac_p5_t14_owner_removal_locks_accounts_in_order() -> R<()> {
     assert_eq!(role(&pool, AGENT).await?, "admin");
     Ok(())
 }
+
+/// Nommer un propriétaire ne retire que ses droits en plus : ceux d'un collègue restent.
+#[tokio::test]
+async fn ac_p5_t14_owner_named_keeps_colleagues_grants() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let colleague: String = sqlx::query_scalar(
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('b@example.org', 'Bilal', 'agent') RETURNING id)
+         INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT id, 'bot_edit', $1::uuid, now() FROM a RETURNING agent_id::text",
+    )
+    .bind(ADMIN)
+    .fetch_one(&pool)
+    .await?;
+    owners::name(&mut *pool.acquire().await?, &email("agent")?, now()?).await?;
+    let left: Vec<String> = sqlx::query_scalar("SELECT agent_id::text FROM agent_grants").fetch_all(&pool).await?;
+    assert_eq!(left, [colleague]);
+    Ok(())
+}

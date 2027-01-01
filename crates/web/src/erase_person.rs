@@ -1,6 +1,6 @@
 //! Page `/c/{numéro}/erase` (P2-T8b2, SPEC F-CONTACT-4, D3) : effacer la personne d'une demande. Elle dit qui, combien
 //! de demandes, de messages et de fichiers, ce qui reste, et les autres fiches peut-être de la même personne ; puis une ré-authentification
-//! faite pour ce geste. `store::erasure::erase` relit tout sous verrou, dans la même transaction.
+//! faite pour ce geste et cette personne. `store::erasure::erase` relit tout sous verrou, dans la même transaction.
 
 use askama::Template;
 use axum::Json;
@@ -12,11 +12,10 @@ use domain::inbox::neutralize_bidi;
 use domain::{ContactId, ConversationNumber};
 use serde::Deserialize;
 use store::erasure::{self, ErasureError, ErasureReauth, Preview};
-use store::sessions::ReauthPurpose;
 
 use crate::inbox::Nav;
 use crate::login::refused;
-use crate::reauth::presented;
+use crate::reauth::token;
 use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_nav};
 
@@ -100,7 +99,8 @@ pub(crate) async fn erase(
     Json(req): Json<EraseRequest>,
 ) -> Response {
     let Ok(cap) = can_erase_person(&principal) else { return StatusCode::NOT_FOUND.into_response() };
-    let Some(token) = presented(&headers, ReauthPurpose::ErasePerson) else { return refused(&state, &headers) };
+    let Ok(contact) = ContactId::parse(&req.contact) else { return StatusCode::UNPROCESSABLE_ENTITY.into_response() };
+    let Some(token) = token(&headers) else { return refused(&state, &headers) };
     let who = match person(&state, &cap, &number).await {
         Ok((_, who)) => who,
         Err(refusal) => return refusal.into_response(),
@@ -109,7 +109,7 @@ pub(crate) async fn erase(
     let (Ok(apart), Ok(merged)) = (ids(&req.apart), ids(&req.merged)) else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
-    if ContactId::parse(&req.contact).ok() != Some(who.contact) {
+    if contact != who.contact {
         return StatusCode::CONFLICT.into_response();
     }
     let reauth = ErasureReauth { session: &session, token: &token, apart: &apart, merged: &merged };

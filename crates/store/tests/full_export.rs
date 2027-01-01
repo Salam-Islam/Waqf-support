@@ -201,6 +201,11 @@ async fn ac_p2_t13_only_kept_files_are_copied() -> TestResult {
     let purge = "SET LOCAL session_replication_role = replica; UPDATE reply_files SET purged_at = now()";
     sqlx::raw_sql(purge).execute(&pool).await?;
     assert_eq!(copied(&pool, &room, "envoyes").await?, ["04", "a3"]);
+    // Un message dont l'email n'est pas au registre : son brut est gardé, il sort donc avec les autres (04 n'a plus de message).
+    let outside =
+        "UPDATE messages SET raw_blob_sha256 = decode(repeat('0c', 32), 'hex') WHERE body_text = 'karim-texte'";
+    assert_eq!(sqlx::query(outside).execute(&pool).await?.rows_affected(), 1);
+    assert_eq!(copied(&pool, &room, "hors-registre").await?, ["0c", "a3"]);
     Ok(())
 }
 

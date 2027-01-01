@@ -16,7 +16,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!((limits::CONTACT_EXPORT_MESSAGES_MAX, limits::CONTACT_EXPORT_FILES_MAX), (20_000, 10_000));
     assert_eq!(limits::CONTACT_EXPORT_TEXT_MAX_BYTES, 67_108_864);
     assert_eq!(limits::CONTACT_EXPORT_MAX_BYTES, 2_147_483_648);
-    assert_eq!(limits::ERASURE_BUSY_ALERT_PASSES, 60);
+    assert_eq!((limits::ERASURE_BUSY_ALERT_PASSES, limits::ERASURE_RELIST_ALERT_PASSES), (60, 60));
     // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2), 5 fichiers joints (P1-T7d2)
     assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 15);
     assert_eq!((limits::MAX_MIME_DEPTH, limits::MAX_MIME_PARTS), (20, 200));
@@ -680,5 +680,8 @@ fn ac_p5_t3_exports_at_once_limit() {
 #[test]
 fn ac_p6_t3_translation_limits() {
     assert_eq!((limits::AI_TRANSLATION_GROWTH, limits::AI_TRANSLATION_SPARE_CHARS), (3, 100));
+    assert_eq!((limits::AI_RECAP_MIN_MESSAGES, limits::AI_RECAP_MESSAGES_MAX), (4, 40));
+    assert_eq!((limits::AI_RECAP_MESSAGE_MAX_CHARS, limits::AI_RECAP_MAX_BYTES), (2_000, 12_000));
+    assert_eq!((limits::AI_RECAP_OUTPUT_TOKENS, limits::AI_RECAP_MAX_CHARS), (600, 2_000));
     assert_eq!(limits::AI_TRANSLATION_SHRINK, 6);
 }

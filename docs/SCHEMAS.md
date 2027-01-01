@@ -221,7 +221,7 @@ flowchart TB
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes, puis celles du centre d'aide, par `render` (§5) |
 | `antivirus` | avec `traitement`, si `clamd_socket` est configuré | demande à `clamd` son avis sur chaque pièce jointe reçue, une à la fois (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes après la durée réglée (90 jours après la réception, sans réglage ; P2-T40b) ; la ligne reste. Efface aussi les images du centre d'aide que rien ne cite, 30 jours après leur envoi |
-| `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
+| `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list` (et la refait, avec une alerte, si elle a disparu), efface de nouveau ceux de la liste qu'une restauration a ramenés, purge les bruts dont l'empreinte est effacée, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) ; `releve` et `traitement` attendent son premier passage |
 | `retention` | avec `traitement` ; ne fait rien sans durée réglée, dans l'application (`service_settings`) ou par `[retention]` | chaque heure, relit les réglages, puis compte (`mode = "count"`) ou marque (`"delete"`) les bruts et les fichiers envoyés dont la durée est passée ; `effacement` supprime leurs contenus (P2-T8b4) |
 | `anonymisation` | avec `traitement`, après le premier passage d'`effacement` ; ne fait rien tant que l'option est décochée (`anonymise_months`) | chaque heure, par lots de 20, efface chaque personne dont toutes les demandes sont finies depuis la durée réglée ; ses demandes restent, vides (P2-T8b5) ; `effacement` supprime les fichiers |
 | `controle_file` | avec `traitement` | au démarrage puis une fois par jour, compare la file `inbound_queue` au registre et remet en file un email stocké depuis plus d'une heure qu'elle aurait perdu (ligne `ERROR`) |
@@ -252,7 +252,7 @@ Surveillance, en trois étages :
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
 - **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes, ou trois destinataires refusés sans rien de parti depuis) : `/tasksz` rend `envoi_bloque`.
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
-- **Effacement** : `/tasksz` rend `effacement_en_panne` (dernier passage en échec) ou `efface_revenu` (message d'un contact en service venu d'un email effacé).
+- **Effacement** : `/tasksz` rend `effacement_en_panne` (dernier passage en échec, ou liste perdue puis refaite il y a moins d'une heure) ou `efface_revenu` (message d'un contact en service venu d'un email effacé).
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
@@ -957,6 +957,7 @@ erDiagram
     boolean ai_on
     int ai_calls_a_day
     int ai_fresh_days
+    text[] ai_uses
     bigint ai_topics_version
     text[] ai_topics
     bigint signed_in_version
@@ -1462,7 +1463,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), résumé par l'IA (P6-T3c), réponse de l'IA au public (P7).
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :
 

@@ -46,7 +46,7 @@ fn app(pool: &PgPool, ai: bool) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    let options = Options { ai: ai.then_some(|_| 0), ..Options::default() };
+    let options = Options { ai: ai.then(|| web::AiModel::new(web::AiPlace::Ours, |_| 0)), ..Options::default() };
     Ok(web::router_with_tasks(settings, pool.clone(), clock, Arc::new(NoTasks), Shared::default(), options)?)
 }
 
@@ -260,7 +260,7 @@ async fn ac_p6_t3_screen_says_when_the_queue_is_full() -> R {
     .await?;
     let (status, _, said) = post(&app, n, &id, &agent, true).await?;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(said.contains("Trop de traductions"), "{said}");
+    assert!(said.contains("Trop de textes"), "{said}");
     Ok(())
 }
 
@@ -346,5 +346,113 @@ async fn ac_p6_t3_reply_translation_refusals() -> R {
     sqlx::query("UPDATE service_settings SET ai_on = false").execute(&pool).await?;
     assert!(!offered().await?);
     assert_eq!(post_reply(&app, n, "body=Salam", &agent, true).await?.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// Clic sur « Résumer ».
+async fn post_summary(app: &Router, n: i64, who: &Agent, csrf: bool) -> R<(StatusCode, String)> {
+    let mut req = Request::post(format!("/c/WS-{n}/summary"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// Proposé sur un échange long seulement ; écrit, il est « non relu », commun à l'équipe, dit ce qui manque et quand il est dépassé.
+#[tokio::test]
+async fn ac_p6_t3_screen_shows_the_summary() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true)?;
+    let (n, _, agent) = ready(&pool, &app, SPANISH).await?;
+    let uri = format!("/c/WS-{n}");
+    assert!(!get(&app, &uri, &agent).await?.1.contains("rs-demander"));
+    let (status, said) = post_summary(&app, n, &agent, true).await?;
+    assert_eq!((status, said.as_str()), (StatusCode::CONFLICT, "Échange trop court pour un résumé."));
+    let more = "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+                SELECT conversation_id, 'inbound', author_contact_id, 'Encore', $1::text::timestamptz FROM messages LIMIT 1";
+    sqlx::query("UPDATE messages SET created_at = '2020-01-01'").execute(&pool).await?;
+    for _ in 0..3 {
+        sqlx::query(more).bind("2020-01-02").execute(&pool).await?;
+    }
+    assert!(get(&app, &uri, &agent).await?.1.contains("Résumer</button>"));
+    let reader = signed_in(&app, &pool, "lecteur@example.org", "viewer").await?;
+    assert_eq!(post_summary(&app, n, &reader, true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post_summary(&app, n, &agent, false).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::OK);
+    assert!(get(&app, &uri, &agent).await?.1.contains("Résumé demandé"));
+    let body = "- Écran noir\n- <b>18:30</b>".to_owned();
+    done(&pool, Ok(&Text { body, cut: true, numbers_differ: true })).await?;
+    let colleague = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let (_, html) = get(&app, &uri, &colleague).await?;
+    for part in [
+        "Résumé par l’IA, non relu",
+        "<li>Écran noir</li>",
+        "&#60;b&#62;18:30",
+        "fiez-vous à l’échange",
+        "une partie n’a pas été lue",
+    ] {
+        assert!(html.contains(part), "{part} : {html}");
+    }
+    assert!(!html.contains("rs-demander") && !html.contains("depuis ce résumé"), "à jour");
+    sqlx::query(more).bind("2030-01-01").execute(&pool).await?;
+    let (_, html) = get(&app, &uri, &agent).await?;
+    assert!(html.contains("rs-demander") && html.contains("depuis ce résumé"));
+    assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::OK);
+    done(&pool, Err(Reason::Budget)).await?;
+    let (_, html) = get(&app, &uri, &agent).await?;
+    assert!(
+        html.contains("Pas de résumé : la limite du jour") && html.contains("<li>Écran noir</li>"),
+        "l'ancien reste"
+    );
+    // Et chaque raison a sa phrase.
+    for (reason, told) in [
+        (Reason::Unreadable, "ne peut pas lire cet échange"),
+        (Reason::Interrupted, "L’IA a été interrompue"),
+        (Reason::Unavailable, "l’IA ne répond pas"),
+        (Reason::Refused, "n’a pas passé nos vérifications"),
+    ] {
+        assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::OK);
+        done(&pool, Err(reason)).await?;
+        assert!(get(&app, &uri, &agent).await?.1.contains(told), "{told}");
+    }
+    sqlx::query("UPDATE service_settings SET ai_on = false").execute(&pool).await?;
+    assert!(!get(&app, &uri, &agent).await?.1.contains("Écran noir</li>"));
+    assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// P6-T12a : une fonction éteinte retire son bouton et refuse le geste ; les deux autres restent.
+#[tokio::test]
+async fn ac_p6_t12_a_use_turned_off_leaves_the_others() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true)?;
+    let (n, id, agent) = ready(&pool, &app, SPANISH).await?;
+    let more = "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                SELECT id, 'inbound', contact_id, 'Bonjour, mon écran est noir.' FROM conversations, generate_series(1, 5)";
+    sqlx::query(more).execute(&pool).await?;
+    let ask = format!("/m/{id}/translate");
+    let buttons = [r#"id="ia-demander""#, ask.as_str(), r#"id="rs-demander""#];
+    for (off, shown) in [
+        ("{}", [true, true, true]),
+        ("{drafts:off}", [false, true, true]),
+        ("{translate:off}", [true, false, true]),
+        ("{summary:off}", [true, true, false]),
+        ("{drafts:off,translate:off,summary:off}", [false; 3]),
+    ] {
+        sqlx::query("UPDATE service_settings SET ai_uses = $1::text[]").bind(off).execute(&pool).await?;
+        let (status, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+        assert_eq!((status, buttons.map(|one| html.contains(one))), (StatusCode::OK, shown), "{off} : {html}");
+        if !shown[1] {
+            assert_eq!(post(&app, n, &id, &agent, true).await?.0, StatusCode::CONFLICT, "{off}");
+        }
+        if !shown[2] {
+            assert_eq!(post_summary(&app, n, &agent, true).await?.0, StatusCode::CONFLICT, "{off}");
+        }
+    }
     Ok(())
 }

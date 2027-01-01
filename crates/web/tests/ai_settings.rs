@@ -11,11 +11,12 @@ use data_encoding::BASE64URL_NOPAD;
 use domain::proof_of_work::Difficulty;
 use domain::{Timestamp, limits};
 use sqlx::PgPool;
+use store::ai_service::ServiceKey;
 use store::sessions::{ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
-use web::{CsrfKey, FormGround, IpHashKey, Options, PrivacyUrls, PublicOrigin, Settings};
+use web::{AiModel, AiPlace, AiService, CsrfKey, FormGround, IpHashKey, Options, PrivacyUrls, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -43,11 +44,18 @@ fn settings() -> R<Settings> {
 
 /// `model` : un modèle est configuré, et une fiche ne tient jamais dans son sommaire. `elsewhere` : politique publiée ailleurs.
 fn app(pool: &PgPool, model: bool, elsewhere: bool) -> R<Router> {
+    app_at(pool, model.then_some(AiPlace::Ours), elsewhere, false)
+}
+
+/// `service` : la partie « Un autre service » et le tableau des usages sont là.
+fn app_at(pool: &PgPool, place: Option<AiPlace>, elsewhere: bool, service: bool) -> R<Router> {
+    let key = Arc::new(ServiceKey::derive_from_hex(&"21".repeat(32))?);
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let privacy =
         elsewhere.then(|| PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)).transpose()?;
     let options = Options {
-        ai: model.then_some(|cards| cards.len().min(1)),
+        ai: place.map(|place| AiModel::new(place, |cards| cards.len().min(1))),
+        ai_service: service.then_some(AiService { key, trial: None }),
         form_ground: Some(FormGround { difficulty: Difficulty::default(), privacy }),
         ..Options::default()
     };
@@ -81,19 +89,35 @@ async fn key(pool: &PgPool) -> R {
 }
 
 async fn get(app: &Router, path: &str, who: &str) -> R<(StatusCode, String)> {
-    let res = app.clone().oneshot(Request::get(path).header(header::COOKIE, who).body(Body::empty())?).await?;
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get(path)
+                .header(header::COOKIE, who)
+                .header("x-waqf-client-ip", "192.0.2.7")
+                .body(Body::empty())?,
+        )
+        .await?;
     let status = res.status();
     Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
 /// Ce que le script envoie une fois la clé touchée (`token`).
 async fn save(app: &Router, who: &str, values: [i64; 4], token: bool) -> R<StatusCode> {
+    let [version, on, calls, days] = values;
+    let body = format!(
+        r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days},"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1}}"#
+    );
+    send(app, who, body, token).await
+}
+
+/// La même chose, avec le corps voulu.
+async fn send(app: &Router, who: &str, body: String, token: bool) -> R<StatusCode> {
     let res = app.clone().oneshot(Request::get("/login").header(header::COOKIE, who).body(Body::empty())?).await?;
     let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
     let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
     let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
-    let [version, on, calls, days] = values;
     let mut req = Request::post(CONFIRM)
         .header(header::COOKIE, format!("{cookie}; {who}"))
         .header("HX-CSRF", after.split('"').next().ok_or("jeton mal formé")?)
@@ -102,7 +126,6 @@ async fn save(app: &Router, who: &str, values: [i64; 4], token: bool) -> R<Statu
     if token {
         req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
     }
-    let body = format!(r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days}}}"#);
     Ok(app.clone().oneshot(req.body(Body::from(body))?).await?.status())
 }
 
@@ -128,7 +151,7 @@ async fn ac_p6_t5_settings_read_by_admins_changed_by_owners() -> R {
     let (status, html) = get(&app, PAGE, &admin).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Seul un propriétaire") && html.contains(r#"value="100""#), "{html}");
-    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (3, false), "{html}");
+    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (6, false), "{html}");
     assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/ai""#));
     key(&pool).await?;
     assert_eq!(get(&app, ON, &admin).await?.0, StatusCode::NOT_FOUND);
@@ -329,5 +352,122 @@ async fn ac_p6_t5_settings_say_what_the_ai_does_not_know() -> R {
     .await?;
     let (_, html) = get(&app, PAGE, &owner).await?;
     assert!(html.contains("<li>7 fiches de trop"), "{html}");
+    Ok(())
+}
+
+/// P6-T11d : la politique et les pages de l'IA disent où tourne le modèle. Un service extérieur est nommé, avec ce qu'il reçoit ;
+/// chez nous, rien ne parle d'un service extérieur.
+#[tokio::test]
+async fn ac_p6_t11_privacy_page_names_where_the_ai_runs() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let owner = account(&pool, "owner", 1).await?;
+    let ours = app_at(&pool, Some(AiPlace::Ours), false, true)?;
+    let place = Some(AiPlace::Outside("Service <Essai> (UE)\u{202e}".to_owned()));
+    let outside = app_at(&pool, place.clone(), false, true)?;
+    let named = "\u{2068}Service &#60;Essai&#62; (UE)\u{2069}";
+    // La confirmation, tant que l'IA est éteinte : elle dit ce qui va changer.
+    let (_, html) = get(&ours, ON, &owner).await?;
+    assert!(html.contains("L’IA lira un message") && !html.contains("choix fermés"), "{html}");
+    let (_, html) = get(&outside, ON, &owner).await?;
+    assert!(html.contains(&format!("{named} ne recevra de la demande qu’une fiche")), "{html}");
+    let (_, html) = get(&app_at(&pool, place, true, true)?, ON, &owner).await?;
+    assert!(html.contains(&format!("ajoutez-y l’IA et nommez {named}")), "{html}");
+    sqlx::query(
+        "UPDATE service_settings SET ai_on = true, org_name = 'A', org_address = 'B', org_contact = 'contact@example.org', org_host = 'C',
+           org_mail_host = 'D', org_backup_days = 35, org_outside_eu = false, privacy_updated_at = now()",
+    )
+    .execute(&pool)
+    .await?;
+    for (lang, policy, seen, intro, row, service) in [
+        (
+            "fr",
+            "@, reçoit seulement une courte fiche à choix fermés",
+            "pour la courte fiche seulement",
+            "@ reçoit une fiche à choix fermés et vos réponses",
+            "@ : une fiche à choix fermés sort",
+            "@ sert aux réponses proposées",
+        ),
+        (
+            "en",
+            "@, receives only a short multiple-choice form",
+            "for the short form only",
+            "@ receives a multiple-choice form and your responses",
+            "@: a multiple-choice form",
+            "@ is used for suggested replies",
+        ),
+        (
+            "ar",
+            "@، بطاقة قصيرة ذات خيارات محددة فقط",
+            "للبطاقة القصيرة فقط",
+            "@ بطاقة ذات خيارات محددة مع ردودكم",
+            "@: ",
+            "تُستعمل @ لاقتراح الردود",
+        ),
+    ] {
+        let fill = |text: &str| text.replace('@', named);
+        let path = format!("/privacy/{lang}");
+        let (status, html) = get(&outside, &path, "").await?;
+        assert_eq!(status, StatusCode::OK, "{lang}");
+        assert!(html.contains(&fill(policy)) && html.contains(seen), "{lang} : {html}");
+        let (_, html) = get(&ours, &path, "").await?;
+        assert!(!html.contains("Essai") && !html.contains(seen) && !html.contains("-outside"), "{lang} : {html}");
+        let who = format!("{owner}; __Host-waqf-lang={lang}");
+        let (_, html) = get(&outside, PAGE, &who).await?;
+        for said in [intro, row, service] {
+            assert!(html.contains(&fill(said)), "{lang} : {} : {html}", fill(said));
+        }
+        assert!(!html.contains("-outside"), "{lang}");
+        assert!(!get(&ours, PAGE, &who).await?.1.contains("Essai"), "{lang}");
+    }
+    // Traduire et résumer lisent un message : toujours chez nous, quel que soit le modèle des réponses.
+    for app in [&ours, &outside] {
+        let html = get(app, PAGE, &owner).await?.1;
+        assert!(html.contains("qui ne sort jamais de votre serveur"), "{html}");
+    }
+    let html = get(&app_at(&pool, None, false, true)?, PAGE, &owner).await?.1;
+    assert!(!html.contains(r#"id="usages""#), "sans modèle, rien à choisir : {html}");
+    Ok(())
+}
+
+/// P6-T12a : chaque fonction a son choix, dit avant et après sur la page de confirmation, puis enregistré avec la clé. Les autres
+/// ne bougent pas, et le bot du site est dit sans modèle plutôt que montré avec un choix sans effet.
+#[tokio::test]
+async fn ac_p6_t12_each_use_has_its_own_choice() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true, false)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    assert_eq!(html.matches(r#"<option value="1" selected>Le modèle de votre serveur"#).count(), 3, "{html}");
+    assert!(html.contains("Bot du site : il suit les parcours"), "{html}");
+    let base = "/admin/ai/confirm?ai_calls_a_day=100&ai_fresh_days=365";
+    let (_, html) = get(&app, &format!("{base}&ai_use_translate=0&ai_use_drafts=1"), &owner).await?;
+    let row =
+        r#"<th scope="row">Traduire un message ou une réponse</th><td>Le modèle de votre serveur</td><td>Éteinte</td>"#;
+    assert!(html.contains(row), "{html}");
+    assert_eq!(html.matches(r#"<th scope="row">"#).count(), 1, "seul ce qui change : {html}");
+    assert!(
+        html.contains(r#"name="ai_use_translate" value="0""#) && html.contains(r#"name="ai_use_summary" value="1""#)
+    );
+    let (status, html) = get(&app, &format!("{base}&ai_use_translate=0&ai_use_summary=9"), &owner).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Valeur hors des limites : Résumer un échange"), "{html}");
+
+    let body = |uses: &str| format!(r#"{{"version":0,"ai_on":0,"ai_calls_a_day":100,"ai_fresh_days":365{uses}}}"#);
+    key(&pool).await?;
+    for bad in [
+        "",
+        r#","ai_use_drafts":1,"ai_use_translate":0"#,
+        r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":2"#,
+    ] {
+        assert_eq!(send(&app, &owner, body(bad), true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let good = body(r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":1"#);
+    assert_eq!(send(&app, &owner, good, true).await?, StatusCode::NO_CONTENT);
+    let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(ai_uses) FROM service_settings").fetch_all(&pool).await?;
+    assert_eq!(kept, ["translate:off"]);
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    assert_eq!(html.matches(r#"<option value="0" selected>Éteinte"#).count(), 1, "{html}");
+    // Un formulaire sans les fonctions ne change pas leur choix.
+    assert!(get(&app, base, &owner).await?.1.contains("Aucun changement"));
     Ok(())
 }

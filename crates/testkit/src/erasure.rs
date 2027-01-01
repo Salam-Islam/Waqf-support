@@ -139,12 +139,13 @@ pub fn age_capability() -> domain::authz::CanErasePerson {
 pub const ADMIN_SESSION: [u8; 32] = [0xa1; 32];
 pub const ERASE_TOKEN: [u8; 32] = [0xe1; 32];
 
-/// L'administrateur vient de se ré-authentifier pour effacer une personne (`at`, en microsecondes) : sa session
+/// L'administrateur vient de se ré-authentifier pour effacer `contact` (`at`, en microsecondes) : sa session
 /// complète porte le jeton `ERASE_TOKEN` pour ce geste (`store::sessions::ReauthPurpose::ErasePerson`).
-pub async fn reauthenticate_admin(pool: &PgPool, at: i64) -> Result<(), sqlx::Error> {
+pub async fn reauthenticate_admin(pool: &PgPool, contact: &str, at: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind, reauth_at, reauth_token_hash)
-         SELECT sha256($1), $2::uuid, t, t, t + interval '1 day', 'full', t, sha256('waqf:reauth:erase_person:'::bytea || $3)
+         SELECT sha256($1), $2::uuid, t, t, t + interval '1 day', 'full', t, 
+                sha256('waqf:reauth:erase_person:'::bytea || uuid_send($5::uuid) || $3)
          FROM (SELECT 'epoch'::timestamptz + $4 * interval '1 microsecond' AS t) AS now
          ON CONFLICT (id_hash) DO UPDATE SET reauth_at = EXCLUDED.reauth_at, reauth_token_hash = EXCLUDED.reauth_token_hash",
     )
@@ -152,6 +153,7 @@ pub async fn reauthenticate_admin(pool: &PgPool, at: i64) -> Result<(), sqlx::Er
     .bind(ADMIN)
     .bind(ERASE_TOKEN.as_slice())
     .bind(at)
+    .bind(contact)
     .execute(pool)
     .await
     .map(drop)

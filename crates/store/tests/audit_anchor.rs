@@ -79,6 +79,27 @@ async fn ac_p2_t18_sent_anchors_are_checked_against_the_log() -> R<()> {
     Ok(())
 }
 
+/// La fin du journal retirée ne casse pas la chaîne : seules les empreintes déjà parties le disent, au relevé comme à la
+/// vérification d'un email reçu, même quand le journal a repris depuis.
+#[tokio::test]
+async fn ac_p2_t18_removed_tail_is_noticed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    append(&rw, "agent.login").await?;
+    let last = append(&rw, "agent.logout").await?;
+    let sent = audit_anchor::head(&ro).await?.ok_or("tête attendue")?;
+    audit_anchor::record(&rw, &sent, at(0)?).await?;
+    assert_eq!(audit_anchor::missing(&ro).await?, 0);
+    sqlx::query("ALTER TABLE audit.audit_log DISABLE TRIGGER no_update_delete").execute(&pool).await?;
+    sqlx::query("DELETE FROM audit.audit_log WHERE seq = $1").bind(last).execute(&pool).await?;
+    append(&rw, "agent.login").await?;
+    let broken: Option<i64> = sqlx::query_scalar("SELECT audit.verify_chain()").fetch_one(&ro).await?;
+    assert_eq!(broken, None, "la chaîne seule n'en sait rien");
+    assert_eq!(audit_anchor::missing(&ro).await?, 1);
+    assert_eq!(audit_anchor::verify(&ro, &sent).await?, Verification::LineDiffers);
+    Ok(())
+}
+
 /// Le contrôle ne relit que les empreintes les plus récentes (`AUDIT_ANCHORS_CHECKED`) : une ligne fausse finit par
 /// sortir de la fenêtre au lieu de sonner pour toujours.
 #[tokio::test]

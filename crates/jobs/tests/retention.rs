@@ -24,7 +24,7 @@ use store::blobs::{FsBlobStore, sha256};
 use store::erasure::{ErasureReauth, ListKey};
 use store::mailboxes::MailboxConfig;
 use store::service_settings::Live;
-use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use store::sessions::SessionHash;
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN};
 
 type Error = Box<dyn std::error::Error>;
@@ -195,12 +195,11 @@ async fn ac_p2_t8b_erased_after_retention_never_resurrected() -> TestResult {
     .execute(&f.pool)
     .await?;
     let at = now()?;
-    testkit::erasure::reauthenticate_admin(&f.pool, at.as_unix_micros()).await?;
     let nadia: String = sqlx::query_scalar("SELECT id::text FROM contacts").fetch_one(&f.pool).await?;
+    testkit::erasure::reauthenticate_admin(&f.pool, &nadia, at.as_unix_micros()).await?;
     let cap = can_erase_person(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
-    let (session, token) =
-        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
-    let reauth = Some(ErasureReauth { session: &session, token: &token, apart: &[], merged: &[] });
+    let session = SessionHash::of_token(&ADMIN_SESSION);
+    let reauth = Some(ErasureReauth { session: &session, token: &ERASE_TOKEN, apart: &[], merged: &[] });
     store::erasure::erase(&mut *f.app.acquire().await?, &cap, reauth, ContactId::parse(&nadia)?, at).await?;
     f.clean().await?;
     f.read_mailbox(8).await?;

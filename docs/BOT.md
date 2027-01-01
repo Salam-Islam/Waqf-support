@@ -151,7 +151,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_approvals` | Dernier accord de chaque approbateur : empreinte approuvée, date (migration 0135) | Un accord vaut pour une empreinte, 7 jours au plus ; vidée à chaque nouvelle version |
 | `bot_reports` | Signalements : bloc, version lue, motif (liste fermée), commentaire facultatif, auteur, suite donnée (migration 0148, `store::bot_reports`) | Le commentaire n'entre ni dans l'audit ni dans les journaux ; 200 ouverts au plus, dont 50 par personne ; supprimé après la durée réglée (366 jours après la suite donnée, sans réglage) |
 | `bot_reviews` | Revues faites : qui et quand (migration 0160, `store::bot_reviews`) | Ajout seul ; une par heure au plus |
-| `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141), sorties prises (`bot_path`, codes de `Tap::code`, P1-T22w ; vide : aucune, ou chemin inconnu) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés (`bot_path` : par le code seul, son droit d'écriture date de 0002) |
+| `conversations` | Dernier bloc et version suivie (`bot_from`, `bot_version`, migration 0141), sorties prises (`bot_path`, codes de `Tap::code`, P1-T22w ; vide : aucune, ou chemin inconnu) ; `bot_answers_lost` : une réponse n'a pas pu être lue (0142) | Écrits à la création, jamais modifiés (`bot_path` : par le code seul, son droit d'écriture date de 0002) ; vidés avec la personne effacée (0208, 0209) |
 | `bot_lists`, `bot_list_entries`, `bot_list_answers` | Listes sans demande, leurs entrées et les réponses des visiteurs (migration 0145, §17) | Une liste s'archive ; une entrée se supprime ; une réponse ne se modifie pas |
 | `bot_version_images` | Images que montre chaque version (migration 0143, §17) | Écrites avec la version, retirées à son caviardage seulement |
 | `bot_answers` | Réponses données au bot avant d'écrire : question, valeur, version, vérifiée ou non (migration 0142, §17) | Écrites à la création de la demande, jamais modifiées ; supprimées avec l'effacement du contact |
@@ -751,7 +751,8 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   « En faire une demande » (migration 0147) ouvre la demande comme le formulaire, avec les réponses hors adresse pour message ; une entrée
   n'en donne qu'une, un doublon rangé peut avoir la sienne, et son état ne change pas. Ni accusé de réception (la personne n'attendait rien),
   ni répartition : elle s'ouvre sous les yeux de qui l'a faite. Sans boîte en service pour le formulaire, le geste est refusé. L'export CSV
-  suit la recherche affichée, au plus 10 000 entrées et 8 Mio de textes (au-delà, il demande de préciser), un seul à la fois ; les formules y sont
+  suit la recherche affichée, au plus 10 000 entrées et 8 Mio de textes (au-delà, il demande de préciser), un seul à la fois. Il part d'une
+  page à lui (`/bot/lists/export`), qui redemande la clé d'accès pour chaque fichier : il porte les adresses des visiteurs. Les formules y sont
   neutralisées, même après un séparateur, et un doublon rangé que la recherche trouve y est signalé.
   La gestion des listes dit laquelle le bot en ligne remplit, avant de l'archiver, et l'écran le dit en haut si
   elle l'est déjà (version en ligne, même si le bot est arrêté : il peut être relancé) ; une liste à 45 000 entrées sur 50 000 est

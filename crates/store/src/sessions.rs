@@ -325,8 +325,8 @@ pub enum ReauthPurpose {
     RemovePasskey,
     /// Un geste de l'écran Équipe (P5-T14d2b) : rôle, droits en plus, désactivation.
     ManageTeam,
-    /// Effacement d'une personne (P2-T8b, D3).
-    ErasePerson,
+    /// Effacement de cette personne, et d'elle seule (P2-T8b, D3).
+    ErasePerson(ContactId),
     /// Export des données de cette personne, et d'elle seule (P2-T8b6, D3).
     ExportPerson(ContactId),
     /// Mettre en ligne ce contenu du bot, et lui seul (P5-T3c, AC-BOT-4) : l'empreinte montrée à la relecture.
@@ -360,6 +360,8 @@ pub enum ReauthPurpose {
     ExportEverything,
     /// Exporter le journal d'audit (P2-T24, D21).
     ExportAudit,
+    /// Exporter les entrées des listes sans demande (P5-T16).
+    ExportLists,
 }
 
 /// Empreinte SHA-256 du jeton de ré-authentification et de l'action visée : on ne peut la construire qu'en hachant un
@@ -376,7 +378,10 @@ impl ReauthTokenHash {
             ReauthPurpose::RenewCodes => b"waqf:reauth:renew_codes:",
             ReauthPurpose::RemovePasskey => b"waqf:reauth:remove_passkey:",
             ReauthPurpose::ManageTeam => b"waqf:reauth:manage_team:",
-            ReauthPurpose::ErasePerson => b"waqf:reauth:erase_person:",
+            ReauthPurpose::ErasePerson(contact) => {
+                aim.extend_from_slice(contact.as_uuid().as_bytes());
+                b"waqf:reauth:erase_person:"
+            }
             ReauthPurpose::ExportPerson(contact) => {
                 aim.extend_from_slice(contact.as_uuid().as_bytes());
                 b"waqf:reauth:export_person:"
@@ -435,6 +440,7 @@ impl ReauthTokenHash {
             ReauthPurpose::SensitiveSettings => b"waqf:reauth:sensitive_settings:",
             ReauthPurpose::ExportEverything => b"waqf:reauth:export_everything:",
             ReauthPurpose::ExportAudit => b"waqf:reauth:export_audit:",
+            ReauthPurpose::ExportLists => b"waqf:reauth:export_lists:",
         };
         Self(Sha256::digest([purpose, &aim, token.as_slice()].concat()).into())
     }

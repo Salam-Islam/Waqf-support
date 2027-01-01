@@ -103,8 +103,8 @@ pub struct Line {
 }
 
 /// Toutes les entrées de cette recherche, celles que l'écran montre page à page, lues par paquets ; `None` : plus de
-/// `BOT_LIST_EXPORT_MAX`, ou plus de `BOT_LIST_EXPORT_MAX_BYTES` de textes.
-pub async fn export(
+/// `BOT_LIST_EXPORT_MAX`, ou plus de `BOT_LIST_EXPORT_MAX_BYTES` de textes. Elles ne sortent que par [`crate::bot_lists::export`].
+pub(crate) async fn export(
     conn: &mut PgConnection,
     _cap: &CanHandleLists,
     asked: &Asked,

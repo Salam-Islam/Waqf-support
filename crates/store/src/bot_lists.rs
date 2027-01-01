@@ -14,11 +14,13 @@ use domain::note::NoteBody;
 use domain::service_settings::Kept;
 use domain::{AgentId, BotListId, ConversationNumber, EmailAddress, ListEntryId, Locale, Timestamp, limits};
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
+use crate::bot_entries::{Asked, Line};
 use crate::contact_form::{self, Spend};
 use crate::conversation::RepoError;
+use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 use crate::{bot_entries, bot_trail};
 
 /// Attente bornée d'un verrou, comme pour le catalogue d'étiquettes.
@@ -47,6 +49,11 @@ pub enum ListError {
     /// Ni adresse, ni texte lisible : personne à qui répondre, ou rien à quoi.
     #[error("entrée sans adresse ni texte")]
     CannotAsk,
+    /// La clé d'accès manque, a servi, a expiré ou vaut pour un autre geste.
+    #[error("clé d'accès à redemander")]
+    Reauth,
+    #[error(transparent)]
+    Session(#[from] SessionError),
     #[error("entrée d'audit invalide")]
     AuditEntry(#[from] AuditError),
     #[error(transparent)]
@@ -598,19 +605,44 @@ pub async fn request(
     Ok(bot_entries::number(number)?)
 }
 
-/// Ligne d'audit d'un export CSV (`bot.lists.exported`) : combien d'entrées, et de quelle liste s'il n'y en a qu'une. Pas les mots
-/// cherchés : ils peuvent être une adresse.
-pub async fn exported(
+/// Session complète de l'agent, et le jeton rendu pour `ReauthPurpose::ExportLists`.
+#[derive(Clone, Copy)]
+pub struct ExportKey<'a> {
+    pub session: &'a SessionHash,
+    pub token: &'a ReauthTokenHash,
+}
+
+/// Une transaction où la clé est consommée ; l'annuler la rend.
+async fn confirmed<'a>(
+    conn: &'a mut PgConnection,
+    cap: &CanHandleLists,
+    key: ExportKey<'_>,
+    now: Timestamp,
+) -> Result<Transaction<'a, Postgres>, ListError> {
+    let mut tx = conn.begin().await?;
+    match sessions::consume_reauth(&mut tx, key.session, cap.agent(), key.token, now).await? {
+        true => Ok(tx),
+        false => Err(ListError::Reauth),
+    }
+}
+
+/// Les entrées de cette recherche pour un fichier : clé vérifiée, lecture, puis clé consommée et ligne d'audit
+/// (`bot.lists.exported`) ensemble. Le journal dit combien d'entrées, et de quelle liste s'il n'y en a qu'une ; pas les mots cherchés :
+/// ils peuvent être une adresse. `None` : trop d'entrées, rien n'est écrit et la clé sert encore.
+pub async fn export(
     conn: &mut PgConnection,
     cap: &CanHandleLists,
-    list: Option<BotListId>,
-    entries: usize,
-) -> Result<(), ListError> {
-    let mut tx = conn.begin().await?;
-    let details = touched(u64::try_from(entries).unwrap_or(u64::MAX))?;
-    record(&mut tx, cap.agent(), "bot.lists.exported", list.map(of_list).transpose()?, details).await?;
+    asked: &Asked,
+    key: ExportKey<'_>,
+    now: Timestamp,
+) -> Result<Option<Vec<Line>>, ListError> {
+    confirmed(conn, cap, key, now).await?.rollback().await?;
+    let Some(lines) = bot_entries::export(conn, cap, asked).await? else { return Ok(None) };
+    let mut tx = confirmed(conn, cap, key, now).await?;
+    let details = touched(u64::try_from(lines.len()).unwrap_or(u64::MAX))?;
+    record(&mut tx, cap.agent(), "bot.lists.exported", asked.list.map(of_list).transpose()?, details).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(Some(lines))
 }
 
 /// Efface l'email des entrées envoyées depuis plus longtemps que `kept` ne le permet, puis les entrées faites ou écartées depuis plus de

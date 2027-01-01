@@ -247,3 +247,40 @@ async fn ac_p2_t21b_refused_reauth_keeps_the_session() -> R<()> {
     assert!(left.is_none(), "pas de nouvelle session");
     Ok(())
 }
+
+/// Une session fermée, expirée ou inactive depuis trop longtemps ne signe plus (F-AUTH-4), et la signature qu'elle portait
+/// n'autorise plus aucune action sensible, même encore récente. Ni l'une ni l'autre ne valent pour un autre compte.
+#[tokio::test]
+async fn ac_p0_t8b_reauth_refused_on_unusable_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let dead = [
+        "UPDATE sessions SET revoked_at = created_at",
+        "UPDATE sessions SET expires_at = to_timestamp($1 / 1000000) + interval '1 second'",
+        "UPDATE sessions SET last_seen_at = to_timestamp($1 / 1000000) - interval '13 hours'",
+    ];
+    for (n, change) in (1_u8..).zip(dead) {
+        let (id, old) = agent(&pool, n).await?;
+        let current = SessionHash::of_token(&[n + 100; 32]);
+        assert!(reauth(&pool, &old, &current, id, n, NOW + 1).await?);
+        let mut conn = owner(&pool).await?;
+        let mut kill = sqlx::query(change);
+        if change.contains("$1") {
+            kill = kill.bind(NOW);
+        }
+        kill.execute(&mut *conn).await?;
+        drop(conn);
+        let later = NOW + 2_000_000;
+        assert!(!consume(&pool, &current, id, later).await?, "signature consommée : {change}");
+        let next = SessionHash::of_token(&[n + 200; 32]);
+        assert!(!reauth(&pool, &current, &next, id, n, later).await?, "session signée de nouveau : {change}");
+    }
+
+    let (first, old) = agent(&pool, 11).await?;
+    let (second, _) = agent(&pool, 12).await?;
+    let (current, next) = (SessionHash::of_token(&[13; 32]), SessionHash::of_token(&[14; 32]));
+    assert!(!reauth(&pool, &old, &next, second, 11, NOW + 1).await?, "session d'un autre compte");
+    assert!(reauth(&pool, &old, &current, first, 11, NOW + 1).await?);
+    assert!(!consume(&pool, &current, second, NOW + 2).await?, "signature d'un autre compte");
+    assert!(consume(&pool, &current, first, NOW + 2).await?);
+    Ok(())
+}
