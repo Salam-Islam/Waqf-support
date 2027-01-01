@@ -45,6 +45,7 @@ pub enum ErasureError {
 
 impl From<sqlx::Error> for ErasureError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         match error.as_database_error().and_then(|e| e.code()).as_deref() {
             Some("P0002") => Self::NotFound,
             Some(code) if code == "55006" || code == "55P03" || code.starts_with("40") => Self::Busy,

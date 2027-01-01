@@ -496,6 +496,9 @@ CREATE TABLE conversations (
   first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
                                                 --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
                                                 --   figé, EXECUTE pour app_rw seul (migration 0090), lue par la liste et les compteurs
+                                                --   la règle est dans conversation_due(objectifs), 0212 : une échéance par demande,
+                                                --   sans SET pour être fondue dans la requête, EXECUTE pour app_rw seul ; la liste la
+                                                --   lit pour les lignes de la page
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   confirmed_email  citext REFERENCES contact_emails(email) ON UPDATE CASCADE ON DELETE SET NULL, -- 0112 : adresse du formulaire confirmée par le lien de suivi ; on y répond
@@ -999,6 +1002,9 @@ CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at 
 -- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c), risks et languages (codes, nouvelle version du bot, P5-T3b4c), mentioned, assigned et more (numéros du résumé, P2-T12d)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
 CREATE INDEX ON outbox (message_id);                -- 0025
 CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0101
+CREATE INDEX outbox_notices_sent ON outbox (sent_at) WHERE kind = 'notify_agent' AND sent_at IS NOT NULL;  -- 0214
+CREATE INDEX outbox_send_errors ON outbox (send_error) WHERE sent_at IS NULL AND send_error IS NOT NULL;   -- 0214
+-- 0214 aussi : attachments_copy_pending (copies à faire) et conversation_events_replies_sent (rapport par agent)
 
 -- 0026 (G4) : ce qui a été présenté au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace) ; l'issue se lit dans outbox.
 -- Ajout seul pour app_rw (SELECT, INSERT) ; app_ro lit tout sauf `recipient`.

@@ -36,6 +36,7 @@ pub enum RuleError {
 
 impl From<sqlx::Error> for RuleError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         let code = error.as_database_error().and_then(|e| e.code()).map(|code| code.into_owned());
         Self::Database { code }
     }

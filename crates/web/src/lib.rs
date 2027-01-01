@@ -121,6 +121,7 @@ mod i18n;
 mod inbox;
 mod installable;
 pub mod invitation;
+mod late_counts;
 pub mod login;
 mod login_recovery;
 mod logo;
@@ -240,6 +241,8 @@ struct AppState {
     /// Réglages en vigueur (P2-T8a) : délais, objectifs, annulation d'une réponse.
     service: Live,
     streams: Arc<events::Streams>,
+    /// Compteurs des retards, un calcul pour tous les écrans qui l'attendent (P2-T56c).
+    late: Arc<late_counts::Shared>,
     /// Stockage des pièces jointes (P1-T7c1) : sans lui, aucune copie n'est servie.
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
     /// Un antivirus contrôle les pièces jointes (P1-T7c2) : sans lui, aucun original n'est servi.
@@ -571,6 +574,7 @@ fn build(
         changes: shared.changes,
         service,
         streams: Arc::new(events::Streams::default()),
+        late: Arc::default(),
         blobs: options.blobs,
         antivirus: options.antivirus,
         uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),

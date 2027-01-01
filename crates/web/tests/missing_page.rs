@@ -2,6 +2,7 @@
 //! navigateur. Seule une page demandée par un navigateur est remplacée : un script garde sa réponse vide.
 use std::error::Error;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -25,8 +26,20 @@ fn app(pool: &PgPool) -> R<Router> {
     app_with(pool, HelpCenter::Off)
 }
 
+/// Centre d'aide public, rapports et journal d'audit servis par la même réserve de connexions.
+fn app_reports(pool: &PgPool) -> R<Router> {
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let options = web::Options { reports: Some(pool.clone()), help: HelpCenter::Public, ..web::Options::default() };
+    Ok(web::router_with_options(settings()?, pool.clone(), clock, options)?)
+}
+
 fn app_with(pool: &PgPool, help: HelpCenter) -> R<Router> {
-    let settings = Settings {
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router_with_help(settings()?, pool.clone(), clock, help)?)
+}
+
+fn settings() -> R<Settings> {
+    Ok(Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
         ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
@@ -36,9 +49,7 @@ fn app_with(pool: &PgPool, help: HelpCenter) -> R<Router> {
         allowed_links: domain::response::AllowedLinks::parse(&["example.org/aide"])?,
         reply_cancel: domain::reply::CancelWindow::default(),
         sla: domain::sla::SlaPolicy::default(),
-    };
-    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router_with_help(settings, pool.clone(), clock, help)?)
+    })
 }
 
 /// Réponse complète : code, `Cache-Control`, présence d'un cookie posé, corps.
@@ -172,5 +183,125 @@ async fn ac_p1_t22_refused_screen_says_so_instead_of_blank_page() -> R<()> {
     let res = app.clone().oneshot(post.body(Body::empty())?).await?;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     assert_eq!(to_bytes(res.into_body(), 1 << 16).await?.len(), 0);
+    Ok(())
+}
+
+/// P2-T56b : toutes les connexions à la base sont prises trop longtemps. Une lecture dit « page indisponible » (503,
+/// quand revenir), dans la langue du navigateur ; un envoi garde son 500, et une vraie panne aussi.
+#[tokio::test]
+async fn ac_p2_t56_a_crowded_database_is_a_503_that_says_when_to_come_back() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = signed_in(&pool).await?;
+    let narrow = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(50))
+        .connect_with((*pool.connect_options()).clone())
+        .await?;
+    let app = app(&narrow)?;
+    let ask = async |method: &str, uri: &str, headers: &[(&str, &str)]| -> R<(StatusCode, Option<String>, String)> {
+        let mut request = Request::builder().method(method).uri(uri).header(header::COOKIE, &cookie);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let res = app.clone().oneshot(request.body(Body::empty())?).await?;
+        let retry = res.headers().get(header::RETRY_AFTER).map(|v| v.to_str().map(str::to_owned)).transpose()?;
+        let status = res.status();
+        Ok((status, retry, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+    };
+    let held = narrow.acquire().await?;
+    let five = Some("5".to_owned());
+    for (language, title) in [
+        ("fr", "Page indisponible pour le moment"),
+        ("en", "Page unavailable right now"),
+        ("ar", "الصفحة غير متاحة حاليا"),
+    ] {
+        for uri in ["/inbox", "/c/WS-1", "/bot"] {
+            let (status, retry, html) = ask("GET", uri, &[("accept", HTML), ("accept-language", language)]).await?;
+            assert_eq!((status, &retry), (StatusCode::SERVICE_UNAVAILABLE, &five), "{uri}");
+            assert!(html.contains(&format!("<h1>{title}</h1>")) && html.contains("<a href=\"\">"), "{html}");
+        }
+    }
+    // Échange htmx : le même refus, sans page.
+    let quiet = ask("GET", "/inbox", &[("accept", HTML), ("hx-request", "true")]).await?;
+    assert_eq!(quiet, (StatusCode::SERVICE_UNAVAILABLE, five, String::new()));
+    // Un envoi a pu commencer : il ne dit pas « réessayez ».
+    let sent = ask("POST", "/logout", &[("origin", ORIGIN), ("sec-fetch-site", "same-origin")]).await?;
+    assert!(sent.0 != StatusCode::SERVICE_UNAVAILABLE && sent.1.is_none(), "{sent:?}");
+    drop(held);
+    assert_eq!(ask("GET", "/inbox", &[("accept", HTML)]).await?.0, StatusCode::OK, "la place revient seule");
+    narrow.close().await;
+    let broken = ask("GET", "/inbox", &[("accept", HTML)]).await?;
+    assert_eq!((broken.0, broken.1), (StatusCode::INTERNAL_SERVER_ERROR, None), "une panne reste une panne");
+    Ok(())
+}
+
+/// P2-T56b : la session a eu sa connexion, la page n'a pas la suivante. Chaque écran le dit, quel que soit le module de
+/// `store` qui l'attendait.
+#[tokio::test]
+async fn ac_p2_t56_a_page_that_lacks_its_second_connection_is_a_503_too() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = signed_in(&pool).await?;
+    // Un propriétaire ouvre des écrans que l'agent ne voit pas.
+    sqlx::query("UPDATE agents SET role = 'owner'").execute(&pool).await?;
+    let member: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('b@example.org', 'Bilal', 'agent')
+         RETURNING '/admin/team/' || id",
+    )
+    .fetch_one(&pool)
+    .await?;
+    for (uri, served) in [
+        ("/inbox", 1),
+        ("/inbox", 2),
+        ("/kb", 1),
+        ("/kb", 2),
+        ("/responses", 1),
+        ("/responses", 2),
+        ("/admin/catalogue", 1),
+        ("/admin/audit", 1),
+        ("/admin/audit/export", 1),
+        ("/reports", 1),
+        (&member, 1),
+    ] {
+        // Après `served` connexions rendues, la suivante n'arrive jamais à temps.
+        let left = Arc::new(AtomicI32::new(served));
+        let narrow = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_millis(500))
+            .before_acquire(move |_, _| {
+                let free = left.fetch_sub(1, Ordering::SeqCst) > 0;
+                Box::pin(async move {
+                    if !free {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(true)
+                })
+            })
+            .connect_with((*pool.connect_options()).clone())
+            .await?;
+        let (status, ..) = get(&app_reports(&narrow)?, uri, &[("accept", HTML), ("cookie", &cookie)]).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri} après {served} connexion(s)");
+        assert_eq!(
+            get(&app_reports(&pool)?, uri, &[("accept", HTML), ("cookie", &cookie)]).await?.0,
+            StatusCode::OK,
+            "{uri}"
+        );
+    }
+    Ok(())
+}
+
+/// P2-T56b : une base arrêtée finit, dans sqlx, par la même attente trop longue qu'une base pleine. La page ne parle donc
+/// pas d'affluence comme d'un fait.
+#[tokio::test]
+async fn ac_p2_t56_a_stopped_database_is_not_called_a_crowd() -> R<()> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let stopped = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(300))
+        .connect_lazy(&format!("postgres://app_rw@127.0.0.1:{port}/waqf"))?;
+    let (token, _) = new_session_token()?;
+    let cookie = format!("__Host-sid={}", token.as_str());
+    let (status, _, _, html) =
+        get(&app(&stopped)?, "/inbox", &[("accept", HTML), ("accept-language", "fr"), ("cookie", &cookie)]).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(html.contains("<h1>Page indisponible pour le moment</h1>"), "{html}");
     Ok(())
 }

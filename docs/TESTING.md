@@ -50,7 +50,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
 | Scripts du formulaire du site, et du parcours du bot | ≤ 30 Kio sans compression | en place (`contact_page.rs`, `bot_page.rs`) |
 | Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |
-| Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 8 pour la liste (9 avec un filtre par étiquette), 19 pour une demande (plafonds écrits dans `speed_budget.rs`), le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
+| Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 9 pour la liste (10 avec un filtre par étiquette), 20 pour une demande (plafonds écrits dans `speed_budget.rs`), le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
 | Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) | en place |
 
 ## 3. Conventions
@@ -162,3 +162,19 @@ modifie encore. Chaque cible vérifie des **propriétés**, écrites une fois da
   après avoir vidé `fuzz/target/corpus/<cible>`. La graine aide sans garantir le même chemin (les tables de hachage de Rust sont
   tirées au hasard) : si rien ne sort, prolonger. Chaque nuit repart du corpus versionné, sans mémoire de la veille.
 - **Hors champ** : la fonction SQL `search_normalize` (comparée à la version Rust par `testkit/tests/search_normalize.rs`).
+
+## 8. Essai de charge du 31 déc. 2026 (P2-T56)
+En local, données fictives, jamais sur un site en service. Application et PostgreSQL sur 3 cœurs (base : 1 Gio), générateur sur le quatrième ; tâches de fond actives. Pages d'un agent : listes et demandes ouvertes au hasard. Temps en ms, p95.
+
+| Essai | Avant | Après |
+|---|---|---|
+| 36 000 demandes (2 158 ouvertes), 60 pages/s | 1 828 | 31 |
+| Même base, 60 agents sans pause | 1 295 (59 pages/s) | 224 (335 pages/s) |
+| 360 000 demandes (21 598 ouvertes), 20 pages/s | 6 600, une page sur deux en erreur 500 | 594, aucune erreur |
+| Même base, 60 pages/s | quatre pages sur cinq en erreur 500 | 794, aucune erreur |
+
+Sans correction nécessaire : 200 flux `/events` avec 20 changements par seconde (page relue en 149 ms, aucun refus), 1 000 emails traités en 14 s environ (73 par seconde) pendant que 20 pages/s restent à 36 ms, pages du bot et du formulaire à 600 requêtes/s (1 ms). **Limite connue** : avec 21 600 demandes ouvertes, NFR-2 (300 ms) n'est pas tenue ; ce qui reste est le compteur « En retard » (280 ms par calcul), qui lit toutes les demandes ouvertes. Non mesuré : serveur réel, réseau, envoi par un vrai fournisseur.
+
+**Lectures répétées (P2-T56d, migration 0214)**, PostgreSQL 18, 360 000 demandes et 1,44 million de lignes `outbox`, cache chaud, en ms : âge des annonces (toutes les 5 s) 71 → 0,03 ; mots de passe refusés (toutes les 5 s, plusieurs fois) 53 → 0,3 ; résultats inconnus (chaque minute) 53 → 0,1 ; copies d'images à faire (toutes les 15 s) 9 → 0,06 ; rapport par agent sur quatre semaines 115 → 9. Les quatre index prennent 24 Mio et se créent en moins d'une demi-seconde.
+
+Trois pièges : `jit = off` est posé par base, donc une base copiée d'un modèle ne l'a pas ; une requête nommée change de plan après cinq exécutions (`EXPLAIN` d'une requête isolée ne le montre pas, `plan_cache_mode = force_generic_plan` si) ; ne pas compiler pendant une mesure.

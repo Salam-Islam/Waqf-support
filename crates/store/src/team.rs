@@ -47,6 +47,7 @@ pub enum TeamError {
 
 impl From<sqlx::Error> for TeamError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         match error {
             sqlx::Error::Database(e) => TeamError::Database { code: e.code().map(|c| c.into_owned()) },
             _ => TeamError::Database { code: None },

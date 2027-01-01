@@ -37,6 +37,7 @@ pub enum TeamError {
 
 impl From<sqlx::Error> for TeamError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         let Some(database) = error.as_database_error() else { return Self::Database { code: None } };
         if database.constraint() == Some("teams_active_name") {
             return Self::NameTaken;

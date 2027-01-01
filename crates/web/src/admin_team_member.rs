@@ -96,7 +96,10 @@ pub(crate) async fn page(
     let (name, role, account) = match manageable(&state, &cap, target).await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-        Err(error) => return internal(&error),
+        Err(error) => {
+            store::tally::note_error(&error);
+            return internal(&error);
+        }
     };
     let roles = [Role::Viewer, Role::Agent, Role::Admin, Role::Owner]
         .into_iter()

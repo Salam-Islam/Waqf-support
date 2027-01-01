@@ -20,7 +20,7 @@
 <main id="main">
 <h1>{{ tr.msg(title) }}</h1>
 <p>{{ tr.msg(message) }}</p>
-<p><a href="/">{{ tr.msg("missing-page-home") }}</a></p>
+<p>{% if again %}<a href="">{{ tr.msg("crowded-page-again") }}</a>{% else %}<a href="/">{{ tr.msg("missing-page-home") }}</a>{% endif %}</p>
 </main>
 </body>
 </html>

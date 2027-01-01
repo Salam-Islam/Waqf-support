@@ -24,6 +24,7 @@ pub enum MailboxError {
 
 impl From<sqlx::Error> for MailboxError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         Self::Database { sqlstate: error.as_database_error().and_then(|e| e.code()).map(|c| c.into_owned()) }
     }
 }

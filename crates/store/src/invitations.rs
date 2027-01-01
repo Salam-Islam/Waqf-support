@@ -102,6 +102,7 @@ pub enum InvitationError {
 
 impl From<sqlx::Error> for InvitationError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         let code = error.as_database_error().and_then(|e| e.code()).map(|code| code.into_owned());
         InvitationError::Database { code }
     }

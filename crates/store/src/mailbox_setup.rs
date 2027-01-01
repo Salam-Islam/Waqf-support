@@ -46,6 +46,7 @@ impl From<BotStoreError> for SetupError {
 
 impl From<sqlx::Error> for SetupError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         match error.as_database_error() {
             Some(e) if e.constraint() == Some("mailbox_servers_pinned") => Self::OtherServer,
             Some(e) if e.constraint() == Some("mailboxes_address_key") => Self::Taken,

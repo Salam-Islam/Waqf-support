@@ -112,6 +112,7 @@ pub enum BotStoreError {
 
 impl From<sqlx::Error> for BotStoreError {
     fn from(error: sqlx::Error) -> Self {
+        crate::tally::note_error(&error);
         if matches!(error, sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) {
             return Self::Corrupt;
         }
