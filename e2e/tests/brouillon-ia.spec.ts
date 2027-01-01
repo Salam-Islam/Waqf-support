@@ -176,7 +176,7 @@ async function settings(page: Page, context: BrowserContext, info: TestInfo, lan
   await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
 
   await page.goto("/admin");
-  await page.locator('main a[href="/admin/ai"]').press("Enter");
+  await page.locator('main a[href="/admin/ai"]').first().press("Enter");
   const on = page.getByRole("checkbox", { name: t.on });
   await expect(on).toBeChecked();
   for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
