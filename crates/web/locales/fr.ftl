@@ -3429,7 +3429,7 @@ sending-waiting-notices = { $v ->
 sending-gaps = Ce qui manque
 sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (réglage « Serveur qui vérifie les expéditeurs »).
 sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (réglage « Dossier des emails envoyés »).
-sending-gaps-hint = Cela se règle dans « Boîtes mail », boîte par boîte.
+sending-gaps-hint = Cela se règle dans la page de chaque boîte.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = Copie de toutes les données

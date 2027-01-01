@@ -3438,7 +3438,7 @@ sending-waiting-notices = { $v ->
 sending-gaps = What is missing
 sending-gap-acks = no acknowledgement, because the sender cannot be verified (setting “Server that checks senders”).
 sending-gap-check = an email with an unknown outcome is not looked up in sent messages (setting “Sent folder”).
-sending-gaps-hint = This is set in “Mailboxes”, mailbox by mailbox.
+sending-gaps-hint = This is set on each mailbox’s page.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = Copy of all data
