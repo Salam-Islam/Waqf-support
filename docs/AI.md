@@ -268,7 +268,7 @@ section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé)
 - le modèle est appelé sans connexion à la base retenue ; ce qu'il propose est gardé par `store::ai_runs`, la dépense réelle remplace le pire ;
 - à l'arrêt, l'appel est abandonné : au passage suivant, le brouillon est dit « interrompu » et se redemande ;
 - l'IA éteinte ou la personne effacée pendant un passage : l'appel en cours est abandonné en quelques secondes, le suivant ne part pas ; un passage qui
-  n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (35 min) ;
+  n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (45 min) ;
 - au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
 - **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, nomme le service extérieur s'il y en a un (« Lieu dit aux personnes »), et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
 
@@ -342,8 +342,7 @@ que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que
   `product`, `language` (`fr`, `ar`, `en`), `version` (parmi celles publiées par l'équipe) et `tried`. Chaque valeur est recopiée de **nos** listes
   (100 codes par liste au plus, 40 octets chacun) ; une valeur hors liste, un champ en trop ou le sujet `other`, et rien ne part. `Form::text` est
   le texte exact envoyé. `ChatRequest::from_form` est la seule requête qu'un profil externe accepte ; un message, même masqué et relu, est refusé
-  (`LlmError::MessageNotAllowed`), à la requête et dans l'adaptateur. Limites : les consignes restent un texte libre du code, vérifié en relecture, à fermer par un type
-  avant tout branchement (P6-T9c2) ; un profil local dont l'adresse est un relais vers une API externe ne se détecte pas : interdit en déploiement.
+  (`LlmError::MessageNotAllowed`), à la requête et dans l'adaptateur, et ses consignes sont d'un type fermé. Limite : un profil local dont l'adresse est un relais vers une API externe ne se détecte pas : interdit en déploiement.
 - **Prévu (P6-T9c2)** : choix des données par profil et écran du propriétaire.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
 - Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
