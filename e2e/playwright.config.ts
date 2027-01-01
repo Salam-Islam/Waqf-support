@@ -7,6 +7,7 @@ const TEST_CSRF_KEY = "ab".repeat(32);
 const TEST_IP_HASH_KEY = "ef".repeat(32);
 
 const FORM_SECRETS = "/tmp/waqf_e2e_formulaire-secrets";
+const MAIL_SECRETS = "/tmp/waqf_e2e_essentiels-secrets";
 
 const desktop = {
   ...devices["Desktop Chrome"],
@@ -47,7 +48,7 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
   projects: split([
-    { name: "chromium", testIgnore: ["aide.spec.ts", "incidents.spec.ts", "issue-envoi.spec.ts", "classement.spec.ts", "demander.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts", "clavier.spec.ts", "telephone-arabe.spec.ts", "composeur.spec.ts", "reglages.spec.ts", "gestes-bot.spec.ts"], use: desktop },
+    { name: "chromium", testIgnore: ["essentiels.spec.ts", "aide.spec.ts", "incidents.spec.ts", "issue-envoi.spec.ts", "classement.spec.ts", "demander.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts", "clavier.spec.ts", "telephone-arabe.spec.ts", "composeur.spec.ts", "reglages.spec.ts", "gestes-bot.spec.ts"], use: desktop },
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
     { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
     // Même raison ; ce serveur lit le journal d'audit, que celui du formulaire n'a pas.
@@ -56,6 +57,8 @@ export default defineConfig({
     { name: "formulaire", testMatch: ["formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts"], use: { ...desktop, baseURL: "http://localhost:8081" },
       // Un fichier à la fois : `editeur`, `historique`, `publier` et `listes` changent la version en ligne et l'état du bot, uniques dans la base.
       workers: 1 },
+    // Son propre serveur, le seul dont les emails arrivent et partent (serveurs de test de cette machine).
+    { name: "essentiels", testMatch: "essentiels.spec.ts", use: { ...desktop, baseURL: "http://localhost:8082" }, workers: 1 },
     // Après « formulaire » : les mêmes changements en attente du bot, que l'on modifie ici.
     { name: "modifier", testMatch: ["modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "gestes-bot.spec.ts"], dependencies: ["formulaire"], use: { ...desktop, baseURL: "http://localhost:8081" }, workers: 1 },
   ]),
@@ -75,5 +78,12 @@ export default defineConfig({
     env: { CREDENTIALS_DIRECTORY: FORM_SECRETS },
     reuseExistingServer: false,
     timeout: 300_000,
-  }],
+  }, ...(part === "1" ? [] : [{ // La part 1 n'a pas « essentiels ».
+    command: `bash e2e/prepare-essentiels.sh ${MAIL_SECRETS} && SSL_CERT_FILE="$PWD/target/dev-mail/tls/ca.crt" cargo run --locked -q -p app -- e2e/essentiels.toml`,
+    cwd: "..",
+    url: "http://localhost:8082/readyz",
+    env: { CREDENTIALS_DIRECTORY: MAIL_SECRETS },
+    reuseExistingServer: false,
+    timeout: 300_000,
+  }])],
 });

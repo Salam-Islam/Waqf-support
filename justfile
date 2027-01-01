@@ -138,22 +138,9 @@ db-reset:
     {{dev_compose}} down --volumes
     {{dev_compose}} up -d --wait
 
-# Serveur IMAP de test (Dovecot, P1-T1b) et son autorité de test, régénérée dans target/dev-mail/tls (jamais commitée).
+# Serveur IMAP de test (Dovecot, P1-T1b), aussi lancé par `e2e` (e2e/prepare-essentiels.sh), et son autorité de test, régénérée dans target/dev-mail/tls (jamais commitée).
 mail-up:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Régénérée à chaque fois : jamais une autorité ou un certificat périmés ou restaurés d'un cache (target/ en CI).
-    tls=target/dev-mail/tls
-    rm -rf "$tls" && mkdir -p "$tls"
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=Waqf test CA" \
-        -keyout "$tls/ca.key" -out "$tls/ca.crt" 2>/dev/null
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=localhost" \
-        -keyout "$tls/tls.key" -out "$tls/tls.csr" 2>/dev/null
-    openssl x509 -req -in "$tls/tls.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" -CAcreateserial -days 30 \
-        -extfile <(printf 'subjectAltName=DNS:localhost') -out "$tls/tls.crt" 2>/dev/null
-    # Lisible par l'utilisateur du conteneur ; clé de test sans valeur hors de cette machine.
-    chmod 0644 "$tls/tls.key"
-    {{mail_compose}} up -d --wait --force-recreate
+    bash deploy/dev/mail-up.sh
 
 # Contrat d'`InboundMailSource` rejoué sur Dovecot (profil nextest `mail`, exclu de `just test`).
 mail-test: mail-up
