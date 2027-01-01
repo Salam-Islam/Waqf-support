@@ -804,6 +804,8 @@ test("ac_p5_t7_blocks_into_a_sub_flow_e2e", async ({ page, context }, info) => {
 });
 
 test("ac_p5_t7_shape_changed_meanwhile_e2e", async ({ page, context }) => {
+  // Le battement de présence se tait : il apprendrait parfois le changement avant le geste, et rien ne serait refusé.
+  await page.route("**/bot/presence", (route) => route.fulfill({ status: 204 }));
   await page.goto("/bot");
   await page.locator("#bloc-3").click();
   const other = await context.newPage();
