@@ -97,7 +97,9 @@ async fn ac_p1_t25_model_reads_one_phrase_at_a_time_and_not_forever() -> R {
     let reader = Arc::new(reader(&pool, Profile::local(), Silent));
     let (first, when) = (reader.clone(), now()?);
     let waiting = tokio::spawn(async move { first.read(&MENU, PHRASE, when).await });
+    // Une lecture finie avant d'avoir commencé à compter est une faute : l'essai échoue au lieu d'attendre.
     while used(&pool).await?.calls == 0 {
+        assert!(!waiting.is_finished(), "rien n'a été compté");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert_eq!(reader.read(&MENU, PHRASE, now()?).await, Err(Unread::Busy));
