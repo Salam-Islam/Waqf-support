@@ -389,6 +389,42 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     Ok(())
 }
 
+/// La liste des images tierces est exécutée telle quelle : une image citée deux fois compte pour une (veille rouge du 1er janv. 2027,
+/// plus aucune image scannée), et une image sans digest arrête toujours le job.
+#[test]
+fn ac_p0_t9a_daily_watch_lists_each_third_party_image_once() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let watch = fs::read_to_string(root.join(".github/workflows/veille.yml"))?;
+    let others = job(&watch, "tiers").ok_or("job tiers absent de veille.yml")?;
+    let (_, script) = others.split_once("        run: |\n").ok_or("script des images absent")?;
+    let (script, _) = script.split_once("          status=0\n").ok_or("début du scan absent")?;
+    let dir = std::env::temp_dir().join(format!("waqf-veille-{}", std::process::id()));
+    fs::create_dir_all(dir.join("deploy/stack"))?;
+    let listed = |compose: &str| -> Result<(bool, String), Box<dyn Error>> {
+        fs::write(dir.join("deploy/stack/compose.yaml"), compose)?;
+        let out =
+            Command::new("bash").args(["-ec", &format!("{script}\necho \"$refs\"")]).current_dir(&dir).output()?;
+        Ok((out.status.success(), String::from_utf8(out.stdout)?))
+    };
+    let shipped = fs::read_to_string(root.join("deploy/stack/compose.yaml"))?;
+    let (ok, images) = listed(&shipped)?;
+    assert!(ok, "fichier livré : {images}");
+    for name in ["caddy:", "postgres:"] {
+        assert_eq!(images.lines().filter(|l| l.starts_with(name)).count(), 1, "{name} une fois : {images}");
+    }
+    let (caddy, postgres) = (
+        format!("    image: caddy:2@sha256:{}\n", "a".repeat(64)),
+        format!("    image: postgres:18@sha256:{}\n", "b".repeat(64)),
+    );
+    assert_eq!(listed(&format!("{caddy}{postgres}{postgres}"))?.1.lines().count(), 2);
+    for bare in ["    image: redis:8\n", "    image: postgres:18\n"] {
+        assert!(!listed(&format!("{caddy}{postgres}{bare}"))?.0, "sans digest : {bare}");
+    }
+    assert!(!listed("services:\n")?.0, "aucune image : la veille ne reste pas muette");
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// P2-T2a : le test de mutation tourne sur chaque PR, seulement sur le code Rust modifié, et un mutant manqué fait échouer.
 #[test]
 fn ac_p2_t2a_mutants_on_pr_diff() -> TestResult {

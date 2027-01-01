@@ -81,7 +81,7 @@ jobs:
       - name: Images tierces de deploy/stack/compose.yaml
         run: |
           refs="$(sed -n -E 's|^ +image: ([a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64})$|\1|p' deploy/stack/compose.yaml | sort -u)"
-          total="$(grep -cE '^ +image: [^$]*$' deploy/stack/compose.yaml)"
+          total="$(grep -E '^ +image: [^$]*$' deploy/stack/compose.yaml | sort -u | wc -l)"
           if [ -z "$refs" ] || [ "$(wc -l <<<"$refs")" != "$total" ]; then echo "une image tierce du fichier compose n'est pas épinglée par digest"; exit 1; fi
           status=0
           for ref in $refs; do
