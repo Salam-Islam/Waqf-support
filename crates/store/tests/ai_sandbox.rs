@@ -97,6 +97,7 @@ fn answered() -> R<Tried> {
         failed_check: None,
         masked: Some("Je suis [PERSONNE_1]".to_owned()),
         question_cut: true,
+        sent: Some("consignes\n\nsujet: ecran-noir".to_owned()),
         raw: None,
         cards: cards()?,
     })
@@ -153,6 +154,7 @@ async fn ac_p6_t7_refusal_keeps_its_check() -> R {
         failed_check: Some(12),
         masked: None,
         question_cut: false,
+        sent: None,
         raw: Some("Nous avons réparé".to_owned()),
         cards: Vec::new(),
     };

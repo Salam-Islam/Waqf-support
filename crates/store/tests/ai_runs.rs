@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use store::ai_runs::{
     Asked, Cited, Job, Latest, Plan, State, Written, ask, claim, finish, interrupt, last_written, latest, purge, spent,
-    waiting, wanted,
+    stayed_here, waiting, wanted,
 };
 use store::conversation::RepoError;
 
@@ -500,5 +500,26 @@ async fn ac_p6_t7_agent_waits_until_taken() -> R {
     assert!(waits().await?);
     b.taken(2).await?.ok_or("passage")?;
     assert!(!waits().await?);
+    Ok(())
+}
+
+/// P6-T12b : rien n'est parti vers le service, la trace ne nomme plus que le modèle du serveur ; un passage fini ne change plus.
+#[tokio::test]
+async fn ac_p6_t12_trace_names_who_really_wrote() -> R {
+    let b = bench().await?;
+    let conversation = b.request("yacine").await?;
+    b.message(conversation, "Bonjour", Some("fr"), 0).await?;
+    b.asked(conversation, 1).await?;
+    let job = b.taken(2).await?.ok_or("passage")?;
+    let named = async || -> R<(String, i32)> {
+        let trace = sqlx::query_as("SELECT model, rules_version::int FROM ai_runs");
+        Ok(trace.fetch_one(&b.pool).await?)
+    };
+    assert_eq!(named().await?, ("modele-essai".to_owned(), 2));
+    stayed_here(&mut *b.app.acquire().await?, job.id, "modele-local", 7).await?;
+    assert_eq!(named().await?, ("modele-local".to_owned(), 7));
+    assert!(b.done(job.id, Err(Reason::NotCovered), Usage::default(), 3).await?);
+    stayed_here(&mut *b.app.acquire().await?, job.id, "modele-tardif", 9).await?;
+    assert_eq!(named().await?, ("modele-local".to_owned(), 7));
     Ok(())
 }

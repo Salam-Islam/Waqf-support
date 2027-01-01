@@ -19,11 +19,13 @@ use store::service_settings;
 
 use crate::inbox::conversation_refresh;
 use crate::session::Signed;
-use crate::{AppState, no_store};
+use crate::{AiPlace, AppState, no_store};
 
 /// Ce que la page montre au-dessus du champ de réponse.
 #[derive(Default)]
 pub(crate) struct Panel {
+    /// Où elle les écrit : l'aide du bouton le dit.
+    pub(crate) place: AiPlace,
     /// L'IA propose des réponses ; sinon, seulement ce qui suit.
     pub(crate) drafts: bool,
     /// Elle résume les échanges.
@@ -70,12 +72,14 @@ pub(crate) async fn panel(
         if !drafts {
             return Ok(Some(Panel { summary, ..Panel::default() }));
         }
+        let place = AiPlace::now(state.ai.as_ref(), conn).await?;
         let Some(latest) = ai_runs::latest(conn, cap, conversation).await? else {
-            return Ok(Some(Panel { drafts, summary, ..Panel::default() }));
+            return Ok(Some(Panel { place, drafts, summary, ..Panel::default() }));
         };
         let written = ai_runs::last_written(conn, cap, conversation).await?;
         let said = said(&latest.state);
         Ok::<_, RepoError>(Some(Panel {
+            place,
             drafts,
             summary,
             said,
