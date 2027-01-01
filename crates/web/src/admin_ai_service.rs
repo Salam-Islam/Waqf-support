@@ -10,8 +10,9 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::ai_service::{ApiKey, KNOWN_SERVICES, KnownService, ModelName, ServiceAddress};
+use domain::ai_service::{ApiKey, KNOWN_SERVICES, KnownService, Missing, ModelName, ServiceAddress};
 use domain::authz::{Principal, can_change_sensitive_settings};
+use domain::catalogue::CatalogueKind;
 use serde::Deserialize;
 use store::ai_service::{self, Service, ServiceKey, ServiceSaveError, Trial, TrialError, Wanted};
 use store::bot::BotStoreError;
@@ -113,6 +114,8 @@ pub(crate) struct Section {
     pub(crate) notice: Option<Notice>,
     pub(crate) relay: bool,
     pub(crate) saved: Option<Shown>,
+    /// Ce qui manque avant qu'une fonction s'en serve (P6-T12b).
+    pub(crate) missing: Vec<Missing>,
     /// Code, nom, choisi.
     pub(crate) services: Vec<(&'static str, &'static str, bool)>,
     pub(crate) other: bool,
@@ -142,6 +145,7 @@ pub(crate) async fn section(
         }
         Err(error) => return Err(error),
     };
+    let missing = missing(state, saved.as_ref()).await?;
     let draft = draft.unwrap_or_else(|| Draft {
         service: saved.as_ref().map_or("", |s| KnownService::of(&s.address).map_or(OTHER, |k| k.code)).to_owned(),
         address: saved.as_ref().map(|s| s.address.to_string()).unwrap_or_default(),
@@ -152,11 +156,53 @@ pub(crate) async fn section(
         notice,
         relay: desk.trial.is_some(),
         saved: saved.as_ref().map(shown),
+        missing,
         services: KNOWN_SERVICES.iter().map(|known| (known.code, known.name, known.code == draft.service)).collect(),
         address: if other { draft.address } else { String::new() },
         other,
         model: draft.model,
     }))
+}
+
+/// Les conditions de l'ADR 0031 §4 qui ne sont pas réunies. La tâche les relit avant chaque envoi.
+async fn missing(state: &AppState, saved: Option<&Service>) -> Result<Vec<Missing>, BotStoreError> {
+    let items = store::catalogue::list(&mut *state.pool.acquire().await?).await.map_err(|error| {
+        tracing::error!(%error, "catalogue illisible");
+        BotStoreError::Corrupt
+    })?;
+    // Le code « other » a son propre sens dans la fiche, et un code de la fiche commence par une lettre.
+    let topic = |item: &store::catalogue::CatalogueItem| {
+        let code = item.code.as_str();
+        item.kind == CatalogueKind::Theme
+            && !item.retired
+            && code != "other"
+            && !code.starts_with(|c: char| c.is_ascii_digit())
+    };
+    Ok(Missing::among(|condition| match condition {
+        Missing::Service => saved.is_some(),
+        Missing::Relay => state.ai_service.as_ref().is_some_and(|desk| desk.trial.is_some()),
+        Missing::Test => saved.is_some_and(|saved| saved.tested_at.is_some()),
+        Missing::Contract => saved.is_some_and(|saved| saved.contract.is_some()),
+        Missing::Register => saved.is_some_and(|saved| saved.register.is_some()),
+        Missing::Topics => items.iter().any(topic),
+    }))
+}
+
+/// Le service enregistré peut écrire les réponses.
+pub(crate) async fn ready(state: &AppState) -> Result<bool, BotStoreError> {
+    let saved = ai_service::load(&mut *state.pool.acquire().await?).await?;
+    Ok(missing(state, saved.as_ref()).await?.is_empty())
+}
+
+pub(crate) const fn missing_key(missing: Missing) -> &'static str {
+    match missing {
+        Missing::Service => "ai-missing-service",
+        Missing::Relay => "ai-missing-relay",
+        Missing::Test => "ai-missing-test",
+        Missing::Contract => "ai-missing-contract",
+        Missing::Register => "ai-missing-register",
+        Missing::Topics => "ai-missing-topics",
+    }
 }
 
 fn shown(service: &Service) -> Shown {
@@ -172,7 +218,7 @@ fn shown(service: &Service) -> Shown {
 }
 
 /// Le nom d'un service connu, sinon son adresse.
-fn name(address: &ServiceAddress) -> String {
+pub(crate) fn name(address: &ServiceAddress) -> String {
     KnownService::of(address).map_or_else(|| address.to_string(), |known| known.name.to_owned())
 }
 
