@@ -4,7 +4,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 
 use domain::accent::Accent;
-use domain::ai_use::{AiUse, AiUses};
+use domain::ai_use::{AiUse, AiUses, UseModel};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::bot::review::ReviewEvery;
@@ -26,6 +26,7 @@ use domain::{AgentId, EmailAddress, Timestamp, limits};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
+use crate::bot_live::alert;
 use crate::conversation::RepoError;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
@@ -1250,8 +1251,8 @@ pub async fn ai_drafts(conn: &mut PgConnection) -> Result<(AiDrafts, i64), RepoE
     Ok((drafts.with_uses(uses), version))
 }
 
-/// Enregistre les réglages de l'IA (P6-T5b2d, D20), si la page montrait encore la version en vigueur (`seen`). L'allumer ou
-/// l'éteindre change la politique de confidentialité : sa date avance.
+/// Enregistre les réglages de l'IA (P6-T5b2d, D20), si la page montrait encore la version en vigueur (`seen`). L'allumer,
+/// l'éteindre ou changer de lieu change la politique de confidentialité : sa date avance.
 pub async fn save_ai_drafts(
     conn: &mut PgConnection,
     cap: &CanChangeSensitiveSettings,
@@ -1276,13 +1277,14 @@ pub async fn save_ai_drafts(
     sqlx::query(
         "UPDATE service_settings SET ai_version = ai_version + 1, ai_on = $1, ai_calls_a_day = ($2::int[])[1],
            ai_fresh_days = ($2::int[])[2], ai_uses = $4,
-           privacy_updated_at = CASE WHEN ai_on = $1 THEN privacy_updated_at
+           privacy_updated_at = CASE WHEN ai_on = $1 AND NOT $5 THEN privacy_updated_at
                                      ELSE to_timestamp($3::bigint / 1000000.0) END",
     )
     .bind(new.on())
     .bind(ints(&to)?)
     .bind(now.as_unix_micros())
     .bind(new.uses().lines())
+    .bind(new.on() && old.outside() != new.outside())
     .execute(&mut *tx)
     .await?;
     if old.on() != new.on() {
@@ -1291,7 +1293,11 @@ pub async fn save_ai_drafts(
     for of in AiUse::ALL {
         let [from, to] = [old, new].map(|set| set.uses().get(of));
         if from != to {
-            append_switch(&mut tx, cap.agent(), of.setting(), [from.code(), to.code()], &[]).await?;
+            let event = append_switch(&mut tx, cap.agent(), of.setting(), [from.code(), to.code()], &[]).await?;
+            if to == UseModel::Service {
+                // Les responsables le savent aussi par email (ADR 0031 §1).
+                alert(&mut tx, "ai_service_changed", event).await?;
+            }
         }
     }
     audit_changes(&mut tx, cap.agent(), &AI_DRAFTS, false, &old.values(), &to).await?;
@@ -1538,7 +1544,7 @@ async fn append_switch(
     setting: &'static str,
     [from, to]: [&'static str; 2],
     changed: &[&'static str],
-) -> Result<(), SaveError> {
+) -> Result<i64, SaveError> {
     let mut details = AuditDetails::new();
     let states = [("setting", setting), ("from", from), ("to", to)];
     for (key, value) in states.into_iter().chain(changed.iter().map(|name| (*name, "changed"))) {
@@ -1547,12 +1553,12 @@ async fn append_switch(
     append_change(tx, agent, details).await
 }
 
-/// Une ligne `settings.changed` au journal.
+/// Une ligne `settings.changed` au journal ; rend son numéro.
 async fn append_change(
     tx: &mut Transaction<'_, Postgres>,
     agent: AgentId,
     details: AuditDetails,
-) -> Result<(), SaveError> {
+) -> Result<i64, SaveError> {
     let entry = AuditEntry {
         actor: AuditActor::Agent(agent),
         action: AuditCode::from_static("settings.changed")?,
@@ -1560,8 +1566,7 @@ async fn append_change(
         ip_hash: None,
         details,
     };
-    audit::append(tx, &entry).await?;
-    Ok(())
+    Ok(audit::append(tx, &entry).await?)
 }
 
 /// Une ligne `settings.changed` par réglage dont la valeur change, et par réglage du groupe à son premier

@@ -19,7 +19,7 @@ use domain::rights::{Extra, Extras};
 use domain::role::Role;
 use domain::source::{Source, SourceId};
 use domain::{AgentId, ConversationId, Locale, MessageId, ResponseId, Timestamp, limits};
-use jobs::ai_drafts::{Drafter, left_out, run};
+use jobs::ai_drafts::{Drafter, Outlet, left_out, run};
 use sqlx::PgPool;
 use store::ai_runs::{self, Asked, Cited, State};
 use store::ai_sandbox::{self, Card, State as Trial, Tried};
@@ -177,6 +177,7 @@ impl Bench {
             allowed: AllowedLinks::default(),
             nonce: || Nonce::draw(&mut web::secret_rng()),
             recheck: Duration::from_millis(5),
+            service: None,
         }
     }
 
@@ -724,6 +725,7 @@ async fn ac_p6_t7_trial_shows_the_way_of_a_draft() -> R {
         failed_check: None,
         masked: Some(QUESTION.replace("Yacine", "[PERSONNE_1]")),
         question_cut: false,
+        sent: None,
         raw: None,
         cards: vec![Card { card: source.clone(), cited: true }],
     };
@@ -1102,4 +1104,328 @@ async fn ac_p6_t12_task_follows_the_choice_of_each_use() -> R {
     assert_eq!(told, [Some("unavailable".to_owned())]);
     assert!(matches!(translated(&b).await?, Some(ai_texts::State::Written(_))));
     Ok(())
+}
+
+const FORM: &str = r#"{"topic":"ecran","product":null,"language":"fr","version":null,"tried":[]}"#;
+const OWNER: &str = "00000000-0000-0000-0000-0000000000a1";
+
+/// Un faux modèle que la tâche et l'essai gardent tous les deux.
+#[derive(Clone)]
+struct Shared(Arc<ScriptedLlm>);
+
+impl LlmClient for Shared {
+    fn complete(&self, request: &ChatRequest) -> impl Future<Output = Result<ChatReply, LlmError>> + Send {
+        self.0.complete(request)
+    }
+}
+
+/// Retire l'accord à la base dès que ce modèle a rendu sa réponse de ce rang.
+struct Withdrawn(PgPool, Shared, &'static str, usize);
+
+impl LlmClient for Withdrawn {
+    async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        let reply = self.1.complete(request).await;
+        if self.1.0.requests().len() == self.3 {
+            sqlx::query(self.2).execute(&self.0).await.map_err(|_| LlmError::Unavailable)?;
+        }
+        reply
+    }
+}
+
+impl Bench {
+    /// Un service extérieur enregistré, essayé et déclaré, choisi pour écrire les réponses, et un thème au catalogue.
+    async fn service_chosen(&self) -> R {
+        use domain::ai_service::{ApiKey, ModelName, ServiceAddress};
+        use domain::authz::can_change_sensitive_settings;
+        use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+        sqlx::query(
+            "INSERT INTO agents (id, email, display_name, role, security_changed_at)
+             VALUES ($1::uuid, 'awa@example.org', 'Awa', 'owner', to_timestamp(0))",
+        )
+        .bind(OWNER)
+        .execute(&self.pool)
+        .await?;
+        let session = SessionHash::of_token(&[7; 32]);
+        let token = ReauthTokenHash::of(&[8; 32], ReauthPurpose::SensitiveSettings);
+        testkit::bot::signed(&self.pool, OWNER, session.as_bytes(), token.as_bytes(), NOW).await?;
+        let cap = can_change_sensitive_settings(&testkit::active_principal(AgentId::parse(OWNER)?, Role::Owner)?)?;
+        let wanted = store::ai_service::Wanted {
+            address: ServiceAddress::parse("https://ia.example.org/v1")?,
+            model: ModelName::parse("grand-modele")?,
+            key: Some(ApiKey::parse("sk-essai-0123456789")?),
+            contract: false,
+            register: false,
+        };
+        let reauth = store::service_settings::SettingsReauth { session: &session, token: &token };
+        let now = Timestamp::from_unix_micros(NOW)?;
+        let mut conn = self.pool.acquire().await?;
+        store::ai_service::save(&mut conn, &cap, reauth, (&sealing()?, &wanted), "", now).await?;
+        drop(conn);
+        self.sql("UPDATE ai_service SET tested_at = now(), contract_at = now(), contract_by = (SELECT id FROM agents LIMIT 1), register_at = now(), register_by = (SELECT id FROM agents LIMIT 1)").await?;
+        self.sql("UPDATE service_settings SET ai_uses = '{drafts:service}'").await?;
+        self.sql(
+            "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position)
+             VALUES ('theme', 'ecran', 'Écran', 'شاشة', 'Screen', 1)",
+        )
+        .await
+    }
+
+    /// Un passage où `local` répond chez nous et `outside` au service ; rend ce que chacun a reçu.
+    async fn both(&self, local: Replies, outside: Replies) -> R<(Vec<ChatRequest>, Vec<ChatRequest>)> {
+        let local = Shared(Arc::new(ScriptedLlm::new(local)));
+        let outside = Shared(Arc::new(ScriptedLlm::new(outside)));
+        let joined = outside.clone();
+        let connect: jobs::ai_drafts::Connect<Shared> = Box::new(move |open, profile| {
+            assert_eq!((open.address.host(), open.key.expose()), ("ia.example.org", "sk-essai-0123456789"));
+            assert_eq!(profile.hosting(), Hosting::External);
+            Ok(joined.clone())
+        });
+        let service = Some(Outlet { key: Arc::new(sealing()?), connect });
+        let drafter = Drafter { service, ..self.drafter(local.clone()) };
+        run(&drafter, &self.clock, &mut OnePass(true)).await;
+        Ok((local.0.requests(), outside.0.requests()))
+    }
+}
+
+type Replies = Vec<Result<ChatReply, LlmError>>;
+
+fn sealing() -> R<store::ai_service::ServiceKey> {
+    Ok(store::ai_service::ServiceKey::derive_from_hex(&"21".repeat(32))?)
+}
+
+fn written_outside(card: ResponseId) -> Result<ChatReply, LlmError> {
+    answer(card).map(|mut reply| {
+        reply.text = reply.text.replace("Bonjour [PERSONNE_1], ", "Bonjour, ");
+        reply
+    })
+}
+
+/// P6-T12b, ADR 0026 : la demande se lit chez nous, la réponse s'écrit dehors, avec la fiche et la réponse type publique seulement. Le
+/// brouillon arrive à l'agent comme les autres, et le passage nomme les deux modèles.
+#[tokio::test]
+async fn ac_p6_t12_service_writes_from_the_form_only() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.service_chosen().await?;
+    let card = b.card(0).await?;
+    b.asked(&format!("{QUESTION} Signé Zubayr, zubayr@example.net")).await?;
+    let (local, outside) = b.both(vec![chosen(), reply(FORM)], vec![written_outside(card)]).await?;
+    let Some(State::Written(written)) = b.state().await? else { return Err("pas de brouillon".into()) };
+    assert_eq!(written.body, "Bonjour, débranchez votre écran, attendez une minute, puis rebranchez-le.");
+    assert_eq!(written.sources.len(), 1);
+    assert_eq!((local.len(), outside.len()), (2, 1));
+    assert_eq!(outside[0].data(), "sujet: ecran\nlangue: fr");
+    let model: String = sqlx::query_scalar("SELECT model FROM ai_runs").fetch_one(&b.pool).await?;
+    assert_eq!(model, "grand-modele + modele-essai");
+    assert_eq!(b.spent().await?, Usage { calls: 3, input_tokens: 1_500, output_tokens: 300 });
+
+    // Le bac à sable montre le texte exact, sans un mot de la question, même quand l'IA est éteinte.
+    b.sql("UPDATE service_settings SET ai_on = false").await?;
+    b.trial(QUESTION).await?;
+    b.both(vec![chosen(), reply(FORM)], vec![written_outside(card)]).await?;
+    let sent = b.tried().await?.sent.ok_or("texte parti")?;
+    assert!(sent.ends_with("\n\nsujet: ecran\nlangue: fr") && sent.contains("rebranchez-le"), "{sent}");
+    for word in ["Yacine", "PERSONNE", "hier"] {
+        assert!(!sent.contains(word), "{word} : {sent}");
+    }
+    Ok(())
+}
+
+/// Sans fiche possible, rien ne part et le modèle du serveur écrit.
+#[tokio::test]
+async fn ac_p6_t12_without_a_form_the_server_writes() -> R {
+    for (theme, form) in
+        [("", FORM.replace("ecran", "other")), ("UPDATE catalogue_items SET retired = true", String::new())]
+    {
+        let b = bench().await?;
+        b.service_chosen().await?;
+        if !theme.is_empty() {
+            b.sql(theme).await?;
+        }
+        let card = b.card(0).await?;
+        b.trial(QUESTION).await?;
+        let form = (!form.is_empty()).then(|| reply(form));
+        let local = [Some(chosen()), form, Some(answer(card))].into_iter().flatten().collect();
+        let (_, outside) = b.both(local, vec![]).await?;
+        let tried = b.tried().await?;
+        assert!(tried.outcome.is_ok_and(|(_, body)| body.contains("Yacine")), "{theme}");
+        assert_eq!((outside.len(), tried.sent), (0, None), "{theme}");
+    }
+    // Aucune réponse type ne convient : la demande n'est même pas décrite.
+    let b = bench().await?;
+    b.service_chosen().await?;
+    b.card(0).await?;
+    b.trial(QUESTION).await?;
+    let (local, outside) = b.both(vec![reply(r#"{"fiches": []}"#), reply(FORM)], vec![]).await?;
+    assert_eq!((local.len(), outside.len()), (1, 0));
+    assert_eq!(b.tried().await?.outcome, Err(Reason::NotCovered));
+    // La trace d'une demande ne nomme le service que si quelque chose est parti.
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.service_chosen().await?;
+    let card = b.card(0).await?;
+    b.asked(QUESTION).await?;
+    b.both(vec![chosen(), reply(FORM.replace("ecran", "other")), answer(card)], vec![]).await?;
+    assert!(matches!(b.state().await?, Some(State::Written(_))));
+    let named: (String, i32) =
+        sqlx::query_as("SELECT model, rules_version::int FROM ai_runs").fetch_one(&b.pool).await?;
+    assert_eq!(named, ("modele-essai".to_owned(), i32::try_from(ai::draft::RULES_VERSION)?));
+    Ok(())
+}
+
+/// L'accord se relit avant **chaque** envoi : retiré pendant une première réponse refusée, il n'y en a pas de second. L'essai montre
+/// quand même ce qui était parti.
+#[tokio::test]
+async fn ac_p6_t12_second_sending_checked_too() -> R {
+    let promise = |card| {
+        written_outside(card).map(|mut reply| {
+            reply.text = reply.text.replace("Bonjour, ", "Bonjour, nous avons transmis votre demande. ");
+            reply
+        })
+    };
+    for (gone, sendings) in [("SELECT 1", 2), ("UPDATE ai_service SET contract_at = NULL, contract_by = NULL", 1)] {
+        let b = bench().await?;
+        b.service_chosen().await?;
+        let card = b.card(0).await?;
+        b.trial(QUESTION).await?;
+        let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+        let outside = Shared(Arc::new(ScriptedLlm::new(vec![promise(card), written_outside(card)])));
+        let (pool, joined) = (b.pool.clone(), outside.clone());
+        let connect: jobs::ai_drafts::Connect<Withdrawn> =
+            Box::new(move |_, _| Ok(Withdrawn(pool.clone(), joined.clone(), gone, 1)));
+        let service = Some(Outlet { key: Arc::new(sealing()?), connect });
+        let drafter = Drafter { service, ..b.drafter(Withdrawn(b.pool.clone(), local, "SELECT 1", 1)) };
+        run(&drafter, &b.clock, &mut OnePass(true)).await;
+        let sent = outside.0.requests();
+        assert_eq!(sent.len(), sendings, "{gone}");
+        let tried = b.tried().await?;
+        assert_eq!(tried.sent, sent.last().map(ChatRequest::text), "{gone}");
+        assert_eq!(tried.outcome.err(), (sendings == 1).then_some(Reason::Unavailable), "{gone}");
+    }
+    Ok(())
+}
+
+/// Un essai arrêté pendant que le service écrit (un agent attend, ou l'accord est retiré) dit ce qui était parti.
+#[tokio::test]
+async fn ac_p6_t12_stopped_trial_says_what_left() -> R {
+    let asks = "INSERT INTO ai_runs SELECT * FROM kept_run";
+    for (event, reason) in
+        [(asks, Reason::Interrupted), ("UPDATE service_settings SET ai_uses = '{}'", Reason::Unavailable)]
+    {
+        let b = bench().await?;
+        b.turned_on().await?;
+        b.service_chosen().await?;
+        b.card(0).await?;
+        b.asked(QUESTION).await?;
+        b.sql("CREATE TABLE kept_run AS SELECT * FROM ai_runs").await?;
+        b.sql("DELETE FROM ai_runs").await?;
+        b.trial(QUESTION).await?;
+        let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+        let pool = b.pool.clone();
+        let connect: jobs::ai_drafts::Connect<Either> = Box::new(move |_, _| Ok(Either::Stuck(pool.clone(), event)));
+        let service = Some(Outlet { key: Arc::new(sealing()?), connect });
+        let drafter = Drafter { service, ..b.drafter(Either::Ours(local)) };
+        run(&drafter, &b.clock, &mut OnePass(true)).await;
+        let tried = b.tried().await?;
+        assert_eq!(tried.outcome.err(), Some(reason));
+        assert!(tried.sent.is_some_and(|sent| sent.ends_with("sujet: ecran\nlangue: fr")), "{event}");
+    }
+    Ok(())
+}
+
+/// ADR 0031 §4 : une condition qui manque arrête tout, sans repli silencieux, et sans lire la demande.
+#[tokio::test]
+async fn ac_p6_t12_missing_condition_stops_the_drafts() -> R {
+    for gone in [
+        "UPDATE ai_service SET tested_at = NULL",
+        "UPDATE ai_service SET contract_at = NULL, contract_by = NULL",
+        "UPDATE ai_service SET register_at = NULL, register_by = NULL",
+        "UPDATE ai_service SET key_sealed = decode(repeat('00', length(key_sealed)), 'hex')",
+        "DELETE FROM ai_service",
+    ] {
+        let b = bench().await?;
+        b.turned_on().await?;
+        b.service_chosen().await?;
+        b.sql(gone).await?;
+        let card = b.card(0).await?;
+        b.asked(QUESTION).await?;
+        let (local, outside) = b.both(vec![chosen(), answer(card)], vec![written_outside(card)]).await?;
+        assert_eq!((local.len(), outside.len()), (0, 0), "{gone}");
+        assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)), "{gone}");
+        assert_eq!(b.spent().await?, Usage::default(), "{gone}");
+    }
+    // Sans relais sur ce serveur : pareil.
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.service_chosen().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    assert_eq!(b.pass(vec![chosen()]).await, []);
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)));
+    Ok(())
+}
+
+/// Un accord retiré pendant que le modèle du serveur travaille : vérifié juste avant l'envoi, rien ne part.
+#[tokio::test]
+async fn ac_p6_t12_service_checked_again_before_sending() -> R {
+    for gone in [
+        "UPDATE ai_service SET contract_at = NULL, contract_by = NULL",
+        "UPDATE ai_service SET revision = gen_random_uuid()",
+        "UPDATE service_settings SET ai_uses = '{}'",
+    ] {
+        let b = bench().await?;
+        b.service_chosen().await?;
+        b.card(0).await?;
+        b.trial(QUESTION).await?;
+        let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+        let outside = Shared(Arc::new(ScriptedLlm::new(vec![])));
+        let (pool, joined) = (b.pool.clone(), outside.clone());
+        let connect: jobs::ai_drafts::Connect<Withdrawn> =
+            Box::new(move |_, _| Ok(Withdrawn(pool.clone(), joined.clone(), "SELECT 1", 1)));
+        let service = Some(Outlet { key: Arc::new(sealing()?), connect });
+        let drafter = Drafter { service, ..b.drafter(Withdrawn(b.pool.clone(), local.clone(), gone, 2)) };
+        run(&drafter, &b.clock, &mut OnePass(true)).await;
+        assert_eq!((local.0.requests().len(), outside.0.requests().len()), (2, 0), "{gone}");
+        let tried = b.tried().await?;
+        assert_eq!((tried.outcome, tried.sent), (Err(Reason::Unavailable), None), "{gone}");
+    }
+    Ok(())
+}
+
+/// Le service retiré pendant qu'il écrit : l'appel est abandonné.
+#[tokio::test]
+async fn ac_p6_t12_service_withdrawn_stops_the_call() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    b.service_chosen().await?;
+    b.card(0).await?;
+    b.asked(QUESTION).await?;
+    let local = Shared(Arc::new(ScriptedLlm::new(vec![chosen(), reply(FORM)])));
+    let pool = b.pool.clone();
+    let connect: jobs::ai_drafts::Connect<Either> =
+        Box::new(move |_, _| Ok(Either::Stuck(pool.clone(), "UPDATE service_settings SET ai_uses = '{}'")));
+    let service = Some(Outlet { key: Arc::new(sealing()?), connect });
+    let drafter = Drafter { service, ..b.drafter(Either::Ours(local)) };
+    tokio::time::timeout(Duration::from_secs(20), run(&drafter, &b.clock, &mut OnePass(true))).await?;
+    assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)));
+    Ok(())
+}
+
+/// Le modèle du serveur, ou un service qui ne répond jamais pendant que quelque chose change en base.
+enum Either {
+    Ours(Shared),
+    Stuck(PgPool, &'static str),
+}
+
+impl LlmClient for Either {
+    async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        match self {
+            Self::Ours(model) => model.complete(request).await,
+            Self::Stuck(pool, event) => {
+                let gone = sqlx::query(*event).execute(pool).await;
+                gone.map_err(|_| LlmError::Unavailable)?;
+                std::future::pending().await
+            }
+        }
+    }
 }

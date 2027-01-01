@@ -323,15 +323,25 @@ pub type LeftOut = Arc<dyn Fn(&[domain::source::Source]) -> usize + Send + Sync>
 
 /// Où tourne le modèle qui propose les réponses : l'écran et la politique de confidentialité le disent (P6-T11d). La traduction et le
 /// résumé lisent un message : ils restent toujours chez nous (ADR 0026).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AiPlace {
     /// Nos serveurs : celui de l'application, ou un serveur dédié de l'organisation.
+    #[default]
     Ours,
     /// Un service extérieur, par son nom : il reçoit la fiche à choix fermés, jamais le message.
     Outside(String),
 }
 
 impl AiPlace {
+    /// Le lieu en vigueur : le service choisi à l'écran (P6-T12b), sinon celui du modèle configuré, sinon nos serveurs, où rien ne part.
+    async fn now(ai: Option<&AiModel>, conn: &mut sqlx::PgConnection) -> Result<Self, store::conversation::RepoError> {
+        Ok(match (ai, store::ai_service::writer(conn).await?) {
+            (None, _) => Self::Ours,
+            (Some(_), Some(address)) => Self::Outside(admin_ai_service::name(&address)),
+            (Some(model), None) => model.place.clone(),
+        })
+    }
+
     /// La phrase `key`, ou `key-outside` avec le nom du service.
     fn say(&self, tr: &i18n::Tr<'_>, key: &str) -> String {
         match self {

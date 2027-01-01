@@ -6,7 +6,7 @@
 <div>
 <p><a href="/admin/ai">{{ tr.msg("ai-title") }}</a></p>
 <h1>{{ tr.msg("ai-sandbox-title") }}</h1>
-<p>{{ tr.msg("ai-sandbox-intro") }}</p>
+<p>{{ place.say(tr, "ai-sandbox-intro") }}</p>
 </div>
 </header>
 <p class="hint">{{ tr.msg("ai-sandbox-bot") }}</p>
@@ -57,6 +57,16 @@
 <li>{% if let Some(page) = card.page %}<a href="{{ page }}"><bdi>{{ card.title }}</bdi></a>{% else %}<bdi>{{ card.title }}</bdi>{% endif %}{% if card.cited %} · {{ tr.msg("ai-sandbox-cited") }}{% endif %}</li>
 {%- endfor %}
 </ol>
+{%- endif %}
+{%- if let Some(sent) = d.sent %}
+<h3>{{ tr.msg("ai-sandbox-sent") }}</h3>
+<p>{{ tr.msg("ai-sandbox-sent-help") }}</p>
+<details id="parti">
+<summary>{{ tr.msg("ai-sandbox-sent-show") }}</summary>
+<p class="essai-texte" dir="auto">{{ sent }}</p>
+</details>
+{%- else if self.stayed() %}
+<p id="rien-parti">{{ tr.msg("ai-sandbox-stayed") }}</p>
 {%- endif %}
 {%- if let Some(masked) = d.masked %}
 <h3>{{ tr.msg("ai-sandbox-masked") }}</h3>
