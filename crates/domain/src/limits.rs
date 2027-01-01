@@ -1602,3 +1602,10 @@ pub const ARTICLE_FEEDBACK_SHOWN: i64 = 20;
 /// `CHECK` de la migration 0126 (le plafond par sorte est tenu par `store::catalogue`).
 pub const CATALOGUE_ITEMS_MAX: usize = 100;
 pub const CATALOGUE_POSITION_MAX: u16 = 999;
+
+/// Numéro de téléphone isolé à l'affichage (`richtext::phones`) : chiffres au moins et au plus, signes au plus entre deux
+/// groupes, et chiffres à partir desquels un « 0 » après une espace commence le numéro suivant.
+pub const PHONE_MIN_DIGITS: usize = 8;
+pub const PHONE_MAX_DIGITS: usize = 18;
+pub const PHONE_MAX_GAP: usize = 2;
+pub const PHONE_FULL_DIGITS: usize = 10;

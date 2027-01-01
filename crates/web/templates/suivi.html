@@ -8,7 +8,7 @@
 {%- if m.ours %}
 <div class="mise">{% call rich::blocks(self.formatted(m), true) %}{% endcall %}</div>
 {%- else %}
-<p class="texte" dir="auto">{{ m.body }}</p>
+<p class="texte" dir="auto">{% call rich::isole(m.body) %}{% endcall %}</p>
 {%- endif %}
 </li>
 {%- endfor %}

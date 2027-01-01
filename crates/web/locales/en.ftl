@@ -54,6 +54,7 @@ codes-renew-intro = A new set replaces all your old codes, which will stop worki
 codes-renew-button = Generate new codes
 codes-renew-error = Generating the codes failed. Try again, or sign in again.
 passkeys-title = My passkeys
+passkeys-default-name = Passkey { $v }
 passkeys-created = added on
 passkeys-last-used = last used:
 passkeys-remove = Remove
@@ -127,6 +128,7 @@ status-resolved = Resolved
 status-closed = Closed
 status-spam = Spam
 mark-from-junk = Junk mail
+mark-send-failed = Sending failed
 mark-mention-unseen = Unread mention
 mark-sla-late = Overdue
 mark-sla-soon = Due soon
@@ -3425,7 +3427,7 @@ sending-waiting-notices = { $v ->
 sending-gaps = What is missing
 sending-gap-acks = no acknowledgement, because the sender cannot be verified (setting “Server that checks senders”).
 sending-gap-check = an email with an unknown outcome is not looked up in sent messages (setting “Sent folder”).
-sending-gaps-hint = This is set in “Mailboxes”, mailbox by mailbox.
+sending-gaps-hint = This is set on each mailbox’s page.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = Copy of all data
@@ -3909,7 +3911,8 @@ ai-topics-name = Topic
 ai-topics-words = Words
 ai-topics-too-many = Too many topics: { $v } at most.
 ai-topics-too-long = Line { $v }: too long, or more than 20 words.
-ai-topics-too-short = Line { $v }: the topic’s name or a word is missing, or a word has fewer than three letters.
+ai-topics-too-short = Line { $v }: a word is missing, or has fewer than three letters.
+ai-topics-no-name = Line { $v }: the topic name before the colon is missing.
 ai-topics-too-common = Line { $v }: this word is in almost every request. Choose a more precise one.
 ai-topics-sign = Line { $v }: it contains an invisible sign. Type it again.
 

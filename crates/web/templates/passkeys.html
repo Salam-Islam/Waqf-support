@@ -11,7 +11,7 @@
 <h2 id="account-passkeys">{{ tr.msg("passkeys-title") }}</h2>
 <ul id="passkeys" class="cles" data-error='{{ tr.msg("passkeys-remove-error") }}'>
 {%- for item in items %}
-<li><span>{{ item.label }} · {{ tr.msg("passkeys-created") }} <time datetime="{{ item.created }}">{{ tr.day(item.created) }}</time> · {{ tr.msg("passkeys-last-used") }} {% if let Some(day) = item.last_used %}<time datetime="{{ day }}">{{ tr.day(day) }}</time>{% else %}{{ tr.msg("passkeys-never-used") }}{% endif %}</span>
+<li><span>{{ tr.passkey(item.label) }} · {{ tr.msg("passkeys-created") }} <time datetime="{{ item.created }}">{{ tr.day(item.created) }}</time> · {{ tr.msg("passkeys-last-used") }} {% if let Some(day) = item.last_used %}<time datetime="{{ day }}">{{ tr.day(day) }}</time>{% else %}{{ tr.msg("passkeys-never-used") }}{% endif %}</span>
 {%- if items.len() > 1 %}
 <button type="button" class="button-neutral" data-after-reauth hidden data-remove="{{ item.id }}">{{ tr.msg("passkeys-remove") }}</button>
 {%- endif %}

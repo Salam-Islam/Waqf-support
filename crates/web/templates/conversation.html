@@ -422,7 +422,7 @@
 {%- endif %}
 {%- if !contact_notes.is_empty() %}
 <p class="fiche-sous">{{ tr.msg("card-notes") }}</p>
-<p class="fiche-notes" dir="auto">{{ contact_notes }}</p>
+<p class="fiche-notes" dir="auto">{% call rich::isole(contact_notes) %}{% endcall %}</p>
 {%- endif %}
 {%- if can_edit_contact %}
 <p class="back"><a href="/c/{{ number }}/contact">{{ tr.msg("card-link") }}</a></p>

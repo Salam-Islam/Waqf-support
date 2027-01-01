@@ -126,3 +126,6 @@ em:dir(rtl) { font-style: normal; text-decoration: underline dotted 1px; text-un
   h2, h3, h4 { break-after: avoid; }
   img, pre, blockquote { break-inside: avoid; }
 }
+
+/* Page de suivi : chaque ligne d'un message prend le sens de sa propre langue. */
+.echanges .texte { unicode-bidi: plaintext; }

@@ -54,6 +54,7 @@ codes-renew-intro = Une nouvelle série remplace tous vos anciens codes, qui ne 
 codes-renew-button = Générer de nouveaux codes
 codes-renew-error = La génération a échoué. Réessayez, ou reconnectez-vous.
 passkeys-title = Mes passkeys
+passkeys-default-name = Passkey { $v }
 passkeys-created = ajoutée le
 passkeys-last-used = dernier usage :
 passkeys-remove = Retirer
@@ -127,6 +128,7 @@ status-resolved = Résolue
 status-closed = Fermée
 status-spam = Spam
 mark-from-junk = Courrier indésirable
+mark-send-failed = Échec d'envoi
 mark-mention-unseen = Mention non lue
 mark-sla-late = En retard
 mark-sla-soon = Bientôt en retard
@@ -3416,7 +3418,7 @@ sending-waiting-notices = { $v ->
 sending-gaps = Ce qui manque
 sending-gap-acks = aucun accusé de réception, car l'expéditeur ne peut pas être vérifié (réglage « Serveur qui vérifie les expéditeurs »).
 sending-gap-check = un envoi au résultat inconnu n'est pas cherché dans les messages envoyés (réglage « Dossier des emails envoyés »).
-sending-gaps-hint = Cela se règle dans « Boîtes mail », boîte par boîte.
+sending-gaps-hint = Cela se règle dans la page de chaque boîte.
 
 # Copie de toutes les données (P2-T13d)
 whole-title = Copie de toutes les données
@@ -3900,7 +3902,8 @@ ai-topics-name = Sujet
 ai-topics-words = Mots
 ai-topics-too-many = Trop de sujets : { $v } au plus.
 ai-topics-too-long = Ligne { $v } : trop longue, ou plus de 20 mots.
-ai-topics-too-short = Ligne { $v } : il manque le nom du sujet ou un mot, ou un mot a moins de trois lettres.
+ai-topics-too-short = Ligne { $v } : il manque un mot, ou il a moins de trois lettres.
+ai-topics-no-name = Ligne { $v } : il manque le nom du sujet avant les deux-points.
 ai-topics-too-common = Ligne { $v } : ce mot est dans presque toutes les demandes. Choisissez-en un plus précis.
 ai-topics-sign = Ligne { $v } : elle contient un signe invisible. Retapez-la.
 

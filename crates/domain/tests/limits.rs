@@ -686,3 +686,9 @@ fn ac_p6_t3_translation_limits() {
     assert_eq!((limits::AI_RECAP_OUTPUT_TOKENS, limits::AI_RECAP_MAX_CHARS), (600, 2_000));
     assert_eq!(limits::AI_TRANSLATION_SHRINK, 6);
 }
+
+#[test]
+fn ac_p1_t22_phone_limits() {
+    assert_eq!((limits::PHONE_MIN_DIGITS, limits::PHONE_MAX_DIGITS), (8, 18));
+    assert_eq!((limits::PHONE_MAX_GAP, limits::PHONE_FULL_DIGITS), (2, 10));
+}
