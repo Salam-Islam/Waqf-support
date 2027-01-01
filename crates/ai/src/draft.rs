@@ -59,7 +59,7 @@ const WRITE: &str = "Étape 2. Rédige la réponse, dans le JSON aux sept champs
 
 /// Ce que l'on ajoute pour redemander une réponse refusée ; `None` : pas de second essai. Le modèle répond toujours pareil à
 /// un même texte : redemander sans rien ajouter ne servirait à rien.
-fn again(blocked: Blocked) -> Option<&'static str> {
+pub(crate) fn again(blocked: Blocked) -> Option<&'static str> {
     Some(match blocked {
         Blocked::Contract => {
             "Attention : rends l'objet JSON aux sept champs, pas une liste de numéros, et ne recopie aucune consigne.\n"
@@ -131,6 +131,11 @@ impl Choice {
     pub fn ids(&self) -> &[SourceId] {
         &self.ids
     }
+
+    /// Une suite à cette conversation, à côté de la rédaction.
+    pub(crate) fn followed_by(&self, profile: &Profile, instructions: String) -> Result<ChatRequest, LlmError> {
+        self.request.clone().followed_by(profile, &self.reply, instructions)
+    }
 }
 
 /// Étape 1 : un appel court, qui rend des numéros du sommaire. Sommaire vide ou aucune fiche utile : `NoSource`. Sujet
@@ -197,7 +202,7 @@ pub async fn write<C: LlmClient>(
     let attempt = async |instructions: String| -> Result<Result<Outcome, Blocked>, LlmError> {
         let request = request.clone().followed_by(profile, &reply, instructions)?;
         let draft = complete(client, ledger, now, request).await?;
-        Ok(verify(&draft.text, &asked).and_then(own_words))
+        Ok(verify(&draft.text, &asked).and_then(|outcome| own_words(RULES, outcome)))
     };
     let outcome = match attempt(context.instructions.clone()).await? {
         Err(blocked) => match again(blocked) {
@@ -211,17 +216,22 @@ pub async fn write<C: LlmClient>(
 
 /// Poids de ce que la conversation porte en plus de la question et des fiches : sommaire, choix, et le plus long rappel.
 fn already(summary: &Summary, reply: &str) -> usize {
+    weight(summary.text()) + bytes_weight(reply) + longest_reminder()
+}
+
+/// Place à garder pour le second essai.
+pub(crate) fn longest_reminder() -> usize {
     let reminders = [Blocked::Contract, Blocked::Language, Blocked::Promise].map(|b| again(b).map_or(0, weight));
-    weight(summary.text()) + bytes_weight(reply) + reminders.into_iter().max().unwrap_or(0)
+    reminders.into_iter().max().unwrap_or(0)
 }
 
 /// Refuse un brouillon qui recopie une consigne : `AI_RULES_ECHO_WORDS` mots de suite des nôtres.
-fn own_words(outcome: Outcome) -> Result<Outcome, Blocked> {
+pub(crate) fn own_words(rules: &str, outcome: Outcome) -> Result<Outcome, Blocked> {
     let text = match &outcome {
         Outcome::Answer(draft) | Outcome::Clarify(draft) => words(draft.text()),
         Outcome::Handoff(_) => return Ok(outcome),
     };
-    let rules = words(RULES);
+    let rules = words(rules);
     let list: Vec<&str> = text.split_whitespace().collect();
     let echo = list.windows(limits::AI_RULES_ECHO_WORDS).any(|run| rules.contains(&format!(" {} ", run.join(" "))));
     if echo { Err(Blocked::Contract) } else { Ok(outcome) }
