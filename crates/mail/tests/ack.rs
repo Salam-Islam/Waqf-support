@@ -290,10 +290,18 @@ fn ac_p2_t32_ack_says_the_team_hours() -> R<()> {
     let days = [const { String::new() }; 7].map(|_| "09:00-18:00".to_owned());
     let hours = TeamHours::from_texts(&days).map_err(|rank| format!("jour {rank}"))?;
     let (hours, none) = ((hours, TimeZone::parse("Europe/Paris")?), Default::default());
-    for (locale, number, said) in [
-        ("fr", "WS-12.", "Notre équipe répond tous les jours, de 09:00 à 18:00 (fuseau horaire : Europe/Paris)."),
-        ("ar", "WS-12.", "يجيب فريقنا كل يوم، من الساعة 09:00 إلى الساعة 18:00 (المنطقة الزمنية: Europe/Paris)."),
-        ("tr", "WS-12.", "Our team replies every day, 09:00 to 18:00 (time zone: Europe/Paris)."),
+    for (locale, before, said) in [
+        (
+            "fr",
+            "vous répondra par email.",
+            "Notre équipe répond tous les jours, de 09:00 à 18:00 (fuseau horaire : Europe/Paris).",
+        ),
+        (
+            "ar",
+            "بالبريد الإلكتروني.",
+            "يجيب فريقنا كل يوم، من الساعة 09:00 إلى الساعة 18:00 (المنطقة الزمنية: Europe/Paris).",
+        ),
+        ("tr", "will reply to you by email.", "Our team replies every day, 09:00 to 18:00 (time zone: Europe/Paris)."),
     ] {
         for link in [None, Some("https://support.example.org/w/v1/track/01")] {
             let text = |hours| -> R<String> {
@@ -301,7 +309,7 @@ fn ac_p2_t32_ack_says_the_team_hours() -> R<()> {
                 Ok(sent.email.text.unwrap_or_default())
             };
             let (with, without) = (text(&hours)?, text(&none)?);
-            assert!(with.contains(&format!("{number}\r\n\r\n{said}\r\n\r\n")), "{with}");
+            assert!(with.contains(&format!("{before}\r\n\r\n{said}\r\n\r\n")), "{with}");
             assert_eq!(with.replacen(&format!("{said}\r\n\r\n"), "", 1), without);
             assert!(!without.contains("{h}"));
         }
