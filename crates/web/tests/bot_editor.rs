@@ -708,8 +708,9 @@ async fn ac_p5_t18_drawn_text_names_its_field() -> R {
     let (agent, cookie) = signed_in(&pool, "admin").await?;
     let (_, reader) = signed_in(&pool, "agent").await?;
     let blocks = r#"[{"id":1,"type":"start","next":2},
-        {"id":2,"type":"buttons","text":{"fr":"Quel souci ?"},"buttons":[{"label":{"ar":"نعم","fr":"Oui"},"next":3},{"label":{"ar":"لا"},"next":3}]},
-        {"id":3,"type":"team"}]"#;
+        {"id":2,"type":"buttons","text":{"fr":"Quel souci ?"},"buttons":[{"label":{"ar":"نعم","fr":"Oui"},"next":3},{"label":{"ar":"لا"},"next":4}]},
+        {"id":3,"type":"team"},
+        {"id":4,"type":"question","name":"Prénom","answer":"short_text","text":{"fr":"Votre prénom ?"},"fallback":{},"received":3,"skipped":3}]"#;
     let plan = format!(
         r#"{{"format":3,"flows":[{{"id":1,"name":"Essai","kind":"default","blocks":{blocks}}}],"responses":[]}}"#
     );
@@ -719,10 +720,10 @@ async fn ac_p5_t18_drawn_text_names_its_field() -> R {
         .execute(&pool)
         .await?;
     let (_, html) = get(&app, "/bot", &cookie, "en").await?;
-    for field in ["champ-2-text-fr", "champ-2-button-0-fr", "champ-2-button-1-ar"] {
+    for field in ["champ-2-text-fr", "champ-2-button-0-fr", "champ-2-button-1-ar", "champ-4-text-fr"] {
         assert!(html.contains(&format!(r#"data-ecrit="{field}""#)), "{field} : {html}");
     }
-    assert_eq!(html.matches("data-ecrit=").count(), 3, "rien à écrire sur l'équipe ni le Début");
+    assert_eq!(html.matches("data-ecrit=").count(), 4, "rien à écrire sur l'équipe ni le Début");
     // La fiche se nomme par ce que dit le bloc, et par sa sorte quand il ne dit rien.
     assert!(html.contains(r#"<h2 id="fiche-2-nom" data-court="Quel souci ?">"#), "{html}");
     assert!(!html.contains(r#"data-court="""#) && html.contains(r#"<h2 id="fiche-3-nom" data-court=""#), "{html}");
