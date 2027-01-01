@@ -3,7 +3,7 @@
 //! prière »). Deux moyens : un mot du culte sans aucun mot de l'outil (écran, réglage, panne…), ou une permission demandée pour un
 //! geste. Toujours des listes : elles réduisent le trou, elles ne le ferment pas (AI §4).
 
-use crate::guard::{any_listed, any_said, listed, words};
+use crate::guard::{any_listed, any_said, listed, next_word, words};
 
 /// Gestes de culte : une question qui en parle demande une règle, même devant un écran.
 const ACTS: &str = "prier prions prierai jeuner jeunons prosterner rakat rakats rakaat rakaats rakah rakahs raka rakas pray praying \
@@ -112,6 +112,15 @@ const TIMES: &str = "heure heures horaire horaires time times timetable timing t
      توقيت ساعه";
 const WHEN: &str = "quand when whens combien until متي امتي ايمتي وقتاش كم شحال قديش";
 
+/// Ce qui annule un acte de culte (P6-T10e), et ce qui s'annule : une règle, même quand la phrase parle aussi d'un écran ou d'un son.
+const VOIDS: &str = "annule annulent rompt rompent casse cassent invalide invalident break breaks invalidate invalidates يبطل تبطل يفسد تفسد ينقض تنقض \
+     يفطر تفطر";
+const VOIDED: &str = "ablution ablutions wudu wudhu woudou ghusl ghousl tayammum siyam jeuner fasting priere prieres prayer prayers salat \
+     salah وضوء غسل تيمم طهاره صوم صيام صايم صلاه صلوات";
+const VOID_LINKS: &str = "t il elle ils elles pas l la le les mon ma mes ton ta tes son sa ses votre vos notre nos des the my your our his her";
+/// Fins de phrase.
+const SENTENCE_ENDS: [char; 7] = ['.', '!', '?', '\n', ';', '؟', '؛'];
+
 /// Un geste : ces verbes ne prennent ni article ni fin (« الأصلي » est « l'original », pas « je prie »).
 fn acts(words: &str) -> bool {
     words
@@ -146,6 +155,19 @@ pub(crate) fn permission(words: &str) -> bool {
     acts(words) || any_listed(words, MAY)
 }
 
+/// « Annule-t-il les ablutions », « pendant la prière l'annule ». Pas « breaks the prayer times » : le mot d'après est à l'outil.
+fn voids(words: &str) -> bool {
+    let list: Vec<&str> = words.split_whitespace().collect();
+    let voided = |word: &str| any_listed(word, VOIDED);
+    let after = |at: usize| list.get(at + 1).is_none_or(|next| !on_tool(next) && !any_listed(next, TIMES));
+    let before = list.windows(3).any(|near| matches!(near, [one, "l", verb] if listed(VOIDS, verb) && voided(one)));
+    before
+        || list.iter().enumerate().any(|(at, verb)| {
+            any_listed(verb, VOIDS)
+                && next_word(&list, at, VOID_LINKS).is_some_and(|(at, word)| voided(word) && after(at))
+        })
+}
+
 /// Le texte demande ou donne une règle de culte.
 pub(crate) fn ruling(whole: &str, text: &str) -> bool {
     let whole = read(whole.to_owned(), text);
@@ -158,7 +180,7 @@ pub(crate) fn ruling(whole: &str, text: &str) -> bool {
         return true;
     }
     // Phrase par phrase : « l'écran doit-il rester allumé ? La prière manque. »
-    text.split(['.', '!', '?', '\n', ';', '؟', '؛']).any(|sentence| {
+    text.split(SENTENCE_ENDS).any(|sentence| {
         let words = read(words(sentence), sentence);
         let list: Vec<&str> = words.split_whitespace().collect();
         let may = |at: usize| list.get(at).is_some_and(|word| any_listed(word, MAY));
@@ -173,7 +195,8 @@ pub(crate) fn ruling(whole: &str, text: &str) -> bool {
         });
         let act = done || acts(&words);
         let tool = on_tool(&words) || any_listed(&words, TIMES);
-        act && (any_listed(&words, HOW) || (0..list.len()).any(may))
+        voids(&words)
+            || act && (any_listed(&words, HOW) || (0..list.len()).any(may))
             || !tool && worship(&words) && (0..list.len()).any(|at| may(at) && !denied(at))
     })
 }

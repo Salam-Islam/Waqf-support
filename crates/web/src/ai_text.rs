@@ -152,6 +152,8 @@ pub(crate) struct Recap {
     pub(crate) cut: bool,
     pub(crate) numbers_differ: bool,
     pub(crate) stale: bool,
+    /// Un tiers ou un expéditeur non prouvé a écrit dans l'échange.
+    pub(crate) others: bool,
 }
 
 /// `None` : échange court, ou lecture impossible. À n'appeler que si l'IA résume.
@@ -180,7 +182,16 @@ pub(crate) async fn recap_panel(
     };
     let lang = lang.to_owned();
     let recap = match found.written {
-        None => Recap { said, ask: true, lang, blocks: Vec::new(), cut: false, numbers_differ: false, stale: false },
+        None => Recap {
+            said,
+            ask: true,
+            lang,
+            blocks: Vec::new(),
+            cut: false,
+            numbers_differ: false,
+            stale: false,
+            others: found.others,
+        },
         Some((text, stale)) => Recap {
             said,
             ask: stale,
@@ -189,6 +200,7 @@ pub(crate) async fn recap_panel(
             cut: text.cut,
             numbers_differ: text.numbers_differ,
             stale,
+            others: found.others,
         },
     };
     Some(recap)

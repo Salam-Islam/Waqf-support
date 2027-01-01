@@ -164,6 +164,8 @@ pub enum TextKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Voice {
     Contact,
+    /// Une autre personne dans le fil, ou un expéditeur que rien ne prouve : ses mots ne passent pas pour ceux du contact.
+    Other,
     Team,
 }
 
