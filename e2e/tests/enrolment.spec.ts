@@ -7559,6 +7559,9 @@ test("ac_p6_t11_ai_service_e2e", async ({ browser }, info) => {
     const [service, address, model] = [tab.locator('select[name="service"]'), tab.locator('input[name="address"]'), tab.locator('input[name="model"]')];
     await expect(address).toBeHidden();
     await sound("page");
+    // Sans service, son formulaire est rangé (P1-T27d).
+    await expect(service).toBeHidden();
+    await tab.locator("#regler-service > summary").press("Enter");
     await service.selectOption("other");
     await address.fill("http://llm.example.org");
     await model.fill("modele-1");

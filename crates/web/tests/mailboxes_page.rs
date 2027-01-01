@@ -565,3 +565,41 @@ async fn ac_p2_t53_mailbox_command_in_a_cluster() -> R {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+/// P1-T27d : sur une boîte, l'état, les derniers emails et les gestes ; ses serveurs sous un repli. Un mot de passe absent n'y
+/// est jamais, avec la commande à lancer.
+#[tokio::test]
+async fn ac_p1_t27_mailbox_folds_servers_never_a_missing_password() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let dir = folder("replis")?;
+    let app = app(&pool, Some(&dir), true)?;
+    let owner = account(&pool, "owner", 1).await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'example.org', 'imap.example.org', 993, 'smtp.example.org', 465, 'mailbox-support')",
+    )
+    .execute(&pool)
+    .await?;
+    // Ce que montre la boîte, puis ce que cache son repli.
+    let read = async || -> R<(String, String)> {
+        let (_, html) = get(&app, PAGE, &owner).await?;
+        let (shown, rest) = html.split_once("<details class=\"plus\">").ok_or("repli absent")?;
+        Ok((shown.to_owned(), rest.split_once("</details>").ok_or("fin")?.0.to_owned()))
+    };
+    let (shown, folded) = read().await?;
+    assert!(shown.contains("absent du serveur") && shown.contains("mailbox-secret.sh mailbox-support"), "{shown}");
+    assert!(folded.contains("imap.example.org") && !folded.contains("Mot de passe"), "{folded}");
+    for kept in ["Dernier email reçu", "Tester", "Modifier", "En service"] {
+        assert!(shown.contains(kept), "{kept} : {shown}");
+    }
+    put(&dir.join("mailboxes/mailbox-support"), "tres-secret")?;
+    let (shown, folded) = read().await?;
+    assert!(!shown.contains("Mot de passe") && folded.contains("présent sur le serveur"), "{folded}");
+
+    // Une boîte ouverte depuis la mise en route : un seul lien de retour, vers la liste.
+    let (_, html) = get(&app, EDIT, &owner).await?;
+    assert!(get(&app, PAGE, &owner).await?.1.contains(r#"<p class="back"><a href="/admin/start">"#));
+    assert_eq!(html.matches(r#"<p class="back">"#).count(), 1, "{html}");
+    assert!(html.contains("Voir l&#39;effet sur la boîte"), "{html}");
+    Ok(())
+}

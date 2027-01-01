@@ -7,6 +7,9 @@
 <h1>{{ tr.msg("ai-title") }}</h1>
 <p>{{ place.say(tr, "ai-intro") }}</p>
 </div>
+{%- if model %}
+<a class="btn-2" href="/admin/ai/sandbox">{{ tr.msg("ai-sandbox-title") }}</a>
+{%- endif %}
 </header>
 {%- if let Some(n) = notice %}
 {%- if n.is_error() %}
@@ -16,15 +19,23 @@
 {%- endif %}
 {%- endif %}
 {%- if !model %}
-<p id="sans-modele">{{ tr.msg("ai-no-model") }} {{ tr.msg("ai-no-model-help") }}</p>
+<div id="sans-modele"{% if on %} class="a-regarder"{% endif %}>{{ tr.msg("ai-no-model") }} {{ tr.msg("ai-no-model-help") }}</div>
 {%- endif %}
-<form class="reglages-form" action="/admin/ai/confirm" method="get">
+<section class="reglage-bloc">
+<div>
+<h2>{{ tr.msg("ai-team") }}</h2>
+{%- if model %}
+<p class="hint" id="aide-usages">{{ tr.msg("ai-uses-help") }}</p>
+{%- endif %}
+</div>
+<div>
+{#- `novalidate` : le navigateur bloquerait sans rien dire sur un champ rangé sous un repli fermé ; le serveur nomme le champ et ouvre le repli. #}
+<form class="reglages-form" action="/admin/ai/confirm" method="get" novalidate>
 <label><input type="checkbox" name="ai_on" value="1"{% if on %} checked{% endif %}{% if !owner || !model && !on %} disabled{% endif %} aria-describedby="aide-ai_on{% if !model %} sans-modele{% endif %}"> {{ tr.msg("setting-ai_on") }}</label>
 <p class="hint" id="aide-ai_on">{{ tr.msg("ai-on-help") }}{% if !owner %} {{ tr.msg("ai-owner-only") }}{% endif %}</p>
 {%- if model %}
-<fieldset id="usages" aria-describedby="aide-usages">
+<fieldset id="usages" class="usages" aria-describedby="aide-usages">
 <legend>{{ tr.msg("ai-uses") }}</legend>
-<p class="hint" id="aide-usages">{{ tr.msg("ai-uses-help") }}</p>
 {%- for u in uses %}
 <label>{{ tr.msg(&format!("setting-{}", u.of.setting())) }}
 <select name="{{ u.of.setting() }}" aria-describedby="lit-{{ u.of.code() }}"{% if !owner %} disabled{% endif %}>
@@ -38,7 +49,7 @@
 {%- if s.saved.is_none() %}
 <p class="hint">{{ tr.msg("ai-outside-how") }} <a href="#service">{{ tr.msg("ai-service-title") }}</a></p>
 {%- else if !s.missing.is_empty() %}
-<div id="manque"><p>{% if self.outside() %}{{ tr.msg("ai-missing-chosen") }}{% else %}{{ tr.msg("ai-missing") }}{% endif %}</p>
+<div id="manque"{% if self.outside() %} class="a-regarder"{% endif %}><p>{% if self.outside() %}{{ tr.msg("ai-missing-chosen") }}{% else %}{{ tr.msg("ai-missing") }}{% endif %}</p>
 <ul>
 {%- for one in s.missing %}
 <li>{{ tr.msg(crate::admin_ai_service::missing_key(**one)) }}</li>
@@ -48,29 +59,30 @@
 {%- endif %}
 {%- endif %}
 {%- endfor %}
-<p>{{ tr.msg("ai-use-bot") }}</p>
-<p>{{ tr.msg("ai-use-voice") }}</p>
+<p class="hint">{{ tr.msg("ai-use-bot") }} {{ tr.msg("ai-use-voice") }}</p>
 </fieldset>
 {%- endif %}
+<details id="limites" class="plus"{% if self.limits_wrong() %} open{% endif %}>
+<summary>{{ limits }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 {%- for f in inputs %}
 <label>{{ tr.msg(f.label) }}
 {% call fields::number(f, "quoi-" ~ f.field.name ~ " aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
 <p class="hint" id="quoi-{{ f.field.name }}">{{ tr.msg(&format!("{}-help", f.label)) }}</p>
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
+</details>
 {%- if owner %}
-<p><button class="button-neutral">{{ tr.msg("settings-check") }}</button></p>
+<p><button class="button-neutral">{{ tr.msg("ai-check") }}</button></p>
 {%- endif %}
 </form>
-<p><a href="/admin/ai/topics">{{ tr.msg("ai-topics-title") }}</a> : {{ tr.msg("ai-topics-link") }}</p>
-{%- if model %}
-<p><a href="/admin/ai/sandbox">{{ tr.msg("ai-sandbox-title") }}</a> : {{ tr.msg("ai-sandbox-link") }}</p>
-{%- endif %}
-{%- if let Some(s) = service %}
-{% include "admin_ai_service.html" %}
-{%- endif %}
+</div>
+</section>
 {%- if let Some(c) = cards %}
+<section class="reglage-bloc">
+<div>
 <h2 id="fiches">{{ tr.msg("ai-cards") }}</h2>
+</div>
+<div>
 <p>{{ tr.with("ai-cards-known", c.known) }}{% if c.known == 0 && c.missing.is_empty() %} {{ tr.msg("ai-cards-write") }}{% endif %}</p>
 {%- if !c.missing.is_empty() %}
 <p>{{ tr.msg("ai-cards-missing") }}</p>
@@ -80,5 +92,24 @@
 {%- endfor %}
 </ul>
 {%- endif %}
+</div>
+</section>
+{%- endif %}
+<section class="reglage-bloc">
+<div>
+<h2>{{ tr.msg("ai-topics-title") }}</h2>
+<p class="hint">{{ tr.msg("ai-topics-intro") }}</p>
+</div>
+<div>
+<ul>
+<li>{{ tr.msg("ai-topics-prayer") }}</li>
+<li>{{ tr.msg("ai-topics-religious") }}</li>
+<li>{{ tr.msg("ai-topics-mosque") }}</li>
+</ul>
+<p><a href="/admin/ai/topics">{{ tr.msg("ai-topics-open") }}</a></p>
+</div>
+</section>
+{%- if let Some(s) = service %}
+{% include "admin_ai_service.html" %}
 {%- endif %}
 {% endblock %}

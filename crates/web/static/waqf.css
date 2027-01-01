@@ -1811,14 +1811,34 @@ main > .droits-revue { max-inline-size: var(--texte); }
 .seule > main > .reglage-bloc + .reglage-bloc { margin-block-start: var(--u6); }
 .reglage-bloc > div > :first-child { margin-block-start: 0; }
 .reglage-bloc .hint { font-size: var(--t-13); }
-.reglage-bloc .reglages-form > label:has(> input[type="number"]) { display: flex; align-items: center; justify-content: space-between; gap: var(--u4); }
-.reglage-bloc .reglages-form > label > input[type="number"] { flex: none; inline-size: 6.5rem; margin: 0; }
-.reglage-bloc .reglages-form > label > select { display: block; margin-block-start: var(--u1); }
+.reglage-bloc .usages > label, .reglage-bloc :is(.reglages-form, .reglages-form > .plus) > label:has(> input[type="number"]) { display: flex; align-items: center; justify-content: space-between; gap: var(--u4); }
+.reglage-bloc :is(.reglages-form, .reglages-form > .plus) > label > input[type="number"] { flex: none; inline-size: 6.5rem; margin: 0; }
+.reglage-bloc :is(.reglages-form, .champs) > label > select { display: block; margin-block-start: var(--u1); }
 @media (max-width: 59.9375rem) { .reglage-bloc { grid-template-columns: minmax(0, 1fr); } }
-.reglage-bloc .reglages-form > label:first-of-type { margin-block-start: 0; }
+.reglage-bloc :is(.reglages-form, .champs) > label:first-of-type { margin-block-start: 0; }
 .reglages-form .plus { max-inline-size: 34rem; }
 .reglages-form fieldset { margin: 0; padding: 0; border: 0; }
 .reglages-form legend { padding: 0; font-weight: var(--gras-nom); }
+/* Une page en un seul formulaire, coupé en blocs (P1-T27d) : chaque bloc garde ses champs à droite. */
+.reglages-form > .reglage-bloc + .reglage-bloc { margin-block-start: var(--u6); }
+/* Page « IA » : une fonction par ligne, son modèle en face, ce qu'elle lit dessous. */
+.reglages-form .usages { margin-block: var(--u5) var(--u4); }
+.usages > .hint { margin-block-start: 0; }
+.reglage-bloc .usages > label { margin-block-start: var(--u3); text-wrap: balance; }
+.usages > .hint:last-child { margin-block-start: var(--u5); }
+.usages select { flex: none; margin: 0; }
+@media (max-width: 47.9375rem) { .reglage-bloc .usages > label { flex-wrap: wrap; gap: var(--u1) var(--u4); } }
+.usages > #manque { max-inline-size: 34rem; }
+.usages > #manque p { margin-block: 0 var(--u1); }
+.usages > #manque.a-regarder { margin-block: var(--u2) var(--u4); }
+#choix-service fieldset { margin-block-start: var(--u4); }
+.reglage-bloc > div > ul:not([class]) { padding-inline-start: var(--u5); }
+/* Une boîte mail : ce qui est passé par elle, une ligne chacun. */
+.courriers { margin: 0 0 var(--u3); }
+.courriers div { display: flex; flex-wrap: wrap; gap: 0 var(--u1); }
+.courriers dd { margin: 0; }
+.boite .plus, #service .plus { max-inline-size: 34rem; }
+.service-gestes .btn-2 { box-sizing: border-box; }
 /* Un repli d'un seul tableau : son titre est le nom du repli (P1-T27). */
 .plus > summary > h2 { margin: 0; color: inherit; font: inherit; }
 .seule > main > .plus { border-block-start: 1px solid var(--trait-doux); padding-block: var(--u1); }
@@ -1826,7 +1846,7 @@ main > .droits-revue { max-inline-size: var(--texte); }
 .seule > main > :not(.plus) + .plus { margin-block-start: var(--u6); }
 .a-regarder .hint { color: var(--encre-2); }
 /* Une ligne par nombre : son nom reste près de lui. Le texte d'une case reste à côté d'elle quand il passe à la ligne. */
-.reglage-bloc .reglages-form > :is(label, .hint) { max-inline-size: 34rem; }
+.reglage-bloc :is(.reglages-form, .champs, .usages, .plus) > :is(label, .hint) { max-inline-size: 34rem; }
 .reglages-form label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; align-items: flex-start; gap: var(--u2); }
 .reglages-form label > input:is([type="checkbox"], [type="radio"]) { flex: none; }
 .reglages-form > .plus { margin-block: var(--u4); }

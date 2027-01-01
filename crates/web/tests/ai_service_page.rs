@@ -352,3 +352,34 @@ async fn ac_p6_t11_external_not_turned_on_before_its_conditions() -> R {
     assert_eq!(post(&app, "/admin/ai/confirm", &owner, body).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }
+
+/// P1-T27d : sans service, son formulaire est rangé sous son nom ; il s'ouvre quand une saisie est refusée ou qu'une condition
+/// reste à cocher, et se range une fois tout fait.
+#[tokio::test]
+async fn ac_p1_t27_service_form_opens_when_it_is_needed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, Some(&Arc::new(Mutex::new(Fake::default()))))?;
+    let owner = account(&pool, "owner", 1).await?;
+    let fold = |html: &str| -> R<(bool, String)> {
+        let rest = html.split_once(r#"<details id="regler-service" class="plus""#).ok_or("repli absent")?.1;
+        let (open, rest) = rest.split_once('>').ok_or("repli")?;
+        Ok((open.contains("open"), rest.split_once("</summary>").ok_or("nom")?.0.to_owned()))
+    };
+    let (open, name) = fold(&get(&app, PAGE, &owner).await?.1)?;
+    assert!(!open && name.contains("Enregistrer un service"), "{name}");
+    let (_, html) =
+        get(&app, "/admin/ai/service/confirm?service=other&address=http://a.example.org&model=m", &owner).await?;
+    assert!(fold(&html)?.0, "saisie refusée : {html}");
+    save(&app, &pool, &owner, "https://api.example.org/v1", SECRET).await?;
+    let (open, name) = fold(&get(&app, PAGE, &owner).await?.1)?;
+    assert!(open && name.contains("conditions"), "deux cases à cocher : {name}");
+    for (change, open) in [
+        ("UPDATE ai_service SET contract_at = now(), contract_by = (SELECT id FROM agents)", true),
+        ("UPDATE ai_service SET register_at = now(), register_by = (SELECT id FROM agents)", false),
+        ("UPDATE ai_service SET contract_at = NULL, contract_by = NULL", true),
+    ] {
+        sqlx::query(change).execute(&pool).await?;
+        assert_eq!(fold(&get(&app, PAGE, &owner).await?.1)?.0, open, "{change}");
+    }
+    Ok(())
+}

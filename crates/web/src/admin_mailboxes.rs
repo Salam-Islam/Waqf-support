@@ -127,6 +127,18 @@ struct Line {
     sent: Option<Moment>,
 }
 
+impl Line {
+    /// Les derniers emails passés par la boîte : libellé, quand.
+    fn passed(&self) -> [(&'static str, Option<&Moment>); 2] {
+        [("mailbox-last-received", self.received.as_ref()), ("mailbox-last-sent", self.sent.as_ref())]
+    }
+
+    /// Chaque mot de passe attendu est sur le serveur.
+    fn ready(&self) -> bool {
+        self.secrets.iter().all(|secret| secret.present)
+    }
+}
+
 #[derive(Template)]
 #[template(path = "admin_mailboxes.html")]
 struct ListPage<'a> {

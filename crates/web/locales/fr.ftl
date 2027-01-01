@@ -3836,6 +3836,13 @@ mailbox-secret-how = Pour le poser, connectez-vous au serveur et lancez cette co
 mailbox-secret-how-cluster = Pour le poser, lancez cette commande depuis l’ordinateur qui a accès au cluster, dans le dossier du projet. Elle demande le mot de passe sans l’afficher ; il arrive ici en deux minutes environ.
 mailbox-edit-intro = Votre hébergeur donne ces informations dans son aide, souvent sous « IMAP et SMTP ».
 mailbox-server-first = Prévoyez l'aide de la personne qui gère le serveur : le mot de passe ne se tape pas ici, il se pose sur le serveur. Vous pouvez remplir cette page et l'enregistrer avant ; la commande à lui donner s'affiche ensuite.
+mailbox-part-servers = Adresse et serveurs
+mailbox-part-secret = Mot de passe et contrôle des expéditeurs
+mailbox-part-more = Réglages facultatifs
+mailbox-part-on = Mise en service
+mailbox-check = Voir l'effet sur la boîte
+mailbox-servers = Serveurs
+mailbox-servers-secret = Serveurs et mot de passe
 mailbox-more = Identifiant d'envoi et dossiers
 mailbox-wrong = À corriger : { $v }. L’aide sous ce champ dit ce qui est attendu.
 mailbox-taken = Cette adresse a déjà sa boîte. Modifiez-la depuis la liste.
@@ -3882,7 +3889,6 @@ mailbox-received = Cette boîte a déjà reçu des emails. Changer son serveur d
 
 # Bac à sable de l’IA, page /admin/ai/sandbox (P6-T7)
 ai-sandbox-title = Essayer l’IA
-ai-sandbox-link = une question inventée, et ce qu’elle répondrait.
 ai-sandbox-intro = Posez une question inventée et voyez ce que l’IA proposerait à un agent. Rien n’est envoyé, rien ne s’ajoute aux demandes. L’essai marche même quand l’IA est éteinte.
 ai-sandbox-intro-outside = Posez une question inventée et voyez ce que l’IA proposerait à un agent. { $v } recevra une fiche à choix fermés et vos textes publics, jamais votre question. Rien ne s’ajoute aux demandes. L’essai marche même quand l’IA est éteinte.
 ai-sandbox-bot = Le bot du site n’appelle pas l’IA : il suit son plan, puis passe la demande à une personne.
@@ -3924,7 +3930,6 @@ ai-check-14 = Refusée : à la seconde lecture, l’IA n’est pas sûre qu’el
 
 # Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
 ai-topics-title = Sujets réservés à une personne
-ai-topics-link = ce que l’IA ne traite jamais.
 ai-topics-intro = Sur ces sujets, l’IA ne propose rien : une personne répond.
 ai-topics-always = Toujours réservés
 ai-topics-prayer = Les horaires de prière
@@ -3945,6 +3950,15 @@ ai-topics-too-common = Ligne { $v } : ce mot est dans presque toutes les demande
 ai-topics-sign = Ligne { $v } : elle contient un signe invisible. Retapez-la.
 
 # Service d'IA extérieur, page /admin/ai (P6-T11e2)
+ai-team = Ce que l’IA fait pour l’équipe
+ai-check = Voir l'effet sur l'IA
+ai-limits-calls = { $v } appels par jour au plus
+ai-limits-days = fiches vérifiées depuis moins de { $v } jours
+ai-limits-any-age = fiches sans limite d’âge
+ai-topics-open = Voir ou ajouter des sujets
+ai-service-add = Enregistrer un service
+ai-service-change = Service, modèle, clé et conditions
+ai-service-check = Voir l'effet sur le service
 ai-uses = Un modèle par fonction
 setting-ai_use_drafts = Proposer une réponse
 setting-ai_use_translate = Traduire un message ou une réponse

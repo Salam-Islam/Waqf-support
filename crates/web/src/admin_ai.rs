@@ -127,6 +127,8 @@ struct Page<'a> {
     /// Le modèle de chaque fonction (P6-T12).
     uses: Vec<UseRow>,
     inputs: Vec<Input>,
+    /// Les limites en place, en mots : le nom de leur repli.
+    limits: String,
     /// Sans modèle, l'IA ne lit rien.
     cards: Option<Cards>,
     /// Un autre service que le modèle du serveur (P6-T11e2).
@@ -134,6 +136,11 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
+    /// Une limite est à corriger : son repli s'ouvre.
+    fn limits_wrong(&self) -> bool {
+        matches!(self.notice, Some(Notice::TooFew(_))) || self.inputs.iter().any(|input| input.wrong)
+    }
+
     /// Le service extérieur est le choix montré.
     fn outside(&self) -> bool {
         self.uses.iter().flat_map(|row| &row.choices).any(|one| one.chosen && one.model == UseModel::Service)
@@ -251,7 +258,10 @@ async fn render_page(
     let inputs = inputs.collect();
     let (owner, model) = (can_change_sensitive_settings(principal).is_ok(), state.ai.is_some());
     let mut res = with_nav(state, headers, principal, "/admin/ai", |tr, csrf_token, nav| {
-        render(&Page { tr, nav, csrf_token, notice, owner, model, place, on, uses, inputs, cards, service })
+        let [_, days] = settings.values();
+        let days = if days == 0 { tr.msg("ai-limits-any-age") } else { tr.with("ai-limits-days", days) };
+        let limits = format!("{} · {days}", tr.with("ai-limits-calls", settings.calls()));
+        render(&Page { tr, nav, csrf_token, notice, owner, model, place, on, uses, inputs, limits, cards, service })
     })
     .await;
     if res.status().is_success() {

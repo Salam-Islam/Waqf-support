@@ -10,9 +10,11 @@
 {% let shortcuts = &crate::inbox::PAGE_SHORTCUTS %}{% include "shortcuts_help.html" %}
 {%- endblock %}
 <main id="main"{% block main_attrs %}{% endblock %}>
+{%- block setup_back %}
 {%- if nav.setup.is_some() && nav.in_settings() == Some("true") %}
 <p class="back"><a href="/admin/start">{{ tr.msg("start-back") }}</a></p>
 {%- endif %}
+{%- endblock %}
 {%- block main %}{% endblock %}
 </main>
 </div>
