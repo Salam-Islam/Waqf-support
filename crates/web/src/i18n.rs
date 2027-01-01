@@ -41,7 +41,7 @@ impl I18n {
         for (code, source) in CATALOGS {
             let langid: LanguageIdentifier = code.parse().map_err(|_| I18nError(code))?;
             let mut bundle = FluentBundle::new_concurrent(vec![langid]);
-            // Les seules valeurs insérées sont un nombre ou un nom de langue déjà traduit : rien à isoler.
+            // Les seules valeurs insérées sont un nombre, un nom de langue déjà traduit, ou un nom isolé par l'appelant (`AiPlace::say`).
             bundle.set_use_isolating(false);
             bundle
                 .add_resource(FluentResource::try_new(source.to_owned()).map_err(|_| I18nError(code))?)

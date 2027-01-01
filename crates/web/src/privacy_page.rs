@@ -10,10 +10,11 @@ use domain::limits;
 use domain::organisation::Typed;
 use store::service_settings::{self, Privacy};
 
+use crate::admin_ai::place_of;
 use crate::contact_form::Peer;
 use crate::help_media::noindex;
 use crate::help_public::refused;
-use crate::{AppState, assets, i18n, no_store, render};
+use crate::{AiPlace, AppState, assets, i18n, no_store, render};
 
 /// Adresse de la politique dans une langue livrée.
 pub(crate) fn address(lang: &str) -> String {
@@ -29,8 +30,8 @@ struct Page<'a> {
     noindex: bool,
     org: Typed,
     updated: String,
-    /// Une IA peut lire les messages : la page le dit.
-    ai: bool,
+    /// Une IA peut lire les messages : la page le dit, et où elle est.
+    ai: Option<&'a AiPlace>,
     /// Ce qui est gardé, et combien de temps.
     kept: Vec<(&'static str, String)>,
 }
@@ -85,5 +86,14 @@ async fn read<'a>(
         kept.push(("privacy-keep-ai", tr.with("privacy-kept-most", days(limits::DRAFT_KEEP))));
     }
     let updated = tr.day(&stored.updated.unwrap_or_default());
-    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, ai: ai_on, tr })
+    Ok(Page {
+        lang,
+        dir: tr.dir(),
+        noindex: true,
+        org: org.typed(),
+        updated,
+        kept,
+        ai: ai_on.then(|| place_of(state)),
+        tr,
+    })
 }

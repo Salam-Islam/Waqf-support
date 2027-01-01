@@ -103,11 +103,7 @@ impl Question {
         raw: &str,
     ) -> Result<Self, ContextError> {
         let whole = masked.text().len();
-        let sure = if overflow {
-            masked.text().char_indices().nth_back(unsure_tail(known) - 1).map_or(0, |(at, _)| at)
-        } else {
-            whole
-        };
+        let sure = if overflow { sure_end(&masked, known) } else { whole };
         let masked = masked.head(sure.min(max_bytes));
         if !masked.text().chars().any(char::is_alphanumeric) {
             return Err(ContextError::EmptyQuestion);
@@ -152,6 +148,11 @@ fn unsure_tail(known: &[Known<'_>]) -> usize {
         Known::Name(text) | Known::Exact(text) => text.chars().count() * limits::AI_REDACT_REACH,
     };
     known.iter().map(reach).max().unwrap_or(0).max(limits::AI_QUESTION_UNSURE_TAIL_CHARS)
+}
+
+/// Fin sûre, en octets, d'un texte masqué dont l'original a été coupé avant le masquage.
+pub(crate) fn sure_end(masked: &Redacted, known: &[Known<'_>]) -> usize {
+    masked.text().char_indices().nth_back(unsure_tail(known) - 1).map_or(0, |(at, _)| at)
 }
 
 /// Une source telle que le modèle la lit : une citation se vérifie contre ce texte (V3, P6-T5).
@@ -210,7 +211,7 @@ pub(crate) fn bytes_weight(text: &str) -> usize {
 /// Question nettoyée : `\r\n` en `\n`, tout autre séparateur de ligne en espace (le masquage ne connaît que
 /// `\n` comme fin de ligne), signes invisibles retirés, chevrons neutralisés. Au plus `max_chars` caractères ;
 /// au-delà (vrai), le mot entamé est retiré.
-fn clean(raw: &str, max_chars: usize) -> (String, bool) {
+pub(crate) fn clean(raw: &str, max_chars: usize) -> (String, bool) {
     let mut text = String::new();
     let shown = raw.replace("\r\n", "\n");
     let shown = shown.chars().filter_map(|c| match c {

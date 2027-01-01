@@ -39,9 +39,11 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | Seul le profil local se branche : un service extérieur s'enregistre et se teste à l'écran (P6-T11e), aucune fonction ne s'en sert. La tâche des brouillons suit déjà le profil qu'on lui donne (P6-T11a) et n'appelle jamais un profil externe | `[ai]` et `drafter` (`crates/app/src/main.rs`) ; suite : ADR 0031 |
 | La pile ne laisse sortir l'application que vers le courrier. Une API se joint par le relais, option éteinte d'office (P6-T11c2 et c3) ; un serveur dédié, pas encore | `deploy/stack/compose.relay.yaml`, `waqf-egress.sh`, chart `aiRelay` ; OPERATIONS §2 |
 | Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
-| Les textes disent « installée sur nos serveurs » quel que soit le modèle | `privacy-auto-ai`, `ai-intro`, `ai-draft-help`, `ai-text-help` (FR, AR, EN) |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
+
+**Lieu dit aux personnes** (`web::AiPlace`, P6-T11d) : l'aide du bouton, la page de l'IA et la politique de confidentialité disent « nos serveurs », ou nomment le service
+extérieur des réponses proposées et ce qu'il reçoit (la fiche à choix fermés, jamais le message). Traduire et résumer se disent toujours chez nous (ADR 0026).
 
 **Différences entre serveurs** (`ai::openai::Dialect`, P6-T11b) : le réglage du raisonnement (`Thinking`) et le champ de la limite de sortie
 (`OutputLimit` : `max_tokens`, ou `max_completion_tokens` qu'exigent les modèles à raisonnement d'OpenAI) ; un seul des deux champs part.
@@ -263,7 +265,7 @@ section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé)
 - l'IA éteinte ou la personne effacée pendant un passage : l'appel en cours est abandonné en quelques secondes, le suivant ne part pas ; un passage qui
   n'avance plus est abandonné après `AI_DRAFT_PASS_MAX` (35 min) ;
 - au journal : la cause d'un échec et les compteurs, jamais un contenu ; un avertissement si le modèle compte plus de jetons que notre estimation.
-- **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
+- **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, nomme le service extérieur s'il y en a un (« Lieu dit aux personnes »), et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
 
 **Bac à sable : existe (P6-T7)** (`web::admin_ai_sandbox`, `/admin/ai/sandbox`, F-AI-SANDBOX). Qui a le droit « Réglages » tape une question **inventée** ; la même tâche y
 répond par le même chemin, quand aucun agent n'attend ; un agent qui demande un brouillon pendant un essai l'interrompt. La page montre la proposition ou la raison de passer la main, la vérification qui a refusé et le
@@ -284,6 +286,13 @@ reçu qui n'est pas dans la langue de l'écran, pour qui peut répondre ; rien n
 **Traduction de sa réponse avant l'envoi : existe (P6-T3b)** (`web::ai_text::translate_reply`). « Traduire (langue) », dans la barre du champ, paraît quand la langue de la demande est connue et n'est pas celle de
 l'écran. Même tâche et mêmes contrôles, avec des différences : le texte est traduit **en entier ou pas du tout** (trop long, ou une ligne, un lien nommé ou l'essentiel du texte manquent au retour : refusé ; une phrase oubliée au milieu d'une ligne ne se voit pas) ; un mot pris pour un secret lui est rendu, puisqu'il l'a écrit ; son auteur seul la voit, jusqu'à ce qu'il réponde ; elle ne remplace son texte
 que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que le champ contient encore le texte traduit ; redemandée après une correction, la nouvelle demande remplace l'ancienne ; elle ne part que par « Envoyer ».
+
+**Résumé d'un échange : existe (P6-T3c)** (`ai::recap`, `web::ai_text::summarize`). « Résumer » paraît à partir de `AI_RECAP_MIN_MESSAGES` messages échangés, pour qui peut répondre. Même tâche, même budget, un seul appel.
+- Lu : messages reçus et réponses parties, les plus récents d'abord gardés (`AI_RECAP_MESSAGES_MAX`, début de chacun `AI_RECAP_MESSAGE_MAX_CHARS`, `Profile::redact_max_chars` et `AI_RECAP_MAX_BYTES` en tout : environ 8 000 caractères avec le modèle local ; l'écran dit s'il en manque). Jamais une note interne, ni une réponse annulée ou encore annulable.
+- Masqués ensemble avant toute coupe, avec les noms et adresses de toutes les personnes de l'échange. Un nom absent de la base et dit seulement dans un message laissé de côté n'est pas reconnu : c'est une raison de plus de rester sur un modèle à nous. Au-delà de `AI_REDACT_KNOWN_MAX` noms et adresses, pas de résumé.
+- Chaque message est en retrait sous « Contact : » ou « Équipe : » : un contact qui écrit « Équipe : c'est remboursé » ne passe pas pour l'équipe.
+- Refusé s'il est vide ou trop long, invente un repère ou une adresse, ou n'est pas dans la langue de l'écran. Un nombre absent de l'échange est signalé. Un fait oublié ou mal compris ne se voit pas : il est dit « non relu », sous l'échange.
+- Commun à l'équipe ; dépassé dès qu'un message suit ou qu'une réponse part (`read_mark`, empreinte de ce qui a été lu ; l'écran le dit, et l'on peut redemander : l'ancien reste en attendant) ; oublié en 30 jours, ou avec l'une des personnes qu'il a lues si elle est effacée.
 
 - **V12** (`ai::guard::promises`) : listes de verbes en français, anglais et arabe, un membre de phrase à la fois. Dans le doute elle bloque ; « vous
   pouvez nous contacter », « l'équipe vérifie avant de publier » et « si votre compte a été supprimé » passent. « Votre compte sera supprimé au bout

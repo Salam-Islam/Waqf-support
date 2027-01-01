@@ -29,6 +29,8 @@ pub(crate) struct Panel {
     pub(crate) draft: Option<Draft>,
     /// La traduction de sa réponse (P6-T3b), vers la langue de la demande.
     pub(crate) reply: Option<crate::ai_text::Reply>,
+    /// Le résumé de l'échange (P6-T3c), s'il est assez long.
+    pub(crate) recap: Option<crate::ai_text::Recap>,
 }
 
 pub(crate) struct Draft {
@@ -53,7 +55,7 @@ pub(crate) async fn panel(
     cap: &CanReply,
     conversation: ConversationId,
 ) -> Option<Panel> {
-    state.ai?;
+    state.ai.as_ref()?;
     let read = async {
         let (settings, _) = service_settings::ai_drafts(conn).await?;
         if !settings.on() {
@@ -66,6 +68,7 @@ pub(crate) async fn panel(
             said,
             draft: written.and_then(|written| shown(written, principal)),
             reply: None,
+            recap: None,
         }))
     };
     match read.await {

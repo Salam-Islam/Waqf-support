@@ -11,11 +11,12 @@ use data_encoding::BASE64URL_NOPAD;
 use domain::proof_of_work::Difficulty;
 use domain::{Timestamp, limits};
 use sqlx::PgPool;
+use store::ai_service::ServiceKey;
 use store::sessions::{ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
-use web::{CsrfKey, FormGround, IpHashKey, Options, PrivacyUrls, PublicOrigin, Settings};
+use web::{AiModel, AiPlace, AiService, CsrfKey, FormGround, IpHashKey, Options, PrivacyUrls, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -43,11 +44,18 @@ fn settings() -> R<Settings> {
 
 /// `model` : un modèle est configuré, et une fiche ne tient jamais dans son sommaire. `elsewhere` : politique publiée ailleurs.
 fn app(pool: &PgPool, model: bool, elsewhere: bool) -> R<Router> {
+    app_at(pool, model.then_some(AiPlace::Ours), elsewhere, false)
+}
+
+/// `service` : la partie « Un autre service » et le tableau des usages sont là.
+fn app_at(pool: &PgPool, place: Option<AiPlace>, elsewhere: bool, service: bool) -> R<Router> {
+    let key = Arc::new(ServiceKey::derive_from_hex(&"21".repeat(32))?);
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let privacy =
         elsewhere.then(|| PrivacyUrls::parse("https://www.example.org/vie-privee", None, None)).transpose()?;
     let options = Options {
-        ai: model.then_some(|cards| cards.len().min(1)),
+        ai: place.map(|place| AiModel::new(place, |cards| cards.len().min(1))),
+        ai_service: service.then_some(AiService { key, trial: None }),
         form_ground: Some(FormGround { difficulty: Difficulty::default(), privacy }),
         ..Options::default()
     };
@@ -81,7 +89,15 @@ async fn key(pool: &PgPool) -> R {
 }
 
 async fn get(app: &Router, path: &str, who: &str) -> R<(StatusCode, String)> {
-    let res = app.clone().oneshot(Request::get(path).header(header::COOKIE, who).body(Body::empty())?).await?;
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get(path)
+                .header(header::COOKIE, who)
+                .header("x-waqf-client-ip", "192.0.2.7")
+                .body(Body::empty())?,
+        )
+        .await?;
     let status = res.status();
     Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
@@ -329,5 +345,79 @@ async fn ac_p6_t5_settings_say_what_the_ai_does_not_know() -> R {
     .await?;
     let (_, html) = get(&app, PAGE, &owner).await?;
     assert!(html.contains("<li>7 fiches de trop"), "{html}");
+    Ok(())
+}
+
+/// P6-T11d : la politique et les pages de l'IA disent où tourne le modèle. Un service extérieur est nommé, avec ce qu'il reçoit ;
+/// chez nous, rien ne parle d'un service extérieur.
+#[tokio::test]
+async fn ac_p6_t11_privacy_page_names_where_the_ai_runs() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let owner = account(&pool, "owner", 1).await?;
+    let ours = app_at(&pool, Some(AiPlace::Ours), false, true)?;
+    let place = Some(AiPlace::Outside("Service <Essai> (UE)\u{202e}".to_owned()));
+    let outside = app_at(&pool, place.clone(), false, true)?;
+    let named = "\u{2068}Service &#60;Essai&#62; (UE)\u{2069}";
+    // La confirmation, tant que l'IA est éteinte : elle dit ce qui va changer.
+    let (_, html) = get(&ours, ON, &owner).await?;
+    assert!(html.contains("L’IA lira un message") && !html.contains("choix fermés"), "{html}");
+    let (_, html) = get(&outside, ON, &owner).await?;
+    assert!(html.contains(&format!("{named} ne recevra de la demande qu’une fiche")), "{html}");
+    let (_, html) = get(&app_at(&pool, place, true, true)?, ON, &owner).await?;
+    assert!(html.contains(&format!("ajoutez-y l’IA et nommez {named}")), "{html}");
+    sqlx::query(
+        "UPDATE service_settings SET ai_on = true, org_name = 'A', org_address = 'B', org_contact = 'contact@example.org', org_host = 'C',
+           org_mail_host = 'D', org_backup_days = 35, org_outside_eu = false, privacy_updated_at = now()",
+    )
+    .execute(&pool)
+    .await?;
+    for (lang, policy, seen, intro, row, service) in [
+        (
+            "fr",
+            "@, reçoit seulement une courte fiche à choix fermés",
+            "pour la courte fiche seulement",
+            "@ reçoit une fiche à choix fermés et vos réponses",
+            "Proposer une réponse</th><td>@ :",
+            "@ sert aux réponses proposées",
+        ),
+        (
+            "en",
+            "@, receives only a short multiple-choice form",
+            "for the short form only",
+            "@ receives a multiple-choice form and your responses",
+            "Suggest a reply</th><td>@:",
+            "@ is used for suggested replies",
+        ),
+        (
+            "ar",
+            "@، بطاقة قصيرة ذات خيارات محددة فقط",
+            "للبطاقة القصيرة فقط",
+            "@ بطاقة ذات خيارات محددة مع ردودكم",
+            "اقتراح رد</th><td>@:",
+            "تُستعمل @ لاقتراح الردود",
+        ),
+    ] {
+        let fill = |text: &str| text.replace('@', named);
+        let path = format!("/privacy/{lang}");
+        let (status, html) = get(&outside, &path, "").await?;
+        assert_eq!(status, StatusCode::OK, "{lang}");
+        assert!(html.contains(&fill(policy)) && html.contains(seen), "{lang} : {html}");
+        let (_, html) = get(&ours, &path, "").await?;
+        assert!(!html.contains("Essai") && !html.contains(seen) && !html.contains("-outside"), "{lang} : {html}");
+        let who = format!("{owner}; __Host-waqf-lang={lang}");
+        let (_, html) = get(&outside, PAGE, &who).await?;
+        for said in [intro, row, service] {
+            assert!(html.contains(&fill(said)), "{lang} : {} : {html}", fill(said));
+        }
+        assert!(!html.contains("-outside"), "{lang}");
+        assert!(!get(&ours, PAGE, &who).await?.1.contains("Essai"), "{lang}");
+    }
+    // Traduire et résumer lisent un message : toujours chez nous, quel que soit le modèle des réponses.
+    for app in [&ours, &outside] {
+        let html = get(app, PAGE, &owner).await?.1;
+        assert!(html.contains("Traduire et résumer</th><td>Le modèle de votre serveur"), "{html}");
+    }
+    let html = get(&app_at(&pool, None, false, true)?, PAGE, &owner).await?.1;
+    assert!(html.contains("Traduire et résumer</th><td>Aucun"), "{html}");
     Ok(())
 }

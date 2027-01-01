@@ -1257,6 +1257,16 @@ async fn audit_anchor(
 
 type Drafter = jobs::ai_drafts::Drafter<ai::openai::OpenAiCompatible>;
 
+/// Ce que l'écran et la politique de confidentialité disent du modèle : ses fiches laissées de côté, et où il tourne (P6-T11d). Le nom
+/// d'un profil extérieur est celui du service.
+fn ai_model(profile: ai::profile::Profile) -> web::AiModel {
+    let place = match profile.hosting() {
+        ai::profile::Hosting::Local => web::AiPlace::Ours,
+        ai::profile::Hosting::External => web::AiPlace::Outside(profile.name().to_owned()),
+    };
+    web::AiModel::new(place, move |cards| jobs::ai_drafts::left_out(&profile, cards))
+}
+
 /// Le modèle de `[ai]`, refusé au démarrage s'il n'est pas local.
 fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>> {
     use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
@@ -2052,6 +2062,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let jobs_pool = store::setup::jobs_pool_options().connect_lazy_with(options.clone());
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     let drafter = drafter(&config, &jobs_pool)?;
+    let drafts_with = drafter.as_ref().map(|drafter| ai_model(drafter.profile.clone()));
     check_mailboxes_at_startup(&pool, &config).await?;
     check_privacy_at_startup(&pool, &config).await?;
     // Avant la première page : un centre d'aide éteint à l'écran ne se montre pas, même un instant.
@@ -2239,7 +2250,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         bot,
         bot_second,
         copies,
-        ai: config.ai.is_some().then_some(jobs::ai_drafts::left_out),
+        ai: drafts_with,
         ai_service: Some(ai_service(&config)?),
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version,
@@ -4086,6 +4097,31 @@ mod tests {
         for kept in [r#"host: "llm", port: 8080, path: "/v1""#, "reach: Direct", &format!("{:?}", Dialect::LLAMA_CPP)] {
             assert!(client.contains(kept), "{kept} : {client}");
         }
+        Ok(())
+    }
+
+    /// P6-T11d : le lieu dit à l'écran est celui du profil, et le compte des fiches suit sa taille.
+    #[test]
+    fn ac_p6_t11_screen_place_follows_the_profile() -> anyhow::Result<()> {
+        use ai::profile::{Hosting, Profile};
+        let (local, second) = (Profile::local(), std::time::Duration::from_secs(1));
+        assert_eq!(crate::ai_model(local).place, web::AiPlace::Ours);
+        let outside = crate::ai_model(Profile::new("service-essai", Hosting::External, 32_000, 3_000, second)?);
+        assert_eq!(outside.place, web::AiPlace::Outside("service-essai".to_owned()));
+        let card = |n: u32| -> anyhow::Result<domain::source::Source> {
+            let id = domain::ResponseId::parse(&format!("0190a8f0-0000-7000-8000-{n:012x}"))?;
+            let kind = domain::response::TextKind::Common;
+            let text = domain::response::ResponseText::parse(
+                &"a".repeat(70),
+                kind,
+                &domain::response::AllowedLinks::default(),
+            )?;
+            let title = domain::response::ResponseTitle::parse("Titre")?;
+            Ok(domain::source::Source::response(id, domain::Locale::parse("fr")?, &title, &text))
+        };
+        let cards = (1..=1_000).map(card).collect::<anyhow::Result<Vec<_>>>()?;
+        let counted = (crate::ai_model(Profile::local()).left_out)(&cards);
+        assert!(counted > 0 && (outside.left_out)(&cards) < counted, "{counted}");
         Ok(())
     }
 

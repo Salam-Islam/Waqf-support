@@ -543,10 +543,13 @@ fn ac_p6_t5_task_counts_the_cards_left_out() -> R {
         Ok(Source::response(id, Locale::parse("fr")?, &ResponseTitle::parse("Titre")?, &text))
     };
     let cards = (1..=1_000).map(card).collect::<R<Vec<_>>>()?;
-    assert_eq!(left_out(&cards[..5]), 0);
+    assert_eq!(left_out(&Profile::local(), &cards[..5]), 0);
     let built = Summary::build(&Profile::local(), RULES, &cards);
     assert!(built.left_out() > 1 && built.len() > 1, "{}", built.left_out());
-    assert_eq!(left_out(&cards), built.left_out());
+    assert_eq!(left_out(&Profile::local(), &cards), built.left_out());
+    // Un modèle plus grand en lit davantage (P6-T11d).
+    let large = Profile::new("grand", Hosting::Local, 200_000, 16_000, Duration::from_secs(20))?;
+    assert!(left_out(&large, &cards) < built.left_out());
     Ok(())
 }
 
@@ -873,7 +876,7 @@ async fn ac_p6_t3_task_refuses_an_unfaithful_text() -> R {
     let (capture, _guard) = support::Capture::install();
     let told = || {
         let lines = capture.all();
-        ["aucune traduction de l'IA", "traduction par l'IA impossible"]
+        ["aucun texte de l'IA", "texte de l'IA impossible"]
             .map(|text| lines.iter().filter(|line| line.get("message").is_some_and(|m| m == text)).count())
     };
     b.pass(vec![reply("L'écran est noir depuis 18:30")]).await;
@@ -956,6 +959,33 @@ async fn ac_p6_t3_task_translates_a_reply_for_its_author() -> R {
         ai_texts::reply(&mut *b.pool.acquire().await?, &b.cap, b.conversation).await?.ok_or("pas de traduction")?;
     let body = said.replace("[PERSONNE_1]", "Zubayr");
     assert_eq!(state, ai_texts::State::Written(ai_texts::Text { body, cut: false, numbers_differ: false }));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&b.pool).await?;
+    assert_eq!(left, 0);
+    Ok(())
+}
+
+/// Un échange de quatre messages, résumé : le modèle le lit masqué, l'équipe retrouve les noms ; rien ne part.
+#[tokio::test]
+async fn ac_p6_t3_task_summarises_an_exchange() -> R {
+    let b = bench().await?;
+    b.turned_on().await?;
+    translation_asked(&b).await?;
+    b.sql("DELETE FROM ai_texts").await?;
+    b.sql(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+         SELECT m.conversation_id, 'inbound', m.author_contact_id, 'Bonjour, ici Zubayr : écran noir depuis 18h30.'
+         FROM (SELECT * FROM messages LIMIT 1) m, generate_series(1, 4)",
+    )
+    .await?;
+    let lang = Locale::parse("fr")?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    assert_eq!(ai_texts::ask_summary(&b.pool, &b.cap, b.conversation, lang, now).await?, Asked::Queued);
+    let said = "- [PERSONNE_1] dit que l'écran est noir depuis 18h30.\n- L'équipe n'a pas encore répondu.";
+    let requests = b.pass(vec![reply(said)]).await;
+    assert!(!requests.is_empty() && requests.iter().all(|sent| !sent.data().contains("Zubayr")));
+    let seen = ai_texts::summary(&mut *b.pool.acquire().await?, &b.cap, b.conversation, lang).await?.ok_or("rien")?;
+    let body = said.replace("[PERSONNE_1]", "Zubayr");
+    assert_eq!(seen.state, Some(ai_texts::State::Written(ai_texts::Text { body, cut: false, numbers_differ: false })));
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&b.pool).await?;
     assert_eq!(left, 0);
     Ok(())

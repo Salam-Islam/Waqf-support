@@ -277,7 +277,7 @@ struct AppState {
     /// Copies complètes à écrire (P2-T13d), une à la fois ; sans elle, le service n'a pas de dossier où les mettre.
     copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
-    ai: Option<LeftOut>,
+    ai: Option<AiModel>,
     ai_service: Option<AiService>,
     version: Version,
     /// Dossier des secrets du serveur, pour dire si le mot de passe d'une boîte y est (P2-T38c).
@@ -316,7 +316,43 @@ impl AppState {
 }
 
 /// Compte les fiches qui ne tiennent pas dans le sommaire du modèle d'IA configuré.
-pub type LeftOut = fn(&[domain::source::Source]) -> usize;
+pub type LeftOut = Arc<dyn Fn(&[domain::source::Source]) -> usize + Send + Sync>;
+
+/// Où tourne le modèle qui propose les réponses : l'écran et la politique de confidentialité le disent (P6-T11d). La traduction et le
+/// résumé lisent un message : ils restent toujours chez nous (ADR 0026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiPlace {
+    /// Nos serveurs : celui de l'application, ou un serveur dédié de l'organisation.
+    Ours,
+    /// Un service extérieur, par son nom : il reçoit la fiche à choix fermés, jamais le message.
+    Outside(String),
+}
+
+impl AiPlace {
+    /// La phrase `key`, ou `key-outside` avec le nom du service.
+    fn say(&self, tr: &i18n::Tr<'_>, key: &str) -> String {
+        match self {
+            Self::Ours => tr.msg(key),
+            // Isolé (FSI, PDI) : un nom latin garde sa ponctuation à sa place dans une phrase arabe.
+            Self::Outside(name) => {
+                tr.with(&format!("{key}-outside"), format!("\u{2068}{}\u{2069}", domain::inbox::neutralize_bidi(name)))
+            }
+        }
+    }
+}
+
+/// Le modèle des réponses proposées.
+#[derive(Clone)]
+pub struct AiModel {
+    pub left_out: LeftOut,
+    pub place: AiPlace,
+}
+
+impl AiModel {
+    pub fn new(place: AiPlace, left_out: impl Fn(&[domain::source::Source]) -> usize + Send + Sync + 'static) -> Self {
+        Self { left_out: Arc::new(left_out), place }
+    }
+}
 
 /// Un service facultatif de la pile, présent ou non.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -349,7 +385,7 @@ pub struct Options {
     /// File de la tâche qui écrit les copies complètes (P2-T13d).
     pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
     /// Le modèle d'IA configuré (P6-T5b2) ; l'allumer reste un réglage.
-    pub ai: Option<LeftOut>,
+    pub ai: Option<AiModel>,
     /// Enregistrer un service d'IA extérieur, et l'essayer (P6-T11e2).
     pub ai_service: Option<AiService>,
     /// Version en service (P2-T51).
@@ -644,6 +680,10 @@ fn build(
         .route(
             "/c/{number}/m/{message}/translate",
             post(ai_text::translate).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/c/{number}/summary",
+            post(ai_text::summarize).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route(
             "/c/{number}/translate",
