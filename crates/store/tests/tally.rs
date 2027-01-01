@@ -6,7 +6,7 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 
 use domain::Role;
-use store::tally::{Tallied, Tally, millis, note_query, note_role};
+use store::tally::{Tallied, Tally, crowded, millis, note_error, note_query, note_role};
 
 /// La durée est en millisecondes entières ; une durée démesurée sature au lieu de déborder.
 #[test]
@@ -53,4 +53,22 @@ async fn ac_p2_t19_interleaved_works_keep_their_own_tally() {
     tokio::join!(Tallied::new(&first, work(3)), Tallied::new(&second, work(5)));
     assert_eq!((first.queries(), first.db_ms()), (3, 9));
     assert_eq!((second.queries(), second.db_ms()), (5, 25));
+}
+
+/// P2-T56b : seule l'attente d'une connexion qui ne vient pas marque le travail en cours, et lui seul.
+#[test]
+fn ac_p2_t56_only_a_missing_connection_marks_the_current_work() {
+    let (first, second) = (Arc::new(Tally::default()), Arc::new(Tally::default()));
+    note_error(&sqlx::Error::PoolTimedOut);
+    assert!(!crowded(), "hors d'un travail compté");
+    let mut context = Context::from_waker(Waker::noop());
+    let one = Tallied::new(&first, async {
+        note_error(&sqlx::Error::RowNotFound);
+        let other_error = crowded();
+        note_error(&sqlx::Error::PoolTimedOut);
+        (other_error, crowded())
+    });
+    assert_eq!(pin!(one).poll(&mut context), std::task::Poll::Ready((false, true)));
+    let two = Tallied::new(&second, async { crowded() });
+    assert_eq!(pin!(two).poll(&mut context), std::task::Poll::Ready(false));
 }
