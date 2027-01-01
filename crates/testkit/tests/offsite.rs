@@ -13,6 +13,10 @@ const DUMP: &str = "waqf-20261230T031700Z.dump";
 /// Contenu des fichiers reçus ; leur nom est leur empreinte.
 const FILES: [&str; 3] = ["un", "deux", "trois"];
 
+/// Personne effacée à la demande, d'après la base ; la liste la nomme.
+const ERASED: &str = "0190a8f0-0000-7000-8000-0000000000c1";
+const LINE: &str = "contact 0190a8f0-0000-7000-8000-0000000000c1 contact-efface\n";
+
 const DOCKER: &str = r#"#!/bin/bash
 echo "docker $*" >>"$HERE/calls.log"
 case "$*" in
@@ -20,8 +24,14 @@ case "$*" in
 'ps '*service=app*) echo app123 ;;
 'inspect --format {{.Image}}'*) echo sha256:image ;;
 inspect*) echo type=bind,source=/srv/waqf/blobs ;;
-*psql*) if grep -q org_backup_days; then echo "${FAKE_DAYS:-}"; else cat "$HERE/kept"; fi ;;
-'run '*) script=${!#}; exec bash -c "${script//\/blobs/$HERE/blobs}" ;;
+*psql*) case $(cat) in
+	*org_backup_days*) echo "${FAKE_DAYS:-}" ;;
+	*contact_erasures*) [[ -z ${FAKE_ERASED_FAIL:-} ]] || exit 1; if [[ -n $FAKE_ERASED ]]; then echo "$FAKE_ERASED"; fi ;;
+	*) cat "$HERE/kept" ;;
+	esac ;;
+'run '*) script=${!#}
+	[[ -z ${FAKE_RUN_FAIL:-} || $script != *"$FAKE_RUN_FAIL"* ]] || { echo debut; exit 125; }
+	exec bash -c "${script//\/blobs/$HERE/blobs}" ;;
 *) exit 9 ;;
 esac
 "#;
@@ -49,11 +59,14 @@ while (($# > 1)); do
 	--request) echo -n "${FAKE_CODE:-403}"; exit 0 ;;
 	--upload-file) from=$2 ;;
 	--dump-header) headers=$2 ;;
+	--header) [[ $2 != "Content-MD5: "* ]] || md5=${2#*: }; [[ $2 != "x-amz-content-sha256: "* ]] || sum=${2#*: } ;;
 	esac
 	shift
 done
 url=${url#https://s3.example.org/copie/}
 to="$HERE/far/${url#https://copie.s3.eu-west-3.amazonaws.com/}"
+# Comme un stockage à verrou : un dépôt sans empreinte, ou reçu abîmé, est refusé.
+[[ ${md5:-} == "$(openssl dgst -md5 -binary "$from" | base64)" && "${sum:-}  -" == "$(sha256sum <"$from")" ]] || exit 22
 mkdir -p "$(dirname "$to")"
 cp "$from" "$to"
 [[ -n ${FAKE_NO_VERSION:-} ]] || printf 'x-amz-version-id: v1\r\n' >"$headers"
@@ -97,7 +110,7 @@ impl Sandbox {
             kept.push('\n');
         }
         fs::write(sandbox.0.join("kept"), kept)?;
-        fs::write(sandbox.0.join("blobs/erasures.list"), "contact-efface\n")?;
+        fs::write(sandbox.0.join("blobs/erasures.list"), LINE)?;
         sandbox.config(&format!("RECIPIENT=age1{}\n", "q".repeat(58)))?;
         Ok(sandbox)
     }
@@ -133,6 +146,7 @@ impl Sandbox {
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", self.0.join("bin").display()))
             .env("HERE", &self.0)
+            .env("FAKE_ERASED", ERASED)
             .env("WAQF_BACKUPS", self.0.join("backups"))
             .env("WAQF_OFFSITE", self.0.join("offsite.env"))
             .envs(env.iter().copied())
@@ -211,7 +225,7 @@ fn ac_p2_t7_offsite_is_sealed_and_opens_again() -> TestResult {
     let (out, open) = sandbox.open("ouvert")?;
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(fs::read_to_string(open.join("backups").join(DUMP))?, "PGDMP-secret");
-    assert_eq!(fs::read_to_string(open.join("blobs/erasures.list"))?, "contact-efface\n");
+    assert_eq!(fs::read_to_string(open.join("blobs/erasures.list"))?, LINE);
     for content in FILES {
         assert_eq!(fs::read_to_string(Sandbox::place(&open.join("blobs"), content)?)?, content);
     }
@@ -320,6 +334,53 @@ fn ac_p2_t7_offsite_failed_upload_is_retried() -> TestResult {
         assert_eq!(sandbox.bundles()?, 1, "{part} : fichiers envoyés à la reprise");
         assert!(sandbox.run(&["--check"], &[])?.status.success(), "{part} : contrôle bon après la reprise");
     }
+    Ok(())
+}
+
+/// La lecture des fichiers se coupe en route (conteneur tué, disque en panne) : le paquet tronqué ne part pas et n'est pas
+/// noté comme envoyé ; sans la liste des personnes effacées, l'inventaire ne part pas non plus. La nuit suivante reprend.
+#[test]
+fn ac_p2_t7_offsite_interrupted_reading_sends_nothing_partial() -> TestResult {
+    for (reading, absent) in [("tar --create", "files/"), ("erasures.list", "inventory/")] {
+        let sandbox = Sandbox::new(&format!("cut-{}", absent.trim_end_matches('/')))?;
+        let out = sandbox.run(&[], &[("FAKE_RUN_FAIL", reading)])?;
+        assert!(!out.status.success(), "{reading} : échec attendu : {}", text(&out));
+        assert!(
+            !sandbox.far()?.iter().any(|(name, _)| name.starts_with(absent)),
+            "{reading} : {absent} parti quand même"
+        );
+        assert!(!sandbox.run(&["--check"], &[])?.status.success(), "{reading} : le contrôle le voit");
+        assert!(sandbox.run(&[], &[])?.status.success());
+        let (out, open) = sandbox.open("ouvert")?;
+        assert!(out.status.success(), "{reading} : {}", text(&out));
+        assert_eq!(fs::read_to_string(open.join("blobs/erasures.list"))?, LINE);
+    }
+    Ok(())
+}
+
+/// La liste des personnes effacées a disparu, est vide, ou n'en nomme qu'une partie : la base le sait, l'inventaire ne part
+/// pas et la nuit compte comme ratée, sinon ces personnes reviendraient après une restauration.
+#[test]
+fn ac_p2_t8b_offsite_refuses_a_lost_erasure_list() -> TestResult {
+    let sandbox = Sandbox::new("effaces")?;
+    let list = sandbox.0.join("blobs/erasures.list");
+    let refused = |what: &str, env: &[(&str, &str)], reason: &str| -> TestResult {
+        let out = sandbox.run(&[], env)?;
+        assert!(!out.status.success() && text(&out).contains(reason), "{what} : {}", text(&out));
+        assert!(!sandbox.far()?.iter().any(|(name, _)| name.starts_with("inventory/")), "{what} : inventaire parti");
+        assert!(!sandbox.run(&["--check"], &[])?.status.success(), "{what} : le contrôle le voit");
+        Ok(())
+    };
+    let missing = "1 personne(s) effacée(s) absente(s)";
+    fs::write(&list, "")?;
+    refused("vide", &[], missing)?;
+    fs::write(&list, LINE.replace("c1", "c2"))?;
+    refused("incomplète", &[], missing)?;
+    fs::remove_file(&list)?;
+    refused("disparue", &[], missing)?;
+    refused("base muette", &[("FAKE_ERASED_FAIL", "1")], "personnes effacées illisibles")?;
+    // Personne d'effacé : pas encore de liste, la copie est bonne.
+    assert!(sandbox.run(&[], &[("FAKE_ERASED", "")])?.status.success());
     Ok(())
 }
 

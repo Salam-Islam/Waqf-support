@@ -301,3 +301,17 @@ async fn ac_p0_t8b_recovery_login_revokes_browser_session() -> R<()> {
     assert!(sessions::find(&mut conn, &kept, now).await?.is_some(), "rien n'est révoqué sur un échec");
     Ok(())
 }
+
+/// Renouveler sa feuille n'efface que ses propres codes : ceux d'un collègue ouvrent toujours sa session de récupération.
+#[tokio::test]
+async fn ac_p0_t8b_recovery_regeneration_spares_other_accounts() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = agent(&pool, "aicha@example.org").await?;
+    let other = agent(&pool, "bilal@example.org").await?;
+    issue(&pool, other, 3).await?;
+    issue(&pool, id, 1).await?;
+    assert!(regenerate(&pool, id, 2, true).await?);
+    assert_eq!(count(&pool, "SELECT count(*) FROM agent_recovery_codes").await?, 20, "une feuille entière chacun");
+    assert_eq!(consume(&pool, "bilal@example.org", &[48; 16], 9).await?, Some(other), "code du collègue");
+    Ok(())
+}

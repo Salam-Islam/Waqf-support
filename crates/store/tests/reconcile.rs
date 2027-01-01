@@ -105,6 +105,35 @@ async fn ac_p2_t10_missing_message_is_reported() -> R<()> {
     Ok(())
 }
 
+/// Les UID se répètent d'un dossier, d'une numérotation et d'une boîte à l'autre : un email inscrit sous le même UID ailleurs
+/// (ligne du registre ou copie connue) ne cache pas l'email perdu ici.
+#[tokio::test]
+async fn ac_p2_t10_same_uid_elsewhere_does_not_hide_a_missing_message() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let support = mailbox(&pool, "support", 2).await?;
+    let other = mailbox_other(&pool).await?;
+    let app = app_pool(&pool).await?;
+    for (elsewhere, folder, numbering) in [(support, "junk", 7), (support, "inbox", 6), (other, "inbox", 7)] {
+        for table in [
+            "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+             VALUES ($1::uuid, $2, $3, 2, 'stored', sha256(convert_to($1 || $2 || $3::bigint::text, 'UTF8')), 2048)",
+            "INSERT INTO inbound_copies (mailbox_id, folder, uid_validity, uid, inbound_id)
+             SELECT $1::uuid, $2, $3::bigint, 2, id FROM inbound_emails ORDER BY id DESC LIMIT 1",
+        ] {
+            sqlx::query(table)
+                .bind(elsewhere.to_string())
+                .bind(folder)
+                .bind(i64::from(numbering))
+                .execute(&pool)
+                .await?;
+        }
+    }
+    let listed = listing(&[(2, Some("perdu@example.net"))])?;
+    let compared = reconcile::compare_folder(&app, support, MailFolder::Inbox, &listed).await?;
+    assert_eq!(compared.missing, vec![uid(2)?]);
+    Ok(())
+}
+
 /// Une copie déplacée d'un dossier à l'autre (brut identique, donc sans ligne sous son UID) n'est pas un écart : son
 /// `Message-ID` est celui d'un email déjà reçu.
 #[tokio::test]

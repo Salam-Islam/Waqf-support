@@ -5,7 +5,7 @@
 use std::error::Error;
 
 use domain::audit::IpHash;
-use domain::{AgentId, Timestamp};
+use domain::{AgentId, Timestamp, limits};
 use sqlx::pool::PoolConnection;
 use sqlx::{Connection, PgPool, Postgres};
 use store::sessions::{self, Login, SessionHash};
@@ -224,5 +224,34 @@ async fn ac_p5_t14_sessions_revoked_alert_for_the_account() -> R<()> {
                   AND payload->>'about' = payload->>'agent_id'";
     assert_eq!(count(&pool, alerts).await?, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM sessions WHERE revoked_at IS NULL").await?, 1);
+    Ok(())
+}
+
+/// Le maximum de sessions ouvertes se compte par personne : une connexion de plus ferme la plus ancienne de ce compte,
+/// jamais celle d'un collègue.
+#[tokio::test]
+async fn ac_p0_t8b_session_cap_spares_other_accounts() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = agent(&pool, "aicha@example.org", &[1]).await?;
+    let other = agent(&pool, "bilal@example.org", &[2]).await?;
+    let colleague = SessionHash::of_token(&[200; 32]);
+    run(&pool, login(other, &[2; 16], &colleague, None)).await?.ok_or("connexion refusée")?;
+    // Plus ancienne que toutes celles d'Aïcha.
+    sqlx::query(
+        "UPDATE sessions SET created_at = created_at - interval '1 hour', expires_at = expires_at - interval '1 hour'",
+    )
+    .execute(&mut *owner(&pool).await?)
+    .await?;
+    for n in 0..=u8::try_from(limits::SESSIONS_PER_AGENT_MAX)? {
+        run(&pool, login(id, &[1; 16], &SessionHash::of_token(&[n; 32]), None)).await?.ok_or("connexion refusée")?;
+    }
+    let open: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT a.email::text, count(*) FROM sessions s JOIN agents a ON a.id = s.agent_id
+         WHERE s.revoked_at IS NULL GROUP BY 1 ORDER BY 1",
+    )
+    .fetch_all(&mut *owner(&pool).await?)
+    .await?;
+    let most = i64::try_from(limits::SESSIONS_PER_AGENT_MAX)?;
+    assert_eq!(open, [("aicha@example.org".to_owned(), most), ("bilal@example.org".to_owned(), 1)]);
     Ok(())
 }

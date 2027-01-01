@@ -255,3 +255,21 @@ async fn ac_p1_t2_cursor_never_moves_backwards() -> TestResult {
     assert_eq!(count(&pool).await?, 4);
     Ok(())
 }
+
+/// Un email gardé que la relève revoit ailleurs (déplacé dans les indésirables) garde son brut : seul un brut déjà purgé
+/// repart à l'effacement.
+#[tokio::test]
+async fn ac_p1_t2_raw_seen_again_is_erased_only_if_purged() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = mailbox(&pool).await?;
+    let to_erase = "SELECT count(*) FROM erasure_blobs";
+    record(&pool, id, MailFolder::Inbox, 1, &[stored(1, 1)?]).await?;
+    record(&pool, id, MailFolder::Junk, 1, &[stored(1, 1)?]).await?;
+    assert_eq!(sqlx::query_scalar::<_, i64>(to_erase).fetch_one(&pool).await?, 0, "email gardé");
+    sqlx::query("INSERT INTO inbound_purges (inbound_id, reason) SELECT id, 'erasure' FROM inbound_emails")
+        .execute(&pool)
+        .await?;
+    record(&pool, id, MailFolder::Junk, 1, &[stored(2, 1)?]).await?;
+    assert_eq!(sqlx::query_scalar::<_, i64>(to_erase).fetch_one(&pool).await?, 1, "email purgé");
+    Ok(())
+}

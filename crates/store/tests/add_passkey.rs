@@ -191,3 +191,70 @@ async fn ac_p0_t8b_add_passkey_replacing_others_ignores_cap() -> R<()> {
     assert_eq!(left, vec![vec![max; 16]]);
     Ok(())
 }
+
+/// Chaque compte a ses passkeys : le maximum se compte par personne, la page et l'ajout ne montrent que les siennes, et la
+/// session « recovery » d'un autre compte ne s'« améliore » pas. Un compte désactivé n'ajoute rien.
+#[tokio::test]
+async fn ac_p0_t8b_passkeys_kept_per_account() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = agent(&pool).await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('b@example.org', 'Bilal', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&mut *owner(&pool).await?)
+    .await?;
+    let other = AgentId::parse(&other)?;
+    for n in 0..u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)? {
+        assert!(add(&pool, other, n).await?, "passkey {n}");
+    }
+    assert!(add(&pool, id, 100).await?, "le compte plein d'un collègue ne bloque pas");
+    let mut conn = app_rw(&pool).await?;
+    let mine: Vec<Vec<u8>> = passkeys::list(&mut conn, id).await?.into_iter().map(|p| p.credential_id).collect();
+    assert_eq!(mine, [vec![100; 16]]);
+    let shown = passkeys::registrant(&mut conn, id).await?.ok_or("compte absent")?;
+    assert_eq!((shown.email.as_str(), shown.passkeys.len()), ("a@example.org", 1));
+
+    let recovery = SessionHash::of_token(&[1; 32]);
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let mut tx = conn.begin().await?;
+    sessions::create(&mut tx, &recovery, other, now).await?;
+    tx.commit().await?;
+    sqlx::query("UPDATE sessions SET kind = 'recovery', expires_at = created_at + interval '15 minutes'")
+        .execute(&mut *owner(&pool).await?)
+        .await?;
+    let mut tx = conn.begin().await?;
+    let stolen = sessions::upgrade_recovery(&mut tx, &recovery, &SessionHash::of_token(&[2; 32]), id, now).await?;
+    tx.commit().await?;
+    assert!(!stolen, "session recovery d'un autre compte");
+    let found = sessions::find(&mut conn, &recovery, now).await?.ok_or("session fermée")?;
+    assert_eq!((found.agent, found.kind), (other, SessionKind::Recovery));
+
+    sqlx::query("UPDATE agents SET disabled_at = now()").execute(&mut *owner(&pool).await?).await?;
+    assert!(passkeys::registrant(&mut conn, id).await?.is_none(), "compte désactivé");
+    Ok(())
+}
+
+/// Deux ajouts en même temps au bord du maximum : le second attend, puis est refusé.
+#[tokio::test]
+async fn ac_p0_t8b_concurrent_passkey_adds_keep_the_bound() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = agent(&pool).await?;
+    let last = u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)? - 1;
+    for n in 0..last {
+        assert!(add(&pool, id, n).await?, "passkey {n}");
+    }
+    let mut first = app_rw(&pool).await?;
+    let mut tx = first.begin().await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    assert!(passkeys::add(&mut tx, id, &[last; 16], "{}", now, PasskeyCap::Enforced).await?);
+    let second = add(&pool, id, last + 1);
+    let commit = async {
+        testkit::db::wait_for_locks(&pool, 1).await?;
+        tx.commit().await?;
+        R::Ok(())
+    };
+    let (added, committed) = tokio::join!(second, commit);
+    committed?;
+    assert!(!added?, "au-delà du maximum");
+    Ok(())
+}

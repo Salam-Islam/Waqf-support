@@ -270,8 +270,14 @@ async fn ac_p0_t8b_recovery_add_passkey_with_full_account() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let session = agent_with_session(&pool, u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?, "recovery").await?;
-    let (status, _, _) = options(&app, &session, &csrf(&app, &session).await?).await?;
+    let (status, _, sent) = options(&app, &session, &csrf(&app, &session).await?).await?;
     assert_eq!(status, StatusCode::OK);
+    // Jusqu'au bout, sans rien cocher : l'ajout passe et la clé neuve reste seule.
+    let answer = created(&pool, &sent, [99; 16]).await?;
+    let (status, _, body) = with_token(&app, "/passkeys/new/passkey", &session, &answer, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT credential_id FROM agent_passkeys").fetch_all(&pool).await?;
+    assert_eq!(left, [vec![99; 16]]);
     Ok(())
 }
 

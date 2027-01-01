@@ -10,7 +10,8 @@ const LIVE: &str = "0190a8f0-0000-7000-8000-0000000000b1";
 const OTHER: &str = "0190a8f0-0000-7000-8000-0000000000b2";
 
 /// Réception de la boîte, UIDVALIDITY 7 : 1 traité, 2 doublon, 3 sonde, 4 refusé, 5 en échec, 6 sans issue, 7 rejeté à la
-/// relève, 8 en échec puis purgé, 9 copie connue du 1 ; 20 : aux indésirables. L'autre boîte a l'UID 21.
+/// relève, 8 en échec puis purgé, 9 copie connue du 1. Aux indésirables, 20 et l'UID 10, copie connue du 1 : le 10 de la
+/// réception est un autre email, encore inconnu. L'autre boîte a l'UID 21.
 const SEED: &str = "
 INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled, send_mode) VALUES
   ('0190a8f0-0000-7000-8000-0000000000b1', 'support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support', true, 'live'),
@@ -40,7 +41,8 @@ INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason, message_id, se
   ('0190a8f0-0000-7000-8000-000000000115', 'duplicate', NULL, NULL, sha256('a'));
 INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000108', 'erasure');
 INSERT INTO inbound_copies (mailbox_id, folder, uid_validity, uid, inbound_id) VALUES
-  ('0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 7, 9, '0190a8f0-0000-7000-8000-000000000101');
+  ('0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 7, 9, '0190a8f0-0000-7000-8000-000000000101'),
+  ('0190a8f0-0000-7000-8000-0000000000b1', 'junk', 7, 10, '0190a8f0-0000-7000-8000-000000000101');
 ";
 
 fn numbers(uids: Vec<ImapUid>) -> Vec<u32> {

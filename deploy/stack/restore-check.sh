@@ -46,7 +46,9 @@ readonly KEPT="SELECT blob_sha256 FROM public.attachments WHERE purged_at IS NUL
 	UNION SELECT raw_sha256 FROM public.inbound_emails i WHERE raw_sha256 IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM public.inbound_purges p WHERE p.inbound_id = i.id)
 		AND (NOT EXISTS (SELECT 1 FROM public.erased_raws e WHERE e.raw_sha256 = i.raw_sha256)
-			OR EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT public.message_of_erased(m.id)))"
+			OR EXISTS (SELECT 1 FROM public.messages m WHERE m.raw_blob_sha256 = i.raw_sha256 AND NOT public.message_of_erased(m.id)))
+	UNION SELECT raw_blob_sha256 FROM public.messages m WHERE raw_blob_sha256 IS NOT NULL AND NOT public.message_of_erased(m.id)
+		AND NOT EXISTS (SELECT 1 FROM public.inbound_emails i WHERE i.raw_sha256 = m.raw_blob_sha256)"
 readonly HEAD_RE='^[0-9]+ [0-9a-f]{64}$'
 
 cid=

@@ -260,8 +260,15 @@ async fn ac_p2_t8b_old_request_made_anonymous() -> TestResult {
     let facts = "SELECT concat_ws('|', number, status, status_since, created_at, channel, language, priority) FROM conversations
                   WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'";
     let before = texts(&pool, facts).await?;
-    // Un effacement demandé, pas encore dans la liste, doit y entrer.
+    // Un effacement demandé, pas encore dans la liste, doit y entrer : la personne et ses emails.
     sqlx::query("INSERT INTO erased_raws (raw_sha256) VALUES (decode(repeat('0f', 32), 'hex'))").execute(&pool).await?;
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (id, erased_at) VALUES ($1::uuid, now()) RETURNING id)
+         INSERT INTO contact_erasures (contact_id, erased_at) SELECT id, now() FROM c",
+    )
+    .bind(THIRD)
+    .execute(&pool)
+    .await?;
     let karim = personal_data_left(&pool, None, "karim").await?;
     assert_eq!(due(&pool, at(BEFORE)?).await?, 2, "les demandes, pas les personnes");
     assert!(run(&pool, NADIA).await??);
@@ -274,7 +281,7 @@ async fn ac_p2_t8b_old_request_made_anonymous() -> TestResult {
         texts(&pool, "SELECT concat_ws('|', actor_kind, actor_id, action, target, details) FROM audit.audit_log")
             .await?;
     assert_eq!(audit, [format!("system|contact.anonymised|contact:{NADIA}|{{}}")]);
-    assert_eq!(erasure::unlisted(&pool).await?, []);
+    assert_eq!(erasure::unlisted(&pool).await?, [ContactId::parse(THIRD)?]);
     assert_eq!(erasure::unlisted_raws(&pool).await?, [RawSha256::from_bytes([0x0f; 32])]);
     assert_eq!(erasure::due_blobs(&pool).await?.len(), 6);
     // Une deuxième fois : rien.

@@ -311,3 +311,24 @@ async fn ac_p5_t14_access_reset_waits_for_a_login_in_progress() -> R<()> {
     assert!(sessions::find(&mut thief, &session(60), at(NOW + 2)?).await?.is_none(), "session ouverte entre-temps");
     Ok(())
 }
+
+/// Désactiver un compte n'efface que son propre lien : celui qu'un collègue vient de recevoir ouvre toujours.
+#[tokio::test]
+async fn ac_p5_t14_access_reset_link_survives_another_disable() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('leaver@example.org', 'Bilal', 'agent')")
+        .execute(&mut *superuser(&pool).await?)
+        .await?;
+    let leaver: String = sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'leaver@example.org'")
+        .fetch_one(&mut *superuser(&pool).await?)
+        .await?;
+    reset(&pool, "lost", &LINK, NOW).await??;
+    let owner =
+        domain::authz::can_manage_team(&testkit::active_principal(AgentId::parse(OTHER)?, domain::Role::Owner)?)?;
+    let mut conn = app_rw(&pool).await?;
+    store::team::set_disabled(&mut conn, &owner, AgentId::parse(&leaver)?, true, at(NOW)?).await?;
+    drop(conn);
+    assert_eq!(consume(&pool, "lost", &LINK, 50, NOW + 1).await?, Some(AgentId::parse(LOST)?));
+    Ok(())
+}

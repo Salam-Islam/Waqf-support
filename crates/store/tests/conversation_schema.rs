@@ -558,6 +558,39 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Ce que la matrice ne voit pas : une fonction `SECURITY DEFINER` agit avec les droits de son propriétaire, et tout le
+/// monde peut l'exécuter tant qu'on ne le retire pas. Une seule existe, l'ajout au journal d'audit (P0-T6a).
+#[tokio::test]
+async fn ac_p0_t5b_only_audit_append_borrows_rights() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let definers: Vec<String> = sqlx::query_scalar(
+        "SELECT oid::regprocedure::text FROM pg_proc WHERE prosecdef AND pronamespace <> 'pg_catalog'::regnamespace",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(definers, ["audit.audit_append(text,uuid,text,text,bytea,jsonb)"]);
+    Ok(())
+}
+
+/// Un message a toujours son auteur : le contact pour un message reçu, l'agent pour une réponse ou une note.
+#[tokio::test]
+async fn ac_p0_t5b_message_always_has_its_author() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    insert_agent_and_contact(&pool).await?;
+    sqlx::query("INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts")
+        .execute(&pool)
+        .await?;
+    for sql in [
+        "INSERT INTO messages (conversation_id, kind, body_text) SELECT id, 'inbound', 'x' FROM conversations",
+        "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text) SELECT v.id, 'inbound', a.id, 'x' FROM conversations v, agents a",
+        "INSERT INTO messages (conversation_id, kind, body_text) SELECT id, 'public_reply', 'x' FROM conversations",
+        "INSERT INTO messages (conversation_id, kind, body_text) SELECT id, 'internal_note', 'x' FROM conversations",
+    ] {
+        assert_eq!(sqlstate(sqlx::query(sql).execute(&pool).await)?, Some(CHECK_VIOLATION.to_string()), "{sql}");
+    }
+    Ok(())
+}
+
 /// Audit du 9 déc. 2026 (M10) : le lien file d'envoi → message est une colonne avec clé étrangère (vérifiée au COMMIT,
 /// car la ligne d'outbox s'écrit avant le message), jamais un champ du JSON. Une ligne `send_email` sans lien, ou vers
 /// un message inexistant, est refusée ; les autres genres n'en ont pas besoin.

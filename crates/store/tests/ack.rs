@@ -574,3 +574,111 @@ async fn ac_p1_t22_ack_of_an_unknown_language_follows_the_setting() -> R<()> {
     assert_eq!(claimed.language.as_deref(), Some("es"));
     Ok(())
 }
+
+/// La borne de l'heure tient aussi entre deux demandes simultanées : la seconde attend que la première soit écrite, la
+/// compte, et ne prend pas la place qu'elle vient d'occuper.
+#[tokio::test]
+async fn ac_p1_t16_global_limit_holds_between_simultaneous_requests() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    let flood = sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, recipient, created_at)
+         SELECT 'ack_email', 'ack:' || n, '{}', 'x' || n || '@example.com', 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'
+         FROM generate_series(1, $2) AS n",
+    )
+    .bind(T0)
+    .bind(i32::try_from(limits::ACK_MAX_PER_HOUR)? - 1)
+    .execute(&pool)
+    .await?;
+    assert_eq!(flood.rows_affected(), u64::from(limits::ACK_MAX_PER_HOUR) - 1);
+    let (message, next) = (request(&pool, 1).await?, request(&pool, 2).await?);
+    let mut first = app.begin().await?;
+    let nadia = to("nadia@example.net")?;
+    let last =
+        ack::enqueue(&mut first, AutoAcks::On, Some(&nadia), &message, MailboxId::parse(BOX)?, at(T0 + 1)?).await?;
+    assert_eq!(last, Acked::Written, "la dernière place");
+    let second = {
+        let app = app.clone();
+        let (omar, mailbox, now) = (to("omar@example.net")?, MailboxId::parse(BOX)?, at(T0 + 1)?);
+        tokio::spawn(async move {
+            let mut tx = app.begin().await?;
+            let done = ack::enqueue(&mut tx, AutoAcks::On, Some(&omar), &next, mailbox, now).await?;
+            tx.commit().await?;
+            Ok::<_, store::conversation::RepoError>(done)
+        })
+    };
+    testkit::db::wait_for_locks(&pool, 1).await?;
+    first.commit().await?;
+    assert_eq!(second.await??, Acked::Capped);
+    Ok(())
+}
+
+/// Un travailleur revenu après son bail n'efface pas « résultat inconnu » : l'accusé reste clos, sans nouvel essai.
+#[tokio::test]
+async fn ac_p1_t16_late_outcome_never_reopens_a_lost_ack() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    let claimed = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("réservé")?;
+    let late = at(T0 + i64::try_from(limits::OUTBOX_LEASE_SECS)? * 1_000_000)?;
+    assert_eq!(ack::sweep(&app, &cap(), limits::ACK_MAX_AGE, late).await?, 1);
+    let lost = (false, false, false, true, false, Some("unknown_result".into()));
+    for outcome in [None, Some(("network", Some(Duration::from_mins(1)))), Some(("smtp_permanent:550", None))] {
+        assert!(!ack::finish(&app, &cap(), &claimed, outcome, late).await?, "{outcome:?}");
+        assert_eq!(state(&pool).await?, lost, "{outcome:?}");
+    }
+    assert_eq!(ack::claim(&app, &cap(), at(T0 + HOUR)?).await?, None);
+    Ok(())
+}
+
+/// Une boîte en panne ne retient que ses propres accusés, pas ceux d'une autre.
+#[tokio::test]
+async fn ac_p1_t16_ack_not_held_by_another_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    let other = request(&pool, 2).await?;
+    sqlx::query(
+        "WITH b AS (UPDATE mailboxes SET enabled = true WHERE address = 'ancien@example.org' RETURNING id),
+              c AS (UPDATE conversations SET mailbox_id = b.id FROM b
+                    WHERE conversations.id = (SELECT conversation_id FROM messages WHERE id = $1::uuid) RETURNING conversations.id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, attempts, send_error, created_at, next_attempt_at)
+         SELECT 'ack_email', 'ack:' || $1, '{}', $1::uuid, 'omar@example.net', 1, 'network',
+                'epoch'::timestamptz + $2::bigint * interval '1 microsecond',
+                'epoch'::timestamptz + ($2::bigint + 60000000) * interval '1 microsecond' FROM c",
+    )
+    .bind(&other)
+    .bind(T0)
+    .execute(&pool)
+    .await?;
+    let claimed = ack::claim(&app, &cap(), at(T0)?).await?.ok_or("retenu par la panne d'une autre boîte")?;
+    assert_eq!((claimed.to.as_str(), claimed.mailbox.address.as_str()), ("nadia@example.net", "support@example.org"));
+    Ok(())
+}
+
+/// Couper l'envoi d'une boîte ne touche ni l'accusé d'une autre boîte, ni celui en cours d'envoi, ni celui déjà clos.
+#[tokio::test]
+async fn ac_p1_t16_switch_to_parallel_leaves_other_acks_alone() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = seed(&pool).await?;
+    queued(&pool, &app).await?;
+    let mut conn = app.acquire().await?;
+    for (address, change, back) in [
+        ("ancien@example.org", "SELECT 1", "SELECT 1"),
+        ("support@example.org", "UPDATE outbox SET lease_until = now()", "UPDATE outbox SET lease_until = NULL"),
+        ("support@example.org", "UPDATE outbox SET sent_at = now()", "UPDATE outbox SET sent_at = NULL"),
+        ("support@example.org", "UPDATE outbox SET dead_at = now(), send_error = 'network'", "SELECT 1"),
+    ] {
+        sqlx::query(change).execute(&pool).await?;
+        let address = EmailAddress::parse(address)?;
+        send_mode::set(&mut conn, &address, SendMode::Parallel, Waiting::Refuse, at(T0 + 1)?).await?;
+        let held: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM outbox WHERE held_at IS NOT NULL OR cancelled_at IS NOT NULL")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(held, 0, "{address:?} {change}");
+        send_mode::set(&mut conn, &address, SendMode::Live, Waiting::Refuse, at(T0 + 2)?).await?;
+        sqlx::query(back).execute(&pool).await?;
+    }
+    Ok(())
+}
