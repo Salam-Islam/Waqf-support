@@ -5,8 +5,8 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 
-const id = "0190a8f0-0000-7000-8000-0000000000f2";
-const other = "0190a8f0-0000-7000-8000-0000000000f3";
+const id = "0190a8f0-0000-7000-8000-0000000000c8";
+const other = "0190a8f0-0000-7000-8000-0000000000c9";
 const token = randomBytes(32);
 const url = "https://localhost:8080";
 const long = "Abderrahmane-Mouhammadoullah Benabdelkrim-Elhassani de Saint-Quentin";
