@@ -179,7 +179,10 @@ async fn ac_p2_t8b_lost_list_alert_survives_a_failed_pass() -> TestResult {
     let (pool, _db, blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
     let list = signed(&dir)?;
+    let alert = "liste des effacements incomplète ou perdue : refaite d'après la base";
+    let (capture, _guard) = support::Capture::install();
     pass(&pool, &blobs, &list, now()?).await?;
+    assert!(capture.messages(alert).is_empty(), "rien de perdu");
     std::fs::remove_file(dir.join(LIST_FILE))?;
     sqlx::query("ALTER TABLE erasure_followups RENAME TO ailleurs").execute(&pool).await?;
     let clock = testkit::FakeClock::new(now()?);
@@ -191,6 +194,7 @@ async fn ac_p2_t8b_lost_list_alert_survives_a_failed_pass() -> TestResult {
     assert!(verdict.broken(), "une heure, échec compris");
     jobs::erasure::run(&pool, &blobs, &list, &clock, &verdict, &mut Passes(1)).await;
     assert!(!verdict.broken(), "puis plus");
+    assert_eq!(capture.messages(alert).len(), 1, "dit une fois au journal");
     Ok(())
 }
 

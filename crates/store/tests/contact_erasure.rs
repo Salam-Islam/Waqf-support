@@ -1836,3 +1836,20 @@ async fn ac_p2_t8_bot_steps_of_past_erasures_cleared() -> TestResult {
     assert_eq!(texts(&pool, paths).await?, ["", "0.1"]);
     Ok(())
 }
+
+/// Ce qui manque à la liste hors base est compté et redevient à écrire ; ce qui y est ne bouge pas.
+#[tokio::test]
+async fn ac_p2_t8b_what_the_lost_list_misses_is_counted() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let now = Timestamp::from_unix_micros(4_000_000_000_000_000)?;
+    let contacts = erasure::unlisted(&pool).await?;
+    let raws = erasure::unlisted_raws(&pool).await?;
+    assert!(contacts.len() == 1 && !raws.is_empty(), "une personne, ses emails");
+    erasure::mark_listed(&pool, &contacts, now).await?;
+    erasure::mark_raws_listed(&pool, &raws, now).await?;
+    assert_eq!(erasure::relist(&pool, &contacts, &raws).await?, 0, "liste entière");
+    assert_eq!(erasure::relist(&pool, &[], &raws).await?, 1, "la personne manque");
+    assert_eq!(erasure::relist(&pool, &[], &[]).await?, raws.len(), "ses emails aussi");
+    assert_eq!((erasure::unlisted(&pool).await?, erasure::unlisted_raws(&pool).await?), (contacts, raws));
+    Ok(())
+}
