@@ -566,11 +566,11 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     // L'avertissement sur le lieu du service se lit au moment de le choisir, pas à chaque changement.
     let html = get(&app, &ask.replace("day=100", "day=99"), &owner).await?.1;
     assert!(html.contains(r#"<th scope="row">"#) && !html.contains(ABROAD), "{html}");
-    // Une réponse demande trois appels : en dessous, il n'y en aurait jamais.
-    let (status, html) = get(&app, &ask.replace("day=100", "day=2"), &owner).await?;
-    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("au moins 3 appels par jour"), "{html}");
+    // Une réponse demande cinq appels : en dessous, il n'y en aurait jamais.
+    let (status, html) = get(&app, &ask.replace("day=100", "day=4"), &owner).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("au moins 5 appels par jour"), "{html}");
     key(&pool).await?;
-    let few = body(1, 2, 1).replace(r#""ai_calls_a_day":100"#, r#""ai_calls_a_day":2"#);
+    let few = body(1, 2, 1).replace(r#""ai_calls_a_day":100"#, r#""ai_calls_a_day":4"#);
     assert_eq!(send(&app, &owner, few, true).await?, StatusCode::UNPROCESSABLE_ENTITY);
     let html = get(&app, "/admin/ai/sandbox", &owner).await?.1;
     assert!(html.contains("Mistral (UE)\u{2069} recevra une fiche") && !html.contains("Rien n’est envoyé"), "{html}");
