@@ -1922,7 +1922,7 @@ test("ac_p1_t19c_email_preview_e2e", async ({ browser }, info) => {
   await expect(email.locator("blockquote")).toHaveText("الشاشة سوداء");
   await expect(email.getByText(`WS-${number}`)).toBeVisible();
   // Les styles en ligne de l'email sont appliqués : la CSP de la page (sans style en ligne) ne s'y étend pas.
-  expect(await email.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(239, 237, 232)");
+  expect(await email.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(245, 242, 234)");
   // Un lien cliqué dans l'aperçu s'ouvre dans un autre onglet : l'aperçu reste en place.
   // (La page visée est simulée : le test ne sort pas sur le réseau.)
   await context.route("https://example.org/**", (route) => route.fulfill({ contentType: "text/plain", body: "guide" }));

@@ -164,7 +164,7 @@ async fn ac_p1_t19c_preview_shows_the_email_in_an_isolated_frame() -> R<()> {
     );
     assert_eq!(html.matches("<base").count(), 1);
     assert!(html.contains("<strong>Enregistrer</strong>"), "{html}");
-    assert!(html.contains("<a href=\"https://example.org/g\" style=\"color:#2a3c9c\">le guide</a>"), "{html}");
+    assert!(html.contains("<a href=\"https://example.org/g\" style=\"color:#2743b8\">le guide</a>"), "{html}");
     assert!(html.contains("Aïcha</strong><br>Waqf Support"), "signature : {html}");
     assert!(html.contains("Votre message :") && html.contains("L&#39;écran reste &lt;noir&gt;."), "citation : {html}");
     assert!(html.contains(&format!(">WS-{n}</span>")), "numéro : {html}");
@@ -383,7 +383,7 @@ async fn ac_p2_t32_preview_shows_the_signature_that_is_queued() -> R<()> {
     .await?;
     assert_eq!(ask(&app, n, &agent, "وعليكم السلام").await?.status, StatusCode::OK);
     let html = frame(&app, n, &agent).await?.body;
-    assert!(html.contains("<span dir=\"auto\">&lt;دعم&gt;</span></td>"), "{html}");
+    assert!(html.contains("<span dir=\"auto\">&lt;دعم&gt;</span></p>"), "{html}");
     assert!(html.contains(">Aide &lt;1&gt;</span></p>"), "{html}");
     assert!(!html.contains("En français") && !html.contains("Waqf Support"), "{html}");
     let req = Request::post(format!("/c/WS-{n}/reply"))

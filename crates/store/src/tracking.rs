@@ -21,6 +21,8 @@ pub struct Tracked {
     pub confirmed: bool,
     /// Demande fermée : on n'y écrit plus.
     pub closed: bool,
+    /// Résolue par l'équipe, pas encore close : un message la rouvre.
+    pub resolved: bool,
     /// Du plus ancien au plus récent ; les `TRACKING_MESSAGES_MAX` derniers.
     pub messages: Vec<TrackedMessage>,
 }
@@ -44,6 +46,7 @@ struct Found {
     typed: Option<String>,
     confirmed: bool,
     closed: bool,
+    resolved: bool,
 }
 
 /// La demande de ce lien, s'il vaut encore : ni révoqué, ni échu, ni sa demande en spam, ni sa fiche effacée ou
@@ -51,7 +54,8 @@ struct Found {
 async fn find(conn: &mut PgConnection, token: &TrackingToken, now: Timestamp) -> Result<Option<Found>, RepoError> {
     Ok(sqlx::query_as(
         "SELECT c.id::text AS id, c.number, k.id::text AS contact, k.unverified_email::text AS typed,
-                c.confirmed_email IS NOT NULL AS confirmed, c.status = 'closed' AS closed
+                c.confirmed_email IS NOT NULL AS confirmed, c.status = 'closed' AS closed,
+                c.status = 'resolved' AS resolved
          FROM tracking_tokens t JOIN conversations c ON c.id = t.conversation_id JOIN contacts k ON k.id = c.contact_id
          WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND c.status <> 'spam' AND k.erased_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM erasure_followups f WHERE f.contact_id = k.id)
@@ -97,7 +101,13 @@ pub async fn read(pool: &PgPool, token: &TrackingToken, now: Timestamp) -> Resul
     .bind(&found.typed)
     .fetch_all(&mut *conn)
     .await?;
-    Ok(Some(Tracked { number: found.number, confirmed: found.confirmed, closed: found.closed, messages }))
+    Ok(Some(Tracked {
+        number: found.number,
+        confirmed: found.confirmed,
+        closed: found.closed,
+        resolved: found.resolved,
+        messages,
+    }))
 }
 
 /// « C'est bien ma demande » : seul le titulaire de l'adresse a reçu le lien. Dans une transaction, la demande passe du

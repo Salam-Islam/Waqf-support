@@ -1666,3 +1666,41 @@ async fn ac_p1_t22_no_search_field_without_an_article() -> R {
     }
     Ok(())
 }
+
+/// P4-T6 : l'accueil montre cinq titres par rayon, puis un lien vers tous, qui dit combien ; à cinq, pas de lien.
+#[tokio::test]
+async fn ac_p4_t6_home_shows_five_titles_then_all() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    for n in 2..=limits::HELP_HOME_ARTICLES_MAX {
+        let id = format!("0190a8f0-0000-7000-8000-0000000001{n:02}");
+        publish(&pool, &id, ("fr", &format!("page-{n}")), (&format!("Page {n}"), "Fin."), 1, None).await?;
+    }
+    let (on, clock) = app_at(&pool, HelpCenter::Public)?;
+    let html = get(&on, "/fr", &[]).await?;
+    assert_eq!(html.html()?.matches("<li><a href=\"/fr/ecran/").count(), limits::HELP_HOME_ARTICLES_MAX);
+    assert!(!html.html()?.contains("Tous les articles"), "{}", html.html()?);
+
+    publish(&pool, "0190a8f0-0000-7000-8000-000000000199", ("fr", "derniere"), ("Dernière", "Fin."), 1, None).await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    let html = get(&on, "/fr", &[]).await?;
+    assert_eq!(html.html()?.matches("<li><a href=\"/fr/ecran/").count(), limits::HELP_HOME_ARTICLES_MAX);
+    assert!(html.html()?.contains("Tous les articles (6)"), "{}", html.html()?);
+    let shelf = get(&on, "/fr/ecran", &[]).await?;
+    assert_eq!(shelf.html()?.matches("<li><a href=\"/fr/ecran/").count(), limits::HELP_HOME_ARTICLES_MAX + 1);
+    Ok(())
+}
+
+/// P4-T6 : sous un article, Oui et Non se voient, le commentaire se déplie ; la date de mise à jour vient après le texte.
+#[tokio::test]
+async fn ac_p4_t6_comment_folded_and_date_after_the_text() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let page = get(&app(&pool, HelpCenter::Public)?, PAGE, &[]).await?;
+    let html = page.html()?;
+    let at = |text: &str| html.find(text).ok_or_else(|| format!("{text} : {html}"));
+    assert!(at("</article>")? < at("Mis à jour le")?);
+    assert!(at("<details>")? < at("name=\"commentaire\"")? && at("name=\"commentaire\"")? < at("</details>")?);
+    assert!(at("</details>")? < at("value=\"oui\"")?);
+    Ok(())
+}

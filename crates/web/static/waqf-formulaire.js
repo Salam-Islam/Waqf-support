@@ -112,6 +112,8 @@
   // Comme le serveur : en caractères (points de code), sans les blancs autour.
   const length = () => [...message.value.trim()].length;
   const wrong = (chosen) => {
+    // Deux champs vides : dits en une fois, pas l'un après l'autre.
+    if (!email.value.trim() && !length()) return { error: "email", message: `${text.email} ${text.messageEmpty}`, also: message };
     if (!email.value.trim()) return { error: "email", message: text.email };
     if (!length()) return { error: "message_empty", message: text.messageEmpty };
     if (length() > Number(text.maxChars)) return { error: "message_too_long", message: text.messageTooLong };
@@ -130,7 +132,7 @@
       input.setAttribute("aria-describedby", by);
     }
   };
-  const refuse = ({ error, message: why }) => {
+  const refuse = ({ error, message: why, also }) => {
     const at = field[error];
     if (at) at.before(trouble);
     else send.parentNode.before(trouble);
@@ -139,6 +141,10 @@
     if (at) {
       at.setAttribute("aria-invalid", "true");
       at.setAttribute("aria-describedby", `souci ${described.get(at)}`);
+      if (also) {
+        also.setAttribute("aria-invalid", "true");
+        also.setAttribute("aria-describedby", `souci ${described.get(also)}`);
+      }
       at.focus();
     }
     trouble.scrollIntoView({ block: "nearest" });
@@ -154,7 +160,8 @@
   };
 
   const show = () => {
-    count.textContent = `${length()} / ${text.maxChars}`;
+    // Compteur montré seulement près de la limite : la plupart des messages n'en ont pas besoin.
+    count.textContent = length() > 0.8 * Number(text.maxChars) ? `${length()} / ${text.maxChars}` : "";
     remove.hidden = !files.files.length;
   };
   form.addEventListener("input", (event) => {

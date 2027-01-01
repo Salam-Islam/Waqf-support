@@ -86,7 +86,7 @@ impl Site {
 }
 
 /// L'instant `NOW`, lisible par une machine.
-const DATED: &str = r#"<time datetime="2026-12-23T04:26Z">"#;
+const DATED: &str = r#"<time datetime="2026-12-23T04:26Z" title="04:26 UTC">23 décembre 2026</time>"#;
 
 /// Une demande du formulaire et son lien.
 async fn request(pool: &PgPool) -> R {
@@ -215,7 +215,7 @@ async fn ac_p3_t3_page_keeps_a_refused_message() -> R {
     sqlx::query("UPDATE conversations SET status = 'closed'").execute(&pool).await?;
     let got = site.act("do=reply&message=Trop+tard").await?;
     assert_eq!(got.status, StatusCode::CONFLICT);
-    for shown in ["Cette demande est close", "Votre message n&#39;a pas été envoyé.", " readonly>Trop tard</textarea>"]
+    for shown in ["Cette demande est fermée", "Votre message n&#39;a pas été envoyé.", " readonly>Trop tard</textarea>"]
     {
         assert!(got.html.contains(shown), "{shown} : {}", got.html);
     }
@@ -395,5 +395,41 @@ async fn ac_p2_t32_tracking_page_says_the_hours() -> R {
     sane(&shown);
     sqlx::query("UPDATE conversations SET status = 'closed'").execute(&pool).await?;
     assert!(!site.get(LINK, "en").await?.html.contains("Our team replies"));
+    Ok(())
+}
+
+/// P3-T6 : la page dit d'abord où en est la demande : à nous de répondre, répondue, puis close ; un avis remplace cette ligne.
+#[tokio::test]
+async fn ac_p3_t6_tracking_page_says_where_the_request_stands() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    request(&pool).await?;
+    let site = Site::open(pool.clone())?;
+    site.act("do=confirm").await?;
+    let waiting = site.get(LINK, "fr").await?.html;
+    assert!(waiting.contains("<p class=\"etape\">C&#39;est à nous de répondre."), "{waiting}");
+    assert!(waiting.contains(">Ajouter un message</label>"), "{waiting}");
+    let told = site.get(&format!("{LINK}?confirmed"), "fr").await?.html;
+    assert!(told.contains("id=\"issue\"") && !told.contains("class=\"etape\""), "{told}");
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (display_name, email, role) VALUES ('Sami', 'sami@example.org', 'agent') RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+         SELECT c.id, 'public_reply', a.id, 'Voici.', 'sent', 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'
+         FROM conversations c, a",
+    )
+    .bind(NOW + 60_000_000)
+    .execute(&pool)
+    .await?;
+    let answered = site.get(LINK, "fr").await?.html;
+    assert!(answered.contains("<p class=\"etape\">Nous vous avons répondu.</p>"), "{answered}");
+    assert!(answered.contains(">Répondre à l&#39;équipe</label>"), "{answered}");
+    // L'adresse garde « ?sent » : rechargée plus tard, elle dit quand même que nous avons répondu.
+    assert!(site.get(&format!("{LINK}?sent"), "fr").await?.html.contains("Nous vous avons répondu."));
+    // L'heure de Londres ne s'affiche pas à quelqu'un qui vit ailleurs : le jour seul, l'heure au survol.
+    assert!(!answered.contains("UTC<") && answered.contains("title=\"04:"), "{answered}");
+    // Résolue sans réponse de notre part : ne plus promettre une réponse, et laisser écrire.
+    sqlx::query("UPDATE conversations SET status = 'resolved', status_by_kind = 'system'").execute(&pool).await?;
+    let resolved = site.get(LINK, "fr").await?.html;
+    assert!(resolved.contains("<p class=\"etape\">Pour nous, c&#39;est réglé."), "{resolved}");
+    assert!(resolved.contains("<textarea") && !resolved.contains("Nous vous avons répondu"), "{resolved}");
     Ok(())
 }

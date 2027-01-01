@@ -409,7 +409,7 @@ async fn ac_p5_t4_home_offers_the_running_bot() -> R {
     let clock = Arc::new(FakeClock::new(now()?));
     let app = app_at(&pool, Some(pool.clone()), clock.clone())?;
     let home = "/w/v1/home?lang=fr&page=/aide/app&channel=app";
-    let entry = r#"<a href="/w/v1/bot?lang=fr&#38;page=%2Faide%2Fapp&#38;channel=app">Poser une question</a>"#;
+    let entry = r#"<a href="/w/v1/bot?lang=fr&#38;page=%2Faide%2Fapp&#38;channel=app"><span>Poser une question<small>"#;
     let (_, page) = get(&app, home).await?;
     assert!(
         page.contains(entry) && page.contains(r#"href="?lang=ar&#38;page=%2Faide%2Fapp&#38;channel=app""#),

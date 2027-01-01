@@ -16,7 +16,7 @@ use store::help_public as shelf;
 
 use crate::conversation_page::known_language;
 use crate::help_media::{Peer, failed, place};
-use crate::help_public::{Cache, Other, Tagged, answer, dir, language, segment};
+use crate::help_public::{Cache, Other, Tagged, answer, dir, in_order, language, segment, write_to_team};
 use crate::{AppState, HelpCenter, assets, i18n};
 
 /// Une liste gardée : une collection ou l'accueil d'une langue, ou le plan du site.
@@ -81,6 +81,7 @@ struct ListPage<'a> {
     shelves: Vec<Shelf>,
     /// En tête de l'accueil (P4-T4b, F-BULLETIN-2).
     bulletins: Vec<Shown>,
+    write: Option<String>,
 }
 
 /// `GET /{lang}`.
@@ -180,14 +181,16 @@ fn list_page(
         let articles = shelf.articles.iter().map(link).collect();
         Shelf { lang: shelf.title.0, title: title_text(&shelf.title.1), articles, path }
     });
+    let tr = state.i18n.of_address(locale.as_str());
     let page = ListPage {
-        tr: state.i18n.of_address(locale.as_str()),
+        write: write_to_team(state, &tr),
+        tr,
         lang: locale.to_string(),
         dir: dir(locale),
         noindex: state.help_center() != HelpCenter::Public,
         origin: state.settings.public_origin.as_str(),
         path: path(locale),
-        languages: found.languages.into_iter().map(|locale| Other::new(locale, path(locale))).collect(),
+        languages: in_order(found.languages.into_iter().map(|locale| Other::new(locale, path(locale))).collect()),
         single: collection.is_some(),
         shelves: shelves.collect(),
         bulletins: served.iter().filter_map(|b| in_language(b, locale)).collect(),

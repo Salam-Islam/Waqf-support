@@ -41,7 +41,7 @@ async function visit(page: Page, info: TestInfo, lang: keyof typeof words) {
     await page.screenshot({ path: info.outputPath(`demo-${lang}-${width}.png`) });
     await page.getByRole("button", { name: w.open, exact: true }).click();
     const frame = page.frameLocator("iframe");
-    await frame.getByRole("link", { name: w.bot, exact: true }).click();
+    await frame.getByRole("link", { name: new RegExp(`^${w.bot}`) }).click();
     const shown = frame.locator(".ecran:visible");
     await expect(shown).toHaveCount(1);
     await page.screenshot({ path: info.outputPath(`demo-${lang}-${width}-bot.png`) });

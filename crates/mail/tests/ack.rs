@@ -94,7 +94,7 @@ fn ac_p1_t16_ack_texts_fr_ar_en() -> R<()> {
         (
             "fr",
             "Nous avons bien reçu votre message [WS-12]",
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12. Une personne de l'équipe vous répondra par email.\r\n\r\n\
              Pour ajouter une précision, répondez simplement à cet email.\r\n\r\n\
              Les informations envoyées avec cette demande servent à la traiter. \
              Pour en demander une copie ou leur effacement, répondez à cet email.\r\n\r\n\
@@ -103,14 +103,14 @@ fn ac_p1_t16_ack_texts_fr_ar_en() -> R<()> {
         (
             "ar",
             "لقد وصلتنا رسالتكم [WS-12]",
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12. سيرد عليكم شخص من الفريق بالبريد الإلكتروني.\r\n\r\n\
              لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\nتُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.\r\n\r\n\
              هذه رسالة آلية.\r\nدعم الوقف",
         ),
         (
             "en",
             "We have received your message [WS-12]",
-            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
+            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12. A person from the team will reply to you by email.\r\n\r\n\
              To add anything, simply reply to this email.\r\n\r\n\
              The information sent with this request is used to handle it. \
              To ask for a copy of it or to have it erased, reply to this email.\r\n\r\n\
@@ -216,7 +216,7 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
         (
             "fr",
             "Nous avons bien reçu votre message [WS-12]",
-            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12. Une personne de l'équipe vous répondra par email.\r\n\r\n\
              Pour suivre votre demande, ouvrez ce lien personnel, à ne pas partager :\r\n{l}\r\n\r\n\
              Les informations envoyées avec cette demande servent à la traiter. \
              Pour en demander une copie ou leur effacement, répondez à cet email.\r\n\r\n\
@@ -225,7 +225,7 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
         (
             "ar",
             "لقد وصلتنا رسالتكم [WS-12]",
-            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12. سيرد عليكم شخص من الفريق بالبريد الإلكتروني.\r\n\r\n\
              لمتابعة طلبكم، افتحوا هذا الرابط الشخصي، ويرجى عدم مشاركته:\r\n{l}\r\n\r\n\
              تُستخدم المعلومات المرسلة مع هذا الطلب لمعالجته. ولطلب نسخة منها أو حذفها، يكفي الرد على هذه الرسالة.\r\n\r\n\
              إذا لم ترسلوا أي طلب، فتجاهلوا هذه الرسالة.\r\n\r\nهذه رسالة آلية.\r\nدعم الوقف",
@@ -233,7 +233,7 @@ fn ac_p3_t1c_form_ack_texts_fr_ar_en() -> R<()> {
         (
             "tr",
             "We have received your message [WS-12]",
-            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
+            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12. A person from the team will reply to you by email.\r\n\r\n\
              To follow your request, open this personal link and do not share it:\r\n{l}\r\n\r\n\
              The information sent with this request is used to handle it. \
              To ask for a copy of it or to have it erased, reply to this email.\r\n\r\n\
@@ -290,10 +290,18 @@ fn ac_p2_t32_ack_says_the_team_hours() -> R<()> {
     let days = [const { String::new() }; 7].map(|_| "09:00-18:00".to_owned());
     let hours = TeamHours::from_texts(&days).map_err(|rank| format!("jour {rank}"))?;
     let (hours, none) = ((hours, TimeZone::parse("Europe/Paris")?), Default::default());
-    for (locale, number, said) in [
-        ("fr", "WS-12.", "Notre équipe répond tous les jours, de 09:00 à 18:00 (fuseau horaire : Europe/Paris)."),
-        ("ar", "WS-12.", "يجيب فريقنا كل يوم، من الساعة 09:00 إلى الساعة 18:00 (المنطقة الزمنية: Europe/Paris)."),
-        ("tr", "WS-12.", "Our team replies every day, 09:00 to 18:00 (time zone: Europe/Paris)."),
+    for (locale, before, said) in [
+        (
+            "fr",
+            "vous répondra par email.",
+            "Notre équipe répond tous les jours, de 09:00 à 18:00 (fuseau horaire : Europe/Paris).",
+        ),
+        (
+            "ar",
+            "بالبريد الإلكتروني.",
+            "يجيب فريقنا كل يوم، من الساعة 09:00 إلى الساعة 18:00 (المنطقة الزمنية: Europe/Paris).",
+        ),
+        ("tr", "will reply to you by email.", "Our team replies every day, 09:00 to 18:00 (time zone: Europe/Paris)."),
     ] {
         for link in [None, Some("https://support.example.org/w/v1/track/01")] {
             let text = |hours| -> R<String> {
@@ -301,7 +309,7 @@ fn ac_p2_t32_ack_says_the_team_hours() -> R<()> {
                 Ok(sent.email.text.unwrap_or_default())
             };
             let (with, without) = (text(&hours)?, text(&none)?);
-            assert!(with.contains(&format!("{number}\r\n\r\n{said}\r\n\r\n")), "{with}");
+            assert!(with.contains(&format!("{before}\r\n\r\n{said}\r\n\r\n")), "{with}");
             assert_eq!(with.replacen(&format!("{said}\r\n\r\n"), "", 1), without);
             assert!(!without.contains("{h}"));
         }
