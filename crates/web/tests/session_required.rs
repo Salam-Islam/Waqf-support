@@ -316,7 +316,7 @@ const VIEWER: [&str; 21] = [
 ];
 
 /// Ouvertes à partir de l'agent.
-const AGENT: [&str; 53] = [
+const AGENT: [&str; 56] = [
     "GET /bot/figures/csv",
     "GET /bot/flows",
     "GET /bot/history",
@@ -348,6 +348,7 @@ const AGENT: [&str; 53] = [
     "POST /c/{number}/files/new",
     "POST /c/{number}/files/{id}/remove",
     "POST /c/{number}/language",
+    "POST /c/{number}/m/{message}/translate",
     "POST /c/{number}/note",
     "POST /c/{number}/preview",
     "POST /c/{number}/priority",
@@ -356,8 +357,10 @@ const AGENT: [&str; 53] = [
     "POST /c/{number}/resend",
     "POST /c/{number}/responses/{id}/inserted",
     "POST /c/{number}/status",
+    "POST /c/{number}/summary",
     "POST /c/{number}/tag",
     "POST /c/{number}/theme",
+    "POST /c/{number}/translate",
     "POST /c/{number}/untag",
     "POST /preferences/availability",
     "POST /preferences/notices",
@@ -373,7 +376,7 @@ const AGENT: [&str; 53] = [
 ];
 
 /// Ouvertes à partir de l'administrateur.
-const ADMIN: [&str; 117] = [
+const ADMIN: [&str; 118] = [
     "GET /admin",
     "GET /admin/ai",
     "GET /admin/ai/sandbox",
@@ -425,6 +428,7 @@ const ADMIN: [&str; 117] = [
     "POST /admin/organisation/languages",
     "POST /admin/organisation/logo",
     "POST /admin/organisation/logo/new",
+    "POST /admin/organisation/team-hours",
     "POST /admin/organisation/time-zone",
     "POST /admin/organisation/tool-name",
     "POST /admin/public/bot",
