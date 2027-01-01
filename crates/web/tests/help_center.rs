@@ -2043,7 +2043,7 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
     let (status, html) = publisher.get("/kb/bulletins").await?;
     assert_eq!(status, StatusCode::OK);
     // La langue de l'écran d'abord ; les autres repliées, et ouvertes dès qu'elles portent un texte (P1-T22s, P1-T27).
-    let folded = |html: &str| html.split_once(r#"<details class="repli" id="autres-langues""#).map(|p| p.0.to_owned());
+    let folded = |html: &str| html.split_once(r#"<details class="plus" id="autres-langues""#).map(|p| p.0.to_owned());
     let first = folded(&html).ok_or("repli absent")?;
     for (lang, before) in [("fr", true), ("ar", false), ("en", false), ("es", false), ("it", false)] {
         assert_eq!(first.contains(&format!(r#"name="message-{lang}""#)), before, "{lang} : {html}");

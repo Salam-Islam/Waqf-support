@@ -579,6 +579,7 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 **[x] P1-T27b** : « Délais et conservation » et « Association et confidentialité » : l'explication d'un côté, le réglage de l'autre ; le repli d'une boîte mail dit ce qu'il contient.
 **[x] P1-T27c** : chiffres de l'équipe sur un écran, le détail sous des replis nommés ; un bulletin commence par la langue de l'écran. Tests : AC-REPORT-3, AC-REPORT-8, AC-BULLETIN-3.
 **[x] P1-T27d** : page « IA », liste des boîtes mail et formulaire d'une boîte, même disposition ; un mot de passe absent, un sujet réservé ou une IA sans modèle restent en vue. Tests : AC-ADMIN-4-3.
+**[x] P1-T27e** : petits restes : une durée en heures se dit aussi en jours pendant la saisie, le bouton de fichier parle la langue de l'outil, un nom de mot de passe libre est proposé pour une boîte neuve, un lien direct ouvre le repli partout, champs de 44 px et trois semaines en vue au téléphone, replis des bulletins comme les autres. Tests : AC-ADMIN-4-4.
 
 **[x] P1-T23 — Lire les emails comme une discussion** (ajoutée le 28 déc. 2026, demande du propriétaire : « moche à lire, il faut cliquer, pas bien clair », « quelque chose qui ressemble à un chat »).
 **[x] P1-T23a** : bulles du contact et de l'équipe de part et d'autre, email d'origine à un clic à côté de la bulle, citations et marques d'image nettoyées à l'affichage. Tests : AC-INBOX-13.

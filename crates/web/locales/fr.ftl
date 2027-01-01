@@ -1406,6 +1406,7 @@ settings-min = De { $v }
 settings-max = à { $v }.
 settings-proposed = Conseillé : { $v }.
 settings-never = jamais
+settings-as-days = Soit { $v }.
 settings-hours = { $v ->
     [one] { $v } heure
    *[other] { $v } heures
@@ -3656,7 +3657,7 @@ file-left = Restent à régler à la main : le site public, l’envoi des emails
 file-give = Reprendre un fichier
 file-give-help = Choisissez un fichier venu d’une autre installation. Vous verrez ce qui change avant de confirmer avec votre clé.
 file-owner-only = Seul un propriétaire reprend un fichier.
-file-choose = Fichier des réglages
+file-choose = Choisir le fichier des réglages
 file-large = Rien n’est enregistré. Ce fichier est trop gros pour un fichier de réglages.
 file-unread = Le fichier n’a pas pu être lu. Choisissez-le de nouveau.
 file-other = Rien n’est enregistré. Ce n’est pas un fichier de réglages de l’outil, ou il a été abîmé.

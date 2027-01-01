@@ -1,6 +1,9 @@
 {% extends "page.html" %}
 {% import "settings_fields.html" as fields %}
 {% block title %}{{ tr.msg("settings-title") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::SETTINGS_SCRIPT.name }}" integrity="{{ assets::SETTINGS_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -70,8 +73,8 @@
 <tbody>
 {%- for (priority, first, resolution) in targets %}
 <tr><th scope="row">{{ tr.msg(priority) }}</th>
-<td>{% call fields::number(first, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(first.label) }}"></td>
-<td>{% call fields::number(resolution, "aide-objectifs") %}{% endcall %} aria-label="{{ tr.msg(resolution.label) }}"></td></tr>
+<td>{% call fields::number(first, "aide-objectifs jours-" ~ first.field.name) %}{% endcall %} aria-label="{{ tr.msg(first.label) }}"><span class="hint" id="jours-{{ first.field.name }}">{% call fields::days(first.field.name) %}{% endcall %}</span></td>
+<td>{% call fields::number(resolution, "aide-objectifs jours-" ~ resolution.field.name) %}{% endcall %} aria-label="{{ tr.msg(resolution.label) }}"><span class="hint" id="jours-{{ resolution.field.name }}">{% call fields::days(resolution.field.name) %}{% endcall %}</span></td></tr>
 {%- endfor %}
 </tbody>
 </table>

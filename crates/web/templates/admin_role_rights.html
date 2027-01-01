@@ -1,7 +1,9 @@
 {% extends "page.html" %}
+{% import "settings_fields.html" as fields %}
 {% block title %}{{ tr.msg("roles-title") }} · {% endblock %}
 {% block head %}
 <script src="/static/{{ assets::RIGHTS_SCRIPT.name }}" integrity="{{ assets::RIGHTS_SCRIPT.integrity }}" defer></script>
+<script src="/static/{{ assets::SETTINGS_SCRIPT.name }}" integrity="{{ assets::SETTINGS_SCRIPT.integrity }}" defer></script>
 {% endblock %}
 {% block main %}
 <header class="page-tete">
@@ -73,7 +75,7 @@
 <fieldset class="droits-delai">
 <legend>{{ tr.msg("roles-wait") }}</legend>
 <p><label><input type="checkbox" name="wait" value="1" aria-describedby="droits-delai-aide"{% if waits %} checked{% endif %}{% if waited %} data-was{% endif %}> {{ tr.msg("roles-wait-on") }}</label></p>
-<p class="droits-heures"><label>{{ tr.msg("roles-wait-hours") }} <input type="number" name="hours" min="{{ bounds.0 }}" max="{{ bounds.1 }}" inputmode="numeric" value="{{ hours }}" data-was="{{ stored_hours }}"></label></p>
+<p class="droits-heures"><label>{{ tr.msg("roles-wait-hours") }} <input type="number" id="attente-hours" name="hours" min="{{ bounds.0 }}" max="{{ bounds.1 }}" inputmode="numeric" value="{{ hours }}" data-was="{{ stored_hours }}" aria-describedby="jours-attente"></label> <span class="hint" id="jours-attente">{% call fields::days("attente-hours") %}{% endcall %}</span></p>
 <p class="hint" id="droits-delai-aide">{{ tr.msg("roles-wait-help") }}</p>
 </fieldset>
 </div>
