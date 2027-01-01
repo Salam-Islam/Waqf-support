@@ -9,6 +9,9 @@
 <p>{{ tr.msg("lists-intro") }}</p>
 </div>
 </header>
+{%- if gone %}
+<p role="status" class="fait" tabindex="-1" autofocus>{{ tr.msg("lists-deleted") }}</p>
+{%- endif %}
 {%- if lines.is_empty() %}
 <p>{% if manages %}{{ tr.msg("lists-none-yet") }}{% else %}{{ tr.msg("lists-none") }}{% endif %}</p>
 {%- else %}

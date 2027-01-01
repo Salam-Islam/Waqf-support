@@ -157,6 +157,10 @@ async fn ac_p1_t21_parole_answers_what_was_understood() -> R<()> {
         ("réponse type Colis perdu", json!({ "kind": "prepare", "words": "colis perdu" })),
         ("envoyer", json!({ "kind": "refused" })),
         ("bonjour", json!({ "kind": "unknown" })),
+        ("mets en pause", json!({ "kind": "act", "target": "palette-action-snooze" })),
+        ("mets en pause demain", json!({ "kind": "act", "target": "palette-action-snooze", "timed": true })),
+        // Seule la pause a une durée.
+        ("résoudre demain", json!({ "kind": "act", "target": "palette-action-resolve" })),
         ("résoudre et reporter", json!({ "kind": "unknown" })),
     ];
     for (text, expected) in cases {
@@ -205,6 +209,25 @@ async fn ac_p1_t21_parole_bar_points_at_palette_commands() -> R<()> {
         let target = understood(&app, &agent, text).await?["target"].as_str().ok_or("pas de cible")?.to_owned();
         assert!(html.contains(&format!("id=\"{target}\"")), "{text} : {target} absent de la page");
     }
+    Ok(())
+}
+
+/// P1-T22za : la page dit à « Demander » qui a déjà la demande, pour ne pas répondre « personne de ce nom ».
+#[tokio::test]
+async fn ac_p1_t22_pass_menu_names_the_current_holder() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let page = format!("/c/WS-{}", conversation(&pool).await?);
+    assert!(!get(&app, &page, &agent).await?.1.contains("data-holder"), "personne ne l'a encore");
+    sqlx::query(
+        "WITH s AS (INSERT INTO agents (email, display_name, role) VALUES ('s@example.org', 'Sârah <b>', 'agent') RETURNING id)
+         UPDATE conversations SET assignee_id = s.id FROM s",
+    )
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert!(html.contains(r#"id="triage-assignee" class="btn-3" data-holder="Sârah &#60;b&#62;""#), "{html}");
     Ok(())
 }
 

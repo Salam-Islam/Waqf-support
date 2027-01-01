@@ -26,8 +26,8 @@ test.afterAll(() => {
 });
 
 const words = {
-  fr: { open: "Demander", field: "Dire un ordre", pass: "passe à Sarah", understood: "Compris : Passer à Sârah Demander", ok: "Valider", asked: "Demandé : Passer à Sârah Demander", changed: "a changé entre-temps", several: "Plusieurs collègues", nobody: "Personne de ce nom", back: "passe à l'équipe", setting: "réglages étiquettes", absent: "pas possible ici", refused: "Envoyer ne se fait pas", priority: "priorité haute", over: "À vous de continuer : Priorité" },
-  ar: { open: "اطلب", field: "قل أمرًا", pass: "إحالة إلى Sarah", understood: "فهمت: إحالة إلى Sârah Demander", ok: "تأكيد", asked: "طُلب: إحالة إلى Sârah Demander", changed: "تغيّر الطلب", several: "أكثر من زميل", nobody: "لا يوجد زميل", back: "إحالة إلى الفريق", setting: "إعدادات الوسوم", absent: "غير متاح هنا", refused: "الإرسال لا يتم", priority: "أولوية عالية", over: "أكمل هنا: الأولوية" },
+  fr: { open: "Demander", field: "Dire un ordre", pass: "passe à Sarah", understood: "Compris : Passer à Sârah Demander", ok: "Valider", asked: "Demandé : Passer à Sârah Demander", changed: "a changé entre-temps", several: "Plusieurs collègues", nobody: "Personne de ce nom", back: "passe à l'équipe", setting: "réglages étiquettes", absent: "pas possible ici", refused: "Envoyer ne se fait pas", priority: "priorité haute", over: "À vous de continuer : Priorité", pause: "mets en pause demain", paused: "Compris : Mettre en pause (durée habituelle). Le moment demandé n'est pas pris en compte", held: "La demande est déjà à Sârah Demander" },
+  ar: { open: "اطلب", field: "قل أمرًا", pass: "إحالة إلى Sarah", understood: "فهمت: إحالة إلى Sârah Demander", ok: "تأكيد", asked: "طُلب: إحالة إلى Sârah Demander", changed: "تغيّر الطلب", several: "أكثر من زميل", nobody: "لا يوجد زميل", back: "إحالة إلى الفريق", setting: "إعدادات الوسوم", absent: "غير متاح هنا", refused: "الإرسال لا يتم", priority: "أولوية عالية", over: "أكمل هنا: الأولوية", pause: "أجّل غدًا", paused: "فهمت: تأجيل (المدة المعتادة). لم يؤخذ الوقت", held: "الطلب مسند بالفعل إلى Sârah Demander" },
 } as const;
 
 async function look(page: Page, info: TestInfo, name: string) {
@@ -122,6 +122,15 @@ async function journey(page: Page, context: BrowserContext, info: TestInfo, lang
   await expect.poll(assignee).toBe("Sârah Demander");
   // Rendre à l'équipe : la même page, relue sans rechargement.
   await expect(page.locator("#pass-none")).toBeAttached();
+  // Redit alors qu'elle l'a déjà : la page le dit, au lieu de « personne de ce nom ».
+  await say(w.pass);
+  await expect(heard).toHaveText(w.held);
+  await expect(page.locator("#parole-gestes")).toBeHidden();
+  // Un moment que la pause ne sait pas lire : proposée, mais dite. Annulée, rien ne change.
+  await say(w.pause);
+  await expect(heard).toContainText(w.paused);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#parole-gestes")).toBeHidden();
   // Au téléphone, le panneau se retire une fois l'ordre fait.
   await page.setViewportSize({ width: 390, height: 844 });
   await say(w.back);
@@ -325,6 +334,12 @@ test("ac_p1_t25_told_words_wait_in_the_reply_field_e2e", async ({ page, context 
   await said.press("Enter");
   await expect(heard).toContainText("pas possible ici");
   await page.goto(`/c/WS-${number}`);
+  const queue = (value: string, label: string) =>
+    page.locator("#reply-actions").evaluate(
+      (list, detail) => list.dispatchEvent(new CustomEvent("restore", { detail })),
+      [{ name: "macro_assign", value, label }],
+    );
+  await queue("avant", "Sara");
   await field.fill("Salam,");
   await page.keyboard.press("Control+j");
   await said.fill("dis-lui que c'est réparé");
@@ -338,8 +353,35 @@ test("ac_p1_t25_told_words_wait_in_the_reply_field_e2e", async ({ page, context 
   await expect(page.locator("#prop-gestes")).toBeVisible();
   await look(page, info, "ia-dictee");
   expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number}`)).toBe("0");
+  // P1-T22za : page rechargée, le texte de l'IA reste à relire : pointillé, mention, et « Écarter » qui rend le texte d'avant.
+  // Une macro insérée ensuite remplace l'assignation d'avant : « Écarter » la rend quand même.
+  await queue("apres", "Omar");
+  await page.reload();
+  await expect(field).toHaveValue("Salam,\nBonjour, c'est réparé.");
+  await expect(page.locator("form.reply")).toHaveClass(/prop/);
+  await expect(page.locator("#reply-insert-note")).toContainText("Écrit par l'IA");
+  await expect(page.locator("#reply-actions bdi")).toHaveText(["Omar"]);
   await page.locator("#prop-discard").click();
   await expect(field).toHaveValue("Salam,");
+  await expect(page.locator("#reply-actions bdi")).toHaveText(["Sara"]);
+  await page.reload();
+  await expect(field).toHaveValue("Salam,");
+  await expect(page.locator("#prop-gestes")).toBeHidden();
+  // Retouché, il est à la personne : rechargé, c'est un brouillon ordinaire.
+  sent = "";
+  await page.keyboard.press("Control+j");
+  await said.fill("dis-lui que c'est réparé");
+  await said.press("Enter");
+  await expect.poll(() => sent).not.toBe("");
+  release();
+  await expect(field).toHaveValue("Salam,\nBonjour, c'est réparé.");
+  await field.press("Control+End");
+  await field.pressSequentially(" Merci.");
+  await page.reload();
+  await expect(field).toHaveValue("Salam,\nBonjour, c'est réparé. Merci.");
+  await expect(page.locator("#prop-gestes")).toBeHidden();
+  await field.fill("Salam,");
+  await page.keyboard.press("Control+j");
   // Elle reprend sa réponse pendant que l'IA écrit : rien ne se glisse sous sa frappe, le texte attend Valider.
   sent = "";
   await said.fill("dis-lui que c'est réparé");

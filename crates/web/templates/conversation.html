@@ -40,7 +40,7 @@
 {%- endif %}
 {#- « Passer à » : un collègue par ligne ; la touche A l'ouvre et y place le focus. #}
 <details class="menu" data-menu>
-<summary id="triage-assignee" class="btn-3">{{ tr.msg("pass-to") }}</summary>
+<summary id="triage-assignee" class="btn-3"{% if t.assignee.is_some() %} data-holder="{{ assignee_name }}"{% endif %}>{{ tr.msg("pass-to") }}</summary>
 <div class="menu-choix" role="group" aria-labelledby="triage-assignee">
 {%- if t.colleagues.is_empty() %}
 <p>{{ tr.msg("pass-to-nobody") }}</p>

@@ -2049,6 +2049,8 @@ async fn ac_p4_t4_screen_shows_texts_phase_and_refusals(pool: PgPool) -> R {
         assert_eq!(first.contains(&format!(r#"name="message-{lang}""#)), before, "{lang} : {html}");
         assert!(html.contains(&format!(r#"name="message-{lang}""#)), "{lang} : {html}");
     }
+    // Un bulletin est du texte simple partout où il se lit : le formulaire le dit (P1-T22za).
+    assert!(html.contains("s’affichent tels quels"), "{html}");
     let sent = [("severity", "2"), ("hours", "6"), ("title-it", "Guasto")];
     let (_, _, typed) = publisher.post("/kb/bulletins", &sent).await?;
     assert!(

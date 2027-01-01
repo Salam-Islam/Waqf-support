@@ -192,7 +192,8 @@ pub(crate) async fn page(
     let work = async |token: TrackingToken| {
         let Some(mut shown) = current(&state, &token).await? else { return Ok(gone()) };
         shown.notice = match (&shown.view, uri.query()) {
-            (View::Talk { .. }, Some("sent")) => Some(("track-sent", false)),
+            // L'adresse garde « ?sent » : une fois la demande répondue, réglée ou close, l'étape le dit à sa place.
+            (View::Talk { stage: Stage::Waiting, .. }, Some("sent")) => Some(("track-sent", false)),
             (View::Talk { .. }, Some("confirmed")) => Some(("track-confirmed", false)),
             _ => None,
         };

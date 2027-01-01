@@ -375,7 +375,7 @@ async fn ac_p5_t12_unreadable_version_is_not_drawn() -> R {
     assert!(html.contains("modifiée hors de l’outil") && !html.contains(r#"id="bloc-"#), "{html}");
     let (_, html) = get(&app, "/bot?version=2&side=before", &agent, "fr").await?;
     assert!(html.contains("La version d’avant ne se lit plus") && drawn(&html, 2).is_ok(), "{html}");
-    assert!(!html.contains("side=before") && !html.contains("bloc-couche") && !html.contains("moment"), "{html}");
+    assert!(!html.contains("side=before") && !html.contains("bloc-couche") && !html.contains("Un moment."), "{html}");
     assert!(!get(&app, "/bot/history/1", &agent, "fr").await?.1.contains("/bot?version=1"));
     Ok(())
 }

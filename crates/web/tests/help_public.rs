@@ -1667,6 +1667,30 @@ async fn ac_p1_t22_no_search_field_without_an_article() -> R {
     Ok(())
 }
 
+/// P1-T22za : dans une langue où seul un bulletin est en ligne, l'accueil mène aux langues qui ont des articles, et se nomme parmi elles.
+#[tokio::test]
+async fn ac_p1_t22_bulletin_alone_leads_to_other_languages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sql(
+        &pool,
+        "WITH b AS (INSERT INTO bulletins (severity, status, published_at, created_by, created_at)
+                    SELECT 2, 'monitoring', now(), id, now() FROM agents LIMIT 1 RETURNING id)
+         INSERT INTO bulletin_texts (bulletin_id, locale, title, message) SELECT b.id, 'ar', 'عطل', 'x' FROM b",
+    )
+    .await?;
+    let (on, clock) = app_at(&pool, HelpCenter::Public)?;
+    let html = get(&on, "/ar", &[]).await?.html()?.to_owned();
+    assert!(html.contains(r#"<li><a href="/fr" lang="fr""#), "{html}");
+    assert!(html.contains(r#"<li><a href="/ar" lang="ar" hreflang="ar" dir="rtl" aria-current="page""#), "{html}");
+    // Aucun article nulle part : aucune autre langue où mener.
+    sql(&pool, "UPDATE articles SET live_version = NULL, status = 'draft'").await?;
+    clock.advance(limits::HELP_LISTS_KEPT)?;
+    let html = get(&on, "/ar", &[]).await?.html()?.to_owned();
+    assert!(html.contains("عطل") && !html.contains(r#"class="langues""#) && !html.contains("hreflang"), "{html}");
+    Ok(())
+}
+
 /// P4-T6 : l'accueil montre cinq titres par rayon, puis un lien vers tous, qui dit combien ; à cinq, pas de lien.
 #[tokio::test]
 async fn ac_p4_t6_home_shows_five_titles_then_all() -> R {

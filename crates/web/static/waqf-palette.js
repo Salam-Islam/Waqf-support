@@ -334,8 +334,50 @@
       queued.replaceChildren(...chips);
       actions.hidden = chips.length === 0;
     }
+    // Texte de l'IA pas encore relu (P1-T22za) : ce que l'IA a dit en l'écrivant, gardé dans l'onglet avec le texte d'avant. Page rechargée, le
+    // texte revient avec sa mention et ses gestes, au lieu de passer pour un brouillon de la personne. La clé suit celles de
+    // `waqf-compose.js` : effacée à la déconnexion et par la page d'un autre compte.
+    const aiKey = () => `waqf.ai:${form?.dataset.owner ?? ""}:${location.pathname}`;
+    let aiSays = "";
+    function keepAi() {
+      try {
+        if (!aiSays || !proposal) return window.sessionStorage.removeItem(aiKey());
+        if ("closed" in document.documentElement.dataset) return;
+        // Les actions d'avant, sous la forme que `queue` sait remettre : une macro insérée ensuite a pu les remplacer.
+        const chips = proposal.chips.map((chip) => {
+          const input = chip.querySelector("input");
+          return { name: input?.name, value: input?.value, label: chip.querySelector("bdi")?.textContent };
+        });
+        const kept = { before: proposal.text, chips, now: field.value, says: aiSays };
+        window.sessionStorage.setItem(aiKey(), JSON.stringify(kept));
+      } catch {
+        // Stockage refusé : rien n'est gardé, comme pour le brouillon.
+      }
+    }
+    document.addEventListener("waqf:restored", () => {
+      if (!field || !note || proposal) return;
+      let kept = null;
+      try {
+        kept = JSON.parse(window.sessionStorage.getItem(aiKey()) ?? "null");
+      } catch {
+        // Illisible : rien à remettre.
+      }
+      if (!kept) return;
+      // Un autre texte a pris la place (écrit ailleurs depuis) : la mention ne le concerne pas.
+      if (kept.now !== field.value) return keepAi();
+      aiSays = String(kept.says);
+      const shown = queued ? Array.from(queued.children) : [];
+      restoreChips([]);
+      queue(kept.chips);
+      const chips = queued ? Array.from(queued.children) : [];
+      restoreChips(shown);
+      propose({ text: String(kept.before), chips });
+      note.textContent = aiSays;
+    });
     function adopt() {
       proposal = null;
+      aiSays = "";
+      keepAi();
       form?.classList.remove("prop");
       if (gestures) gestures.hidden = true;
     }
@@ -344,6 +386,7 @@
       proposal = proposal ?? snapshot;
       form.classList.add("prop");
       gestures.hidden = false;
+      keepAi();
     }
     document.getElementById("prop-edit")?.addEventListener("click", () => {
       adopt();
@@ -365,6 +408,7 @@
       const end = field.value.length;
       const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
       write(`${end > 0 && !/\s$/.test(field.value) ? "\n" : ""}${text}`, end, end);
+      aiSays = says;
       propose(snapshot);
       note.textContent = says;
     }
@@ -391,8 +435,9 @@
         proposal = null; // « Écarter » rend le texte traduit, pas celui d'une insertion d'avant
         const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
         write(button.dataset.text ?? "", 0, field.value.length);
+        aiSays = button.dataset.note ?? "";
         propose(snapshot);
-        note.textContent = button.dataset.note ?? "";
+        note.textContent = aiSays;
       } else {
         append(button.dataset.text ?? "", button.dataset.note ?? "");
       }
@@ -589,9 +634,11 @@
       }
       // `guess` : le modèle l'a choisi, la page le dit.
       // `over` : le geste ne change rien de lui-même, il place le curseur ; la suite est à la personne.
-      function propose(says, act, guess, over) {
+      // `besides` : ce que la phrase disait de plus, laissé de côté.
+      function propose(says, act, guess, over, besides = "") {
         settle("");
-        requestAnimationFrame(() => (heard.textContent = `${guess ? bar.dataset.guess : bar.dataset.understood} ${says}`));
+        const what = `${guess ? bar.dataset.guess : bar.dataset.understood} ${says}`;
+        requestAnimationFrame(() => (heard.textContent = besides ? `${what}. ${besides}` : what));
         confirm.hidden = false;
         awaiting = { says, act, over };
         // Le focus ne saute à Valider que si l'agent est resté dans la barre : ailleurs, sa frappe suivante ne
@@ -608,13 +655,16 @@
         if (!document.getElementById("triage-assignee") || (wanted.length === 0 && forms.length === 0)) {
           return settle(bar.dataset.absent ?? "");
         }
-        const named = (same) =>
-          forms.filter((form) => {
-            const name = parts(form.querySelector("button bdi")?.textContent ?? "");
-            return wanted.every((word) => name.some((part) => same(part, word)));
-          });
-        const whole = named((part, word) => part === word);
-        const hits = whole.length > 0 ? whole : named((part, word) => part.startsWith(word));
+        const fits = (name, same) => wanted.every((word) => parts(name).some((part) => same(part, word)));
+        const named = (same) => forms.filter((form) => fits(form.querySelector("button bdi")?.textContent ?? "", same));
+        const equal = (part, word) => part === word;
+        const starts = (part, word) => part.startsWith(word);
+        // Qui a déjà la demande n'est pas dans le menu : le dire, plutôt que « personne de ce nom » ou un nom voisin.
+        const holder = document.getElementById("triage-assignee")?.dataset.holder ?? "";
+        const held = (same) => wanted.length > 0 && holder !== "" && fits(holder, same);
+        const whole = named(equal);
+        const hits = whole.length > 0 ? whole : held(equal) ? [] : named(starts);
+        if (hits.length === 0 && held(starts)) return settle(`${bar.dataset.held} ${holder}`);
         if (hits.length !== 1) return settle((hits.length > 1 ? bar.dataset.several : bar.dataset.nobody) ?? "");
         done();
         const [{ id }] = hits;
@@ -692,7 +742,7 @@
             const there = now && (now.dataset.run === "go" || document.querySelector(now.dataset.target));
             if (there) run(now);
             return !!there;
-          }, guess, option.dataset.run === "focus");
+          }, guess, option.dataset.run === "focus", data.timed === true ? bar.dataset.timed : "");
         }
         // Rien n'a changé : le curseur attend la personne au bon endroit. Une vue s'ouvre, elle se voit.
         settle(option.dataset.run === "go" ? "" : `${bar.dataset.over} ${label(option)}`);

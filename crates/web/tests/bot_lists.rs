@@ -382,7 +382,11 @@ async fn ac_p5_t16_duplicates_grouped_from_the_screen() -> R {
     let back = format!("revision=1&back={DARK}");
     assert_eq!(site.on(NIGHT, "ungroup", &back).await?, (StatusCode::OK, entry(DARK)));
     assert_eq!(site.on(NIGHT, "delete", "revision=0").await?.0, StatusCode::CONFLICT);
-    assert_eq!(site.on(NIGHT, "delete", "revision=2").await?, (StatusCode::OK, PAGE.to_owned()));
+    assert_eq!(site.on(NIGHT, "delete", "revision=2").await?, (StatusCode::OK, format!("{PAGE}?gone=1")));
+    // P1-T22za : la liste dit ce qui vient d'être fait.
+    let told = r#"<p role="status" class="fait" tabindex="-1" autofocus>Entrée supprimée.</p>"#;
+    assert!(site.get(&format!("{PAGE}?gone=1"), &site.agent).await?.1.contains(told));
+    assert!(!site.get(PAGE, &site.agent).await?.1.contains("Entrée supprimée"));
     assert_eq!(site.get(&entry(NIGHT), &site.agent).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(site.on(NIGHT, "status", "status=done&revision=2&row=one").await?.0, StatusCode::NOT_FOUND);
     assert_eq!(site.one("SELECT count(*)::text FROM bot_list_entries").await?, "2");
