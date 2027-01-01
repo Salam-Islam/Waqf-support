@@ -34,6 +34,13 @@ fn ac_p1_t22_phone_numbers_are_found() {
     }
 }
 
+/// Un texte fait d'un numéro donne un seul morceau : aucun morceau vide autour.
+#[test]
+fn ac_p1_t22_phone_number_alone_is_one_piece() {
+    assert_eq!(phones("0612345678"), vec![(true, "0612345678")]);
+    assert_eq!(phones("(0612345678"), vec![(false, "("), (true, "0612345678")]);
+}
+
 #[test]
 fn ac_p1_t22_phone_bounds_of_eight_and_eighteen_digits() {
     assert_eq!(found("+1234567"), Vec::<&str>::new());

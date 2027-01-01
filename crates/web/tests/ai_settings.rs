@@ -505,7 +505,7 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
             r#"{{"version":{version},"ai_on":1,"ai_calls_a_day":100,"ai_fresh_days":365,"ai_use_drafts":{drafts},"ai_use_translate":{translate},"ai_use_summary":1}}"#
         )
     };
-    let closed = r#"<option value="2" disabled>Mistral (UE) (service extérieur)"#;
+    let closed = r#"<option value="2" disabled>Mistral (EU) (service extérieur)"#;
     for (app, met, said) in [
         (&app, "SELECT 1", "un test réussi"),
         (&app, "UPDATE ai_service SET tested_at = now()", "le contrat du service"),
@@ -548,7 +548,7 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     assert!(!html.contains(r#"id="manque""#) && !html.contains(r#"value="2" disabled"#), "{html}");
     let (status, html) = get(&app, ask, &owner).await?;
     assert_eq!(status, StatusCode::OK);
-    for said in ["Mistral (UE) (service extérieur)", "qu’une fiche à choix fermés, jamais le message", ABROAD] {
+    for said in ["Mistral (EU) (service extérieur)", "qu’une fiche à choix fermés, jamais le message", ABROAD] {
         assert!(html.contains(said), "{said} : {html}");
     }
     key(&pool).await?;
@@ -573,7 +573,7 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     let few = body(1, 2, 1).replace(r#""ai_calls_a_day":100"#, r#""ai_calls_a_day":4"#);
     assert_eq!(send(&app, &owner, few, true).await?, StatusCode::UNPROCESSABLE_ENTITY);
     let html = get(&app, "/admin/ai/sandbox", &owner).await?.1;
-    assert!(html.contains("Mistral (UE)\u{2069} recevra une fiche") && !html.contains("Rien n’est envoyé"), "{html}");
+    assert!(html.contains("Mistral (EU)\u{2069} recevra une fiche") && !html.contains("Rien n’est envoyé"), "{html}");
     assert!(get(&without_relay, PAGE, &owner).await?.1.contains("l’IA ne propose aucune réponse"));
     sqlx::query(
         "UPDATE service_settings SET org_name = 'A', org_address = 'B', org_contact = 'contact@example.org', org_host = 'C',
@@ -582,7 +582,7 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     .execute(&pool)
     .await?;
     let policy = get(&app, "/privacy/fr", "").await?.1;
-    assert!(policy.contains("Mistral (UE)\u{2069}, reçoit seulement une courte fiche"), "{policy}");
+    assert!(policy.contains("Mistral (EU)\u{2069}, reçoit seulement une courte fiche"), "{policy}");
 
     // Une condition perdue se dit, et n'empêche ni de changer le reste, ni de revenir au modèle du serveur.
     sqlx::query("UPDATE ai_service SET tested_at = NULL").execute(&pool).await?;
