@@ -1467,7 +1467,7 @@ async fn ac_p6_t12_service_withdrawn_stops_the_call() -> R {
         Box::new(move |_, _| Ok(Either::Stuck(pool.clone(), "UPDATE service_settings SET ai_uses = '{}'")));
     let service = Some(Outlet { key: Arc::new(sealing()?), connect });
     let drafter = Drafter { service, ..b.drafter(Either::Ours(local)) };
-    run(&drafter, &b.clock, &mut OnePass(true)).await;
+    tokio::time::timeout(Duration::from_secs(20), run(&drafter, &b.clock, &mut OnePass(true))).await?;
     assert_eq!(b.state().await?, Some(State::Nothing(Reason::Unavailable)));
     Ok(())
 }
