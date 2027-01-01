@@ -716,6 +716,10 @@ async fn ac_p5_t3_macro_freed_by_a_version_without_it() -> R {
     edit(&pool, 4, 3, BlockKind::Team).await?;
     assert_eq!(publish(&pool, 5).await, Ok(3));
     assert_eq!(shape(responses::macro_of(&mut conn, id, &links).await?), (ResponseState::Archived, vec![4]));
+    // Une panne de la base reste une panne, pas un contenu abîmé.
+    sqlx::query("ALTER TABLE bot_live RENAME TO bot_live_gone").execute(&pool).await?;
+    let failed = responses::macro_of(&mut conn, id, &links).await;
+    assert!(matches!(&failed, Err(ResponsesError::Database { code: Some(code) }) if code == "42P01"), "{failed:?}");
     Ok(())
 }
 
