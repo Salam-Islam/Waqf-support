@@ -39,8 +39,8 @@ enum Notice {
     NoModel,
     /// Le service extérieur ne peut pas encore servir (ADR 0031 §4).
     NotReady,
-    /// Trop peu d'appels par jour pour une seule réponse du service.
-    TooFew,
+    /// Trop peu d'appels par jour pour une seule réponse : combien il en faut.
+    TooFew(u32),
 }
 
 impl Notice {
@@ -51,12 +51,12 @@ impl Notice {
             Self::Wrong(name) => tr.with("settings-out-of-range", tr.msg(&label(name))),
             Self::NoModel => tr.msg("ai-no-model"),
             Self::NotReady => tr.msg("ai-not-ready"),
-            Self::TooFew => tr.with("ai-too-few", domain::limits::AI_SERVICE_CALLS_MIN),
+            Self::TooFew(least) => tr.with("ai-too-few", least),
         }
     }
 
     const fn is_error(self) -> bool {
-        matches!(self, Self::Wrong(_) | Self::NoModel | Self::NotReady | Self::TooFew)
+        matches!(self, Self::Wrong(_) | Self::NoModel | Self::NotReady | Self::TooFew(_))
     }
 }
 
@@ -345,8 +345,8 @@ pub(crate) async fn confirm(
     if on && state.ai.is_none() {
         return refuse(Notice::NoModel, typed).await;
     }
-    if !new.enough_calls() {
-        return refuse(Notice::TooFew, typed).await;
+    if let Some(least) = new.calls_wanted() {
+        return refuse(Notice::TooFew(least), typed).await;
     }
     // Un service déjà choisi n'empêche pas de changer le reste, ni d'éteindre l'IA.
     let place = async {
@@ -440,7 +440,8 @@ pub(crate) async fn save(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let Some(new) = req.settings().filter(|new| new.enough_calls() && (!new.on() || state.ai.is_some())) else {
+    let Some(new) = req.settings().filter(|new| new.calls_wanted().is_none() && (!new.on() || state.ai.is_some()))
+    else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };
     if new.outside() {

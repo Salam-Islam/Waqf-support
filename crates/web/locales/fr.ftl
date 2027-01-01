@@ -3483,7 +3483,7 @@ ai-no-model-help = La personne qui gère le serveur en ajoute un dans sa configu
 setting-ai_on = Allumer l’IA pour l’équipe
 ai-on-help = Éteinte, elle ne lit aucun message et ses boutons disparaissent des demandes.
 setting-ai_calls_a_day = Appels au modèle par jour
-setting-ai_calls_a_day-help = Une proposition en demande deux ou trois, ou un de plus avec un service extérieur. Une fois la limite atteinte, l’IA reprend le lendemain, à minuit UTC.
+setting-ai_calls_a_day-help = Une proposition en demande quatre ou cinq, ou un de plus avec un service extérieur ; s’il n’en reste pas assez, l’IA ne propose rien. Une fois la limite atteinte, l’IA reprend le lendemain, à minuit UTC.
 setting-ai_fresh_days = Âge maximal d’une fiche (jours)
 setting-ai_fresh_days-help = L’IA n’utilise plus une réponse type ou un article que personne n’a vérifié depuis ce délai. Vide : sans limite.
 ai-cards = Ce que l’IA connaît
@@ -3898,6 +3898,7 @@ ai-check-10 = Refusée : l’IA n’est pas assez sûre d’elle.
 ai-check-11 = Refusée : elle a abîmé un repère qui remplace un nom ou un numéro.
 ai-check-12 = Refusée : elle annonce une action de l’équipe.
 ai-check-13 = Refusée : elle touche un sujet que votre organisation réserve à une personne.
+ai-check-14 = Refusée : à la seconde lecture, l’IA n’est pas sûre qu’elle parle seulement de l’outil.
 
 # Sujets réservés à une personne, page /admin/ai/topics (P6-T10)
 ai-topics-title = Sujets réservés à une personne
@@ -3931,7 +3932,7 @@ ai-model-server = Le modèle de votre serveur
 ai-model-off = Éteinte
 ai-model-service = { $v } (service extérieur)
 ai-not-ready = Ce service ne peut pas encore écrire les réponses. Ce qui manque est écrit sous le choix.
-ai-too-few = Avec un service extérieur, il faut au moins { $v } appels par jour.
+ai-too-few = Pour proposer une réponse avec ce modèle, il faut au moins { $v } appels par jour.
 ai-outside-how = Pour faire écrire les réponses par un service extérieur, enregistrez-le d’abord :
 ai-missing = Avant que le service extérieur puisse écrire les réponses, il manque :
 ai-missing-chosen = Le service extérieur est choisi, mais il ne peut pas servir. En attendant, l’IA ne propose aucune réponse. Il manque :

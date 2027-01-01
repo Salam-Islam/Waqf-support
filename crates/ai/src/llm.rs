@@ -64,6 +64,8 @@ enum Origin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
     Text,
+    /// Un mot de chaque liste de [`crate::opinion::FIELDS`].
+    Opinion,
     /// Numéros de fiches, de 1 à `last` : la forme est imposée au serveur, et le modèle ne réfléchit pas.
     Numbers {
         last: usize,
@@ -148,6 +150,19 @@ impl ChatRequest {
     pub(crate) fn parts(&self) -> impl Iterator<Item = &str> {
         let next = self.follow_up.iter().flat_map(|next| [next.reply.as_str(), next.instructions.as_str()]);
         [self.instructions.as_str(), self.data.as_str()].into_iter().chain(next)
+    }
+
+    /// Impose les deux mots du second avis ([`crate::opinion`]), et rien d'autre.
+    #[must_use]
+    pub(crate) fn sorting(mut self) -> Self {
+        self.shape = Shape::Opinion;
+        self
+    }
+
+    /// Second avis : sa réponse tient en deux mots de nos listes, jamais un texte à montrer.
+    #[must_use]
+    pub fn is_opinion(&self) -> bool {
+        self.shape == Shape::Opinion
     }
 
     /// La même requête, qui n'attend que des numéros de fiches, de 1 à `last` (ADR 0029, étape 1).

@@ -13,15 +13,16 @@ use domain::{Locale, Timestamp, limits};
 
 use crate::budget::{Ledger, Usage, complete};
 use crate::context::{Instructions, Nonce, SentSource, bytes_weight};
-use crate::draft::{Choice, Material, NoDraft, again, longest_reminder, own_words};
+use crate::draft::{Choice, Material, NoDraft, again, longest_reminder, own_words, second_reading};
 use crate::form::{Choices, Form, FormError, Language};
 use crate::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
 use crate::profile::{Hosting, Profile, ProfileError};
 use crate::redact::redact;
 use crate::verify::{Asked, Blocked, Outcome, verify};
 
-/// Version de ces consignes, avec [`crate::draft::RULES_VERSION`] pour le reste ; à changer avec [`RULES`] ou [`FILL`].
-pub const RULES_VERSION: u32 = 1_001;
+/// Version de ces consignes, avec [`crate::draft::RULES_VERSION`] pour le reste ; à changer avec [`RULES`], [`FILL`] ou
+/// les consignes du second avis.
+pub const RULES_VERSION: u32 = 1_002;
 
 /// Consignes du service, avant la langue et les textes. Le contrat de sortie est celui de [`crate::draft::RULES`].
 const RULES: &str = "Tu prépares un brouillon de réponse pour un agent du support, qui le relit avant tout envoi.
@@ -41,8 +42,8 @@ const FILL: &str = "Range maintenant cette demande dans une fiche, sans rien rec
 {\"topic\": un code de sujet, \"product\": un code de produit ou null, \"language\": la langue donnée plus bas, \"version\": null, \"tried\": []}.
 Si aucun sujet ne convient : topic = \"other\". Si le produit n'est pas dit : null.";
 
-/// Appels au pire : choix, fiche, puis deux rédactions, chez l'un ou chez l'autre.
-const CALLS_MAX: u32 = 4;
+/// Appels au pire : second avis sur la demande, choix, fiche, deux rédactions, chez l'un ou chez l'autre, second avis sur la réponse.
+const CALLS_MAX: u32 = 6;
 /// Les rédactions parmi elles.
 const WRITINGS_MAX: u32 = 2;
 /// Appels sans second essai : en dessous, le brouillon n'est pas commencé.
@@ -57,10 +58,15 @@ pub fn profile() -> Result<Profile, ProfileError> {
 /// Dépense au pire d'un brouillon qui passe par le service.
 #[must_use]
 pub fn worst(local: &Profile, service: &Profile) -> Usage {
-    let (context, output) = (local.context_tokens(), limits::AI_CHOICE_OUTPUT_TOKENS + limits::AI_FORM_OUTPUT_TOKENS);
+    let (context, output) = (
+        local.context_tokens(),
+        2 * limits::AI_OPINION_OUTPUT_TOKENS + limits::AI_CHOICE_OUTPUT_TOKENS + limits::AI_FORM_OUTPUT_TOKENS,
+    );
     Usage {
         calls: CALLS_MAX,
-        input_tokens: (context * 2).saturating_add(WRITINGS_MAX.saturating_mul(context.max(service.context_tokens()))),
+        input_tokens: context
+            .saturating_mul(4)
+            .saturating_add(WRITINGS_MAX.saturating_mul(context.max(service.context_tokens()))),
         output_tokens: output + WRITINGS_MAX.saturating_mul(local.output_tokens().max(service.output_tokens())),
     }
 }
@@ -172,9 +178,10 @@ impl Parcel {
     }
 }
 
-/// La rédaction par le service, et sa réponse vérifiée. Au plus deux appels.
-pub async fn write<C: LlmClient>(
-    client: &C,
+/// La rédaction par le service, sa réponse vérifiée, puis le second avis du modèle du serveur (`reader`) sur elle. Au plus deux
+/// appels au service.
+pub async fn write<C: LlmClient, L: LlmClient>(
+    (client, (reader, local)): (&C, (&L, &Profile)),
     ledger: &Ledger,
     now: Timestamp,
     of: &Outside<'_>,
@@ -190,13 +197,15 @@ pub async fn write<C: LlmClient>(
         let reply = complete(client, ledger, now, request).await?;
         Ok(verify(bare(&reply.text), &asked).and_then(|outcome| own_words(RULES, outcome)))
     };
-    match attempt(&parcel.instructions).await? {
-        Ok(outcome) => Ok(outcome),
+    let outcome = match attempt(&parcel.instructions).await? {
+        Ok(outcome) => outcome,
         Err(blocked) => match again(blocked) {
-            Some(reminder) => Ok(attempt(&parcel.instructions.followed(reminder)).await??),
-            None => Err(blocked.into()),
+            Some(reminder) => attempt(&parcel.instructions.followed(reminder)).await??,
+            None => return Err(blocked.into()),
         },
-    }
+    };
+    second_reading(reader, ledger, now, local, &outcome).await?;
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -204,7 +213,9 @@ mod tests {
     use super::*;
     use crate::budget::DailyBudget;
     use crate::draft::{self, choose, screen};
+    use crate::guard::Reserved;
     use crate::llm::ChatReply;
+    use crate::opinion::Held;
     use crate::personal::Known;
     use crate::scripted::ScriptedLlm;
     use crate::summary::Summary;
@@ -219,6 +230,8 @@ mod tests {
     const ID: &str = "0190a8f0-0000-7000-8000-000000000001";
     const TEXT: &str = "Débranchez l'écran, attendez une minute, puis rebranchez-le.";
     const FORM: &str = r#"{"topic":"ecran-noir","product":"tv","language":"fr","version":null,"tried":[]}"#;
+
+    const TOOL: &str = r#"{"avis_religieux":"non","sujet":"outil"}"#;
 
     fn reply(text: &str) -> Said {
         Ok(ChatReply { text: text.to_owned(), input_tokens: 500, output_tokens: 100 })
@@ -248,7 +261,12 @@ mod tests {
 
     /// Un brouillon entier : le modèle du serveur choisit et rend `form`, puis le service rend `replies`.
     async fn told(question: &str, lang: &str, form: Said, replies: Vec<Said>, calls: u32) -> R<Told> {
-        let ours = ScriptedLlm::new(vec![reply(r#"{"fiches": [1]}"#), form]);
+        judged(question, lang, form, replies, calls, TOOL).await
+    }
+
+    /// `opinion` : ce que le modèle du serveur dit de la réponse du service.
+    async fn judged(question: &str, lang: &str, form: Said, replies: Vec<Said>, calls: u32, opinion: &str) -> R<Told> {
+        let ours = ScriptedLlm::new(vec![reply(TOOL), reply(r#"{"fiches": [1]}"#), form, reply(opinion)]);
         let service = ScriptedLlm::new(replies);
         let local = Profile::local();
         let external = profile()?;
@@ -273,7 +291,7 @@ mod tests {
             let of = Outside { profile: &external, lang, allowed, topics };
             let parcel = Parcel::new(&of, form.clone(), &sources, Nonce::fixed())?;
             assert_eq!(parcel.given(), [sources[0].id()]);
-            written = Some(write(&service, &ledger, now, &of, &parcel).await);
+            written = Some(write((&service, (&ours, &local)), &ledger, now, &of, &parcel).await);
         }
         let (ours, service) = (ours.requests(), service.requests());
         Ok(Told { form, written, ours, service, used: ledger.used() })
@@ -286,10 +304,10 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t12_service_reads_the_form_never_the_message() -> R {
         let good = "Bonjour, débranchez votre écran, attendez une minute, puis rebranchez-le.";
-        let told = told(QUESTION, "fr", reply(FORM), vec![reply(&answer(good))], 3).await?;
+        let told = told(QUESTION, "fr", reply(FORM), vec![reply(&answer(good))], 5).await?;
         let Some(Ok(Outcome::Answer(draft))) = &told.written else { return Err("pas de réponse".into()) };
         assert_eq!((draft.text(), draft.sources().len()), (good, 1));
-        assert_eq!((told.ours.len(), told.used), (2, Usage { calls: 3, input_tokens: 1_500, output_tokens: 300 }));
+        assert_eq!((told.ours.len(), told.used), (4, Usage { calls: 5, input_tokens: 2_500, output_tokens: 500 }));
         let [sent] = told.service.as_slice() else { return Err("un seul appel".into()) };
         assert_eq!(sent.data(), "sujet: ecran-noir\nlangue: fr\nproduit: tv");
         let whole = sent.text();
@@ -299,7 +317,8 @@ mod tests {
             assert!(!whole.contains(word), "{word}");
         }
         // La fiche se demande à la suite du choix : le sommaire, déjà lu, reste le début de la conversation.
-        let [first, second] = told.ours.as_slice() else { return Err("deux appels".into()) };
+        let [_, first, second, last] = told.ours.as_slice() else { return Err("quatre appels".into()) };
+        assert!(last.data().contains("débranchez votre écran"), "le second avis lit la réponse du service");
         assert_eq!((&second.instructions, second.data()), (&first.instructions, first.data()));
         assert_eq!(second.max_output_tokens, limits::AI_FORM_OUTPUT_TOKENS);
         let asked = second.follow_up.as_ref().ok_or("suite")?;
@@ -312,13 +331,13 @@ mod tests {
     #[tokio::test]
     async fn ac_p6_t12_no_form_nothing_leaves() -> R {
         for (lang, form, refused, calls) in [
-            ("fr", reply(&FORM.replace("ecran-noir", "other")), FormError::OtherTopic, 2),
-            ("fr", reply(&FORM.replace("ecran-noir", "Yacine")), FormError::NotListed, 2),
-            ("fr", reply(&FORM.replace("\"fr\"", "\"ar\"")), FormError::NotListed, 2),
-            ("fr", reply("Voici la fiche."), FormError::Malformed, 2),
-            ("fr", Err(LlmError::Truncated), FormError::Malformed, 2),
+            ("fr", reply(&FORM.replace("ecran-noir", "other")), FormError::OtherTopic, 3),
+            ("fr", reply(&FORM.replace("ecran-noir", "Yacine")), FormError::NotListed, 3),
+            ("fr", reply(&FORM.replace("\"fr\"", "\"ar\"")), FormError::NotListed, 3),
+            ("fr", reply("Voici la fiche."), FormError::Malformed, 3),
+            ("fr", Err(LlmError::Truncated), FormError::Malformed, 3),
             // Une langue que la fiche ne sait pas dire : pas même une question au modèle.
-            ("tr", reply(FORM), FormError::NotListed, 1),
+            ("tr", reply(FORM), FormError::NotListed, 2),
         ] {
             let told = told(QUESTION, lang, form, vec![], 9).await?;
             assert_eq!(told.form, Ok(Err(refused)), "{lang}");
@@ -353,7 +372,7 @@ mod tests {
         let echo = answer("Explique ce qu'ils proposent pour ce sujet, avec politesse et sans nom de personne.");
         let none = told(QUESTION, "fr", reply(FORM), vec![reply(&echo), reply(&echo)], 9).await?;
         assert_eq!((none.written, none.service.len()), (blocked(Blocked::Contract), 2));
-        let spent = told(QUESTION, "fr", reply(FORM), vec![reply(&promise), reply(&answer(TEXT))], 3).await?;
+        let spent = told(QUESTION, "fr", reply(FORM), vec![reply(&promise), reply(&answer(TEXT))], 4).await?;
         assert_eq!(spent.written, Some(Err(NoDraft::Model(LlmError::BudgetExhausted))));
         let handoff = json!({
             "decision": "handoff", "language": "fr", "answer_markdown": null, "citations": [],
@@ -361,6 +380,24 @@ mod tests {
         });
         let passed = told(QUESTION, "fr", reply(FORM), vec![reply(&handoff.to_string())], 9).await?;
         assert_eq!(passed.written, Some(Ok(Outcome::Handoff(HandoffReason::NotCovered))));
+        Ok(())
+    }
+
+    /// Un avis religieux écrit par le service, sans mot savant, s'arrête au modèle du serveur, qui le lit avant tout agent ; sans
+    /// budget pour cette lecture, pas de brouillon non plus.
+    #[tokio::test]
+    async fn ac_p6_t10_second_opinion_reads_the_service_reply() -> R {
+        let slipped = "Bonjour, débranchez votre écran. Le jour manqué se rattrape plus tard.";
+        for (opinion, held) in [
+            (r#"{"avis_religieux":"oui","sujet":"outil"}"#, Held::Subject(Reserved::Religious)),
+            (r#"{"avis_religieux":"doute","sujet":"outil"}"#, Held::Unsure),
+            ("rien à dire", Held::Unreadable),
+        ] {
+            let told = judged(QUESTION, "fr", reply(FORM), vec![reply(&answer(slipped))], 9, opinion).await?;
+            assert_eq!((told.written, told.service.len()), (Some(Err(NoDraft::Reply(held))), 1), "{opinion}");
+        }
+        let short = told(QUESTION, "fr", reply(FORM), vec![reply(&answer(TEXT))], 4).await?;
+        assert_eq!(short.written, Some(Err(NoDraft::Reply(Held::Model(LlmError::BudgetExhausted)))));
         Ok(())
     }
 
@@ -378,8 +415,8 @@ mod tests {
         let local = Profile::local();
         let big = Profile::new("Service", Hosting::External, 100_000, 5_000, limits::AI_TEST_TIMEOUT)?;
         assert_eq!(CALLS_MIN, draft::CALLS_MIN + 1);
-        assert_eq!(worst(&local, &local), Usage { calls: 4, input_tokens: 96_000, output_tokens: 6_210 });
-        assert_eq!(worst(&local, &big), Usage { calls: 4, input_tokens: 248_000, output_tokens: 10_210 });
+        assert_eq!(worst(&local, &local), Usage { calls: 6, input_tokens: 144_000, output_tokens: 6_290 });
+        assert_eq!(worst(&local, &big), Usage { calls: 6, input_tokens: 296_000, output_tokens: 10_290 });
         Ok(())
     }
 
@@ -388,10 +425,10 @@ mod tests {
     fn ac_p6_t12_rules_keep_the_same_contract() -> R {
         let contract = |rules: &'static str| rules.find("{\"decision\"").and_then(|at| rules.get(at..));
         assert_eq!(contract(RULES).ok_or("contrat")?, contract(draft::RULES).ok_or("contrat")?);
-        let print = [RULES, FILL].concat();
+        let print = [RULES, FILL, crate::opinion::ON_QUESTION, crate::opinion::ON_REPLY].concat();
         let print =
             print.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        assert_eq!((RULES_VERSION, print), (1_001, 2_233_698_178_494_851_129));
+        assert_eq!((RULES_VERSION, print), (1_002, 9_367_838_257_543_872_600));
         Ok(())
     }
 }
