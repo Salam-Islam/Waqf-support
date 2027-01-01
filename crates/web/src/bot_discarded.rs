@@ -70,12 +70,21 @@ pub(crate) fn place(asides: &mut [Aside], changes: &[Change], before: &Graph, af
         if moved && aside.what == tr.msg("aside-block-removed") {
             aside.what = tr.msg("aside-block-moved");
         }
-        // Comme la comparaison plus bas, le rang qu'il a maintenant.
+        // Comme la comparaison plus bas, le rang qu'il a maintenant ; si ce n'est pas lui qui diffère, son rang égarerait.
         if let Some((rank, lang)) = &aside.button
             && let (Some(old), Some(new)) = (buttons(before, id), buttons(after, id))
-            && let Some(now) = became(old, new).get(*rank).filter(|now| **now < new.len())
         {
-            aside.what = button(*now, lang.as_deref(), tr);
+            let said = |list: &[Button], rank: usize| {
+                let button = list.get(rank)?;
+                let text = button.label.entries().iter().find(|(l, _)| Some(l.as_str()) == lang.as_deref());
+                text.map(|(_, text)| text.as_str().to_owned())
+            };
+            let now = became(old, new).get(*rank).copied().filter(|now| *now < new.len());
+            let now = now.filter(|now| said(old, *rank) != said(new, *now));
+            aside.what = match now {
+                Some(now) => button(now, lang.as_deref(), tr),
+                None => spoken(tr.msg("aside-button-any"), lang.as_deref(), tr),
+            };
         }
         if let Some((_, name)) = is.or(was) {
             aside.what.push_str(separators(tr).1);
@@ -498,8 +507,8 @@ mod tests {
         let mut found = asides(&[said(2), said(0)], &[], &tr);
         place(&mut found, &[], &graph(&["Compte", "Son", "Autre"])?, &graph(&["Son", "Reste"])?, &tr);
         let told: Vec<_> = found.iter().map(|aside| aside.what.as_str()).collect();
-        // Le bouton retiré garde le rang de la version en ligne.
-        assert_eq!(told, ["bouton 2 (Français) ; Parcours « Un »", "bouton 1 (Français) ; Parcours « Un »"]);
+        // Retiré, son rang désignerait un autre bouton.
+        assert_eq!(told, ["bouton 2 (Français) ; Parcours « Un »", "libellé d’un bouton (Français) ; Parcours « Un »"]);
         Ok(())
     }
 

@@ -112,7 +112,9 @@ pub(crate) enum Shown {
     Closed,
     /// Dernière version en ligne d'un bot arrêté.
     Stopped,
-    /// La même, et le site ne servirait pas le bot : il montre l'exemple, ou n'a pas de page publique.
+    /// La même, et le site montre le bot d'exemple.
+    StoppedExample,
+    /// La même, et la page publique n'existe pas.
     StoppedClosed,
     NoVersion,
     Refused,
@@ -139,6 +141,7 @@ impl Shown {
             Self::Running => "canvas-running",
             Self::Closed => "canvas-closed",
             Self::Stopped => "canvas-stopped",
+            Self::StoppedExample => "canvas-stopped-example",
             Self::StoppedClosed => "canvas-stopped-closed",
             Self::NoVersion => "canvas-no-version",
             Self::Refused => "canvas-refused",
@@ -483,7 +486,8 @@ fn version(exchange: &GraphExchange, running: bool, site: Site) -> (Shown, Optio
         (true, Site::Bot) => Shown::Running,
         (true, Site::Example | Site::Form | Site::Closed) => Shown::Closed,
         (false, Site::Bot | Site::Form) => Shown::Stopped,
-        (false, Site::Example | Site::Closed) => Shown::StoppedClosed,
+        (false, Site::Example) => Shown::StoppedExample,
+        (false, Site::Closed) => Shown::StoppedClosed,
     };
     (shown, Some(exchange.draft().graph().clone()), exchange.responses().to_vec())
 }

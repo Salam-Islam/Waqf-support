@@ -1096,7 +1096,7 @@ async fn ac_p5_t7_copied_block_pasted_on_an_exit() -> R {
     let refused = StatusCode::UNPROCESSABLE_ENTITY;
     for (to, exit, was, source, seen, status, why) in [
         ("5", "0", "6", "9", &team, refused, "finit le parcours"),
-        ("4", "1", "", "21", &end, refused, "pas sa place"),
+        ("4", "1", "", "21", &end, refused, "ne se colle que dans son propre sous-parcours"),
         ("4", "1", "5", "9", &team, StatusCode::CONFLICT, "Voici la page à jour"),
         ("4", "1", "", "9", &question, StatusCode::CONFLICT, "copié a changé"),
         ("4", "1", "", "77", &team, StatusCode::CONFLICT, "copié a changé"),

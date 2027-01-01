@@ -8,6 +8,8 @@
 //! Deux graphes égaux ne donnent rien, et deux graphes différents donnent au moins un écart.
 
 use super::{Block, BlockId, BlockKind, Button, Flow, FlowId, Graph};
+use std::ops::Range;
+
 use crate::Locale;
 use crate::bot::Texts;
 
@@ -138,19 +140,62 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
 }
 
 /// Le rang d'aujourd'hui de chaque bouton d'avant. Un bouton ajouté ou retiré décale les suivants sans les changer : ceux
-/// de même libellé se retrouvent d'abord (plus longue suite commune), les autres vont ensemble dans l'ordre. Un bouton
-/// retiré prend un rang qu'aucun autre n'a.
+/// de même libellé se retrouvent d'abord ; entre deux retrouvés, ceux qui mènent au même bloc ; les autres vont ensemble
+/// dans l'ordre. Un bouton retiré prend un rang qu'aucun autre n'a.
 #[must_use]
 pub fn became(old: &[Button], new: &[Button]) -> Vec<usize> {
     if old.len() == new.len() {
         return (0..old.len()).collect();
     }
-    let same = |i: usize, j: usize| old.get(i).zip(new.get(j)).is_some_and(|(a, b)| a.label == b.label);
+    let mut out: Vec<usize> = (0..old.len()).map(|i| new.len() + i).collect();
+    let mut set = |was: usize, is: usize| {
+        if let Some(rank) = out.get_mut(was) {
+            *rank = is;
+        }
+    };
+    let whole = (0..old.len(), 0..new.len());
+    let named = common(old, new, &whole, |a, b| a.label == b.label);
+    for &(i, j) in &named {
+        set(i, j);
+    }
+    for gap in gaps(&whole, &named) {
+        let led = common(old, new, &gap, |a, b| a.next == b.next);
+        for &(i, j) in &led {
+            set(i, j);
+        }
+        for (from, into) in gaps(&gap, &led) {
+            for (i, j) in from.zip(into) {
+                set(i, j);
+            }
+        }
+    }
+    out
+}
+
+/// Des rangs qui se suivent, d'un côté et de l'autre.
+type Span = (Range<usize>, Range<usize>);
+
+/// Ce qui reste de `span` avant, entre et après ces paires.
+fn gaps(span: &Span, pairs: &[(usize, usize)]) -> Vec<Span> {
+    let (mut from, mut into) = (span.0.start, span.1.start);
+    let mut out = Vec::new();
+    for (i, j) in pairs.iter().copied().chain([(span.0.end, span.1.end)]) {
+        out.push((from..i, into..j));
+        (from, into) = (i + 1, j + 1);
+    }
+    out
+}
+
+/// Les paires de la plus longue suite commune, dans l'ordre : un bouton d'avant est laissé de côté quand le passer ne fait
+/// perdre personne.
+fn common(old: &[Button], new: &[Button], span: &Span, same: fn(&Button, &Button) -> bool) -> Vec<(usize, usize)> {
+    let (rows, columns) = span.clone();
+    let same = |i: usize, j: usize| old.get(i).zip(new.get(j)).is_some_and(|(a, b)| same(a, b));
     // `best[i][j]` : combien se retrouvent à partir de `i` et `j` ; rien au-delà des bords.
-    let mut best = vec![vec![0_usize; new.len()]; old.len()];
+    let mut best = vec![vec![0_usize; columns.end]; rows.end];
     let at = |best: &[Vec<usize>], i: usize, j: usize| best.get(i).and_then(|row| row.get(j)).copied().unwrap_or(0);
-    for i in (0..old.len()).rev() {
-        for j in (0..new.len()).rev() {
+    for i in rows.clone().rev() {
+        for j in columns.clone().rev() {
             let found =
                 if same(i, j) { at(&best, i + 1, j + 1) + 1 } else { at(&best, i + 1, j).max(at(&best, i, j + 1)) };
             if let Some(cell) = best.get_mut(i).and_then(|row| row.get_mut(j)) {
@@ -158,27 +203,15 @@ pub fn became(old: &[Button], new: &[Button]) -> Vec<usize> {
             }
         }
     }
-    // Les retrouvés, dans l'ordre : un bouton d'avant est laissé de côté quand le passer ne fait perdre personne.
-    let (mut kept, mut next) = (Vec::new(), 0);
-    for i in 0..old.len() {
+    let (mut kept, mut next) = (Vec::new(), columns.start);
+    for i in rows {
         let needed = at(&best, i, next) > at(&best, i + 1, next);
-        if let Some(j) = (next..new.len()).find(|j| same(i, *j)).filter(|j| *j == next || needed) {
+        if let Some(j) = (next..columns.end).find(|j| same(i, *j)).filter(|j| *j == next || needed) {
             kept.push((i, j));
             next = j + 1;
         }
     }
-    let mut out: Vec<usize> = (0..old.len()).map(|i| new.len() + i).collect();
-    let (mut from, mut into) = (0, 0);
-    // La fin des deux listes ferme le dernier écart, comme un bouton retrouvé.
-    for (i, j) in kept.into_iter().chain([(old.len(), new.len())]) {
-        for (was, is) in (from..i).zip(into..j).chain([(i, j)]) {
-            if let Some(rank) = out.get_mut(was) {
-                *rank = is;
-            }
-        }
-        (from, into) = (i + 1, j + 1);
-    }
-    out
+    kept
 }
 
 /// Rangs, dans `list`, des éléments présents des deux côtés.

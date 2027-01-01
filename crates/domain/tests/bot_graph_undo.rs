@@ -197,3 +197,22 @@ fn ac_p5_t18_undo_finds_the_button_again() {
     let whole = GraphOp::SetBlock { id: id(2), kind: menu(&["Compte", "Horaires", "Son", "Autre"]) };
     assert_eq!(back(&draft, GraphChange::Links(id(2))), Some(whole));
 }
+
+/// Entre un bouton retiré et un bouton réécrit qui se touchent, où mène chacun dit lequel est lequel : le libellé repris ne
+/// va pas sur un bouton qui mène ailleurs.
+#[test]
+fn ac_p5_t18_undo_follows_where_a_button_leads() {
+    let fr = Locale::parse("fr").unwrap();
+    let menu = |list: &[(&str, u32)]| {
+        let button =
+            |(t, n): &(&str, u32)| Button { label: Texts::new(vec![(fr, label(t))]).unwrap(), next: Some(id(*n)) };
+        BlockKind::Buttons { text: message("Un choix ?"), buttons: list.iter().map(button).collect() }
+    };
+    let set = |draft: &GraphDraft, kind| draft.decide(GraphOp::SetBlock { id: id(2), kind }).unwrap().0;
+    let live = set(&live(), menu(&[("Compte", 4), ("Horaires", 4), ("Son", 3)]));
+    let draft = set(&live, menu(&[("Compte", 4), ("Audio", 3)]));
+    let text = GraphChange::Text { block: id(2), at: TextOf::Button(2), locale: fr };
+    assert_eq!(compare(live.graph(), draft.graph()), [GraphChange::Links(id(2)), text]);
+    let kind = menu(&[("Compte", 4), ("Son", 3)]);
+    assert_eq!(undo(live.graph(), draft.graph(), text), Some(GraphOp::SetBlock { id: id(2), kind }));
+}

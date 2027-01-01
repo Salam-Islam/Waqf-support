@@ -1035,7 +1035,7 @@ async fn ac_p5_t3_discarded_text_survives_reshaped_block() -> R {
 }
 
 /// Un bouton retiré au milieu, puis retour : un seul changement écarté, pas un par bouton suivant. Un libellé réécrit en même
-/// temps garde sa marque au rang du bouton en ligne : le bouton remis, la faute bloque encore, suite déjà gardée ou non.
+/// temps garde sa marque au rang du bouton en ligne : le bouton remis, la faute bloque encore, même la suite déjà gardée.
 #[tokio::test]
 async fn ac_p5_t18_removed_button_leaves_one_mark() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -1078,6 +1078,86 @@ async fn ac_p5_t18_removed_button_leaves_one_mark() -> R {
     let back = act(menu(&["Compte", "Horaires", "Son", "Fautif"])?).await?;
     assert_eq!(publish(&pool, back).await, Err(BotStoreError::Discarded));
     assert_eq!(publish(&pool, act(menu(&["Compte", "Horaires", "Son", "Autre"])?).await?).await, Ok(9));
+
+    // Le bouton retiré touchait le bouton réécrit : rien ne dit lequel des deux l'a été. La faute, revenue à l'autre rang,
+    // bloque encore.
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Fautif", "Autre"])?).await?).await, Ok(10));
+    assert_eq!(rollback(&pool, 12, 9).await, Ok(11));
+    assert_eq!(marked().await?.len(), 2);
+    confirm(&pool, mark_of(&pool, "links").await?).await?;
+    for wrong in ["Fautif", "Presque fautif"] {
+        let back = act(menu(&["Compte", "Horaires", wrong, "Autre"])?).await?;
+        assert_eq!(publish(&pool, back).await, Err(BotStoreError::Discarded), "{wrong}");
+    }
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Horaires", "Son", "Autre"])?).await?).await, Ok(12));
+
+    // Autant de boutons : la faute passée d'un bouton à l'autre, le premier remis, bloque aussi.
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Horaires", "Son", "Fautif"])?).await?).await, Ok(13));
+    assert_eq!(rollback(&pool, 13, 12).await, Ok(14));
+    let moved = act(menu(&["Compte", "Fautif", "Son", "Autre"])?).await?;
+    assert_eq!(publish(&pool, moved).await, Err(BotStoreError::Discarded));
+    // Un autre bouton récrit autrement n'a rien à voir avec la marque.
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Heures", "Son", "Autre"])?).await?).await, Ok(15));
+
+    // Le contenu écarté caviardé : plus rien ne dit quel était le libellé fautif, donc tout libellé différent attend.
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Heures", "Son", "Fautif"])?).await?).await, Ok(16));
+    assert_eq!(rollback(&pool, 14, 15).await, Ok(17));
+    redact(&pool, 16).await??;
+    let other = act(menu(&["Compte", "Horaires", "Son", "Autre"])?).await?;
+    assert_eq!(publish(&pool, other).await, Err(BotStoreError::Discarded));
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Heures", "Son", "Autre"])?).await?).await, Ok(18));
+
+    // Un bouton fautif ajouté a sa marque, à part de la suite du bloc : confirmer celle-ci ne dit rien de lui.
+    let added = ["Fautif", "Compte", "Heures", "Son", "Autre"];
+    assert_eq!(publish(&pool, act(menu(&added)?).await?).await, Ok(19));
+    assert_eq!(rollback(&pool, 15, 18).await, Ok(20));
+    assert_eq!(marked().await?, [("links".to_owned(), None), said(0)]);
+    confirm(&pool, mark_of(&pool, "links").await?).await?;
+    for wrong in [&["Compte", "Heures", "Son", "Fautif"][..], &added] {
+        let back = act(menu(wrong)?).await?;
+        assert_eq!(publish(&pool, back).await, Err(BotStoreError::Discarded), "{wrong:?}");
+    }
+    assert_eq!(publish(&pool, act(menu(&["Compte", "Heures", "Son", "Autre"])?).await?).await, Ok(21));
+    Ok(())
+}
+
+/// Deux retours de suite : le libellé que le second a quitté, remis en ligne par le premier, retient lui aussi la mise en
+/// ligne quand il passe à un autre bouton.
+#[tokio::test]
+async fn ac_p5_t18_label_left_by_a_second_rollback_is_held() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    // Plus aucun bouton ne mène à la réponse.
+    let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+    let away = GraphOp::RemoveBlock { id: BlockId::new(3)? };
+    bot::apply(&mut conn, &editor()?, op(99)?, revision, away, now()?).await?;
+    let mut n = 100;
+    let mut put = async |labels: [&str; 2]| -> R<u32> {
+        let tap = |t: &str| -> R<Button> {
+            Ok(Button { label: testkit::bot::label(&[fr()?], t)?, next: Some(BlockId::new(4)?) })
+        };
+        let buttons = labels.into_iter().map(tap).collect::<R<_>>()?;
+        let kind = BlockKind::Buttons { text: testkit::bot::message(&[fr()?], "Quel souci ?")?, buttons };
+        let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+        let set = GraphOp::SetBlock { id: BlockId::new(2)?, kind };
+        bot::apply(&mut conn, &editor()?, op(n)?, revision, set, now()?).await?;
+        n += 2;
+        Ok(n - 1)
+    };
+    for (version, labels) in [(3, ["Compte", "Horaires"]), (4, ["Compte", "Heures"]), (5, ["Compte", "Fautif"])] {
+        assert_eq!(publish(&pool, put(labels).await?).await, Ok(version));
+    }
+    assert_eq!(rollback(&pool, 10, 4).await, Ok(6));
+    // Ce second retour vise plus loin que la version juste avant : une deuxième personne l'approuve.
+    let approver = can_publish_bot(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let seen = digest_of(&pool, 3).await?;
+    let session = sign(&pool, ADMIN, ReauthPurpose::BotApprove(seen)).await?;
+    let key = BotKey { session: &session, token: &TOKEN };
+    bot_approval::approve(&mut *pool.acquire().await?, &approver, key, (seen, live(&pool).await?), now()?).await?;
+    assert_eq!(rollback(&pool, 11, 3).await, Ok(7));
+    assert_eq!(publish(&pool, put(["Heures", "Horaires"]).await?).await, Err(BotStoreError::Discarded));
+    assert_eq!(publish(&pool, put(["Mon compte", "Horaires"]).await?).await, Ok(8));
     Ok(())
 }
 
