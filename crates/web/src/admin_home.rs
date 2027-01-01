@@ -480,3 +480,23 @@ pub(crate) async fn page(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un repli pour une seule ligne ne fait rien gagner, et un sujet n'est jamais tout entier sous son repli.
+    #[test]
+    fn ac_p1_t27_one_seldom_setting_stays_in_sight() {
+        let folded = |common: usize, seldom: usize| {
+            let item = |rare| Item { href: None, label: String::new(), state: String::new(), rare, watch: false };
+            let items = (0..common).map(|_| item(false)).chain((0..seldom).map(|_| item(true))).collect();
+            let mut topic = Topic { key: "hub-organisation", title: String::new(), items, more: None };
+            topic.fold("Plus".to_owned());
+            (topic.items.len(), topic.more.map(|(_, rare)| rare.len()))
+        };
+        assert_eq!(folded(3, 2), (3, Some(2)));
+        assert_eq!(folded(3, 1), (4, None));
+        assert_eq!(folded(0, 2), (2, None));
+    }
+}
