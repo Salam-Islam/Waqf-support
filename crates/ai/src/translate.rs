@@ -19,7 +19,7 @@ Traduis tout, sans rien ajouter, retirer ni résumer. Garde les paragraphes et l
 Recopie tels quels les nombres, les heures et les repères entre crochets, comme [PERSONNE_1].
 Rends seulement la traduction, sans phrase autour.";
 
-pub const RULES_VERSION: u32 = 1;
+pub const RULES_VERSION: u32 = 2;
 
 /// Dépense d'une traduction ou d'un résumé, au pire : un seul appel.
 #[must_use]
@@ -126,8 +126,11 @@ fn faithful(source: &Redacted, reply: &str, lang: Locale) -> Result<String, Unfa
     sound(source, reply, lang)
 }
 
-/// `reply`, valeurs remises, si elle n'invente ni repère ni adresse, n'est pas l'original recopié, et est dans la langue demandée.
+/// `reply`, valeurs remises, si elle n'invente ni repère ni adresse, n'est pas l'original recopié, est dans la langue demandée, et peut être gardé (PostgreSQL refuse un caractère nul).
 pub(crate) fn sound(source: &Redacted, reply: &str, lang: Locale) -> Result<String, Unfaithful> {
+    if reply.contains('\0') {
+        return Err(Unfaithful::Shape);
+    }
     let body = source.restore(reply).map_err(|_| Unfaithful::Tag)?;
     let written = source.outside_tags(reply);
     // Celles de l'original sont derrière un repère : toute adresse écrite vient du modèle.

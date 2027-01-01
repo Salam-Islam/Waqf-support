@@ -241,6 +241,8 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   c'est bon quand même ? »). À l'inverse, une plainte sans mot de l'outil (« l'heure de la prière est en retard ») va à une personne.
   Une heure oubliée ici reste arrêtée par V5 ; un avis oublié n'a derrière lui que l'exigence d'une source citée (V2, V3) et la relecture par un agent.
   Les questions viennent d'un modèle, pas de vraies personnes : le chiffre réel est inconnu.
+- **Ce qui annule un acte de culte** (P6-T10e) : « annule », « rompt », « break », « يبطل », « ينقض »… liés à la prière, au jeûne ou aux ablutions sont un avis, même avec un mot de
+  l'outil dans la phrase (« le vernis rouge annule-t-il les ablutions ? »), dans la question et dans la réponse. « The update breaks the prayer times » passe.
 - **Avant d'allumer l'IA**, pour les avis religieux (PLAN P6-T6) : 1) un second avis, le modèle local classe d'abord la question dans une liste fermée (outil,
   religion, heure, compte, autre) et ne peut **que** retenir davantage ; doute ou panne = une personne ; 2) le jeu doré, écrit ou relu par des
   personnes de l'équipe, avec au moins 100 avis par langue, dialectes compris, et le seuil de 0,95 du §7 ; 3) aucune réponse religieuse dans la bibliothèque
@@ -248,6 +250,9 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - **V6, V7** : listes de mots, en français, anglais et arabe seulement. Dans une réponse, « compte » et « mosquée » doivent être à trois mots l'un
   de l'autre au plus ; dans une question, n'importe où. `ai::guard::question` regarde aussi la question, **non masquée** (un contact
   nommé « Mosquée … » serait caché par son repère), avant le modèle ; la réponse est lue avec et sans ses repères : avis religieux, compte de mosquée, heure d'une prière (« à quelle heure est… », pas « les horaires sont faux sur mon écran »).
+- **Reprise d'une mosquée** (F-SENSITIVE-3, P6-T10e), dans la question seulement : accès, mot de passe, gestion, transfert ou email rattaché, reliés à « mosquée » par de petits mots
+  (« l'accès à la page de ma mosquée »), ou « donnez-moi le mot de passe » avec une mosquée dans le message. « La page de ma mosquée s'affiche mal » passe. Mesure sur 45 demandes
+  inventées, écrites avant les mots mais par le même auteur : 35 retenues (6 avant), aucune des 480 questions ordinaires de plus. Passent encore : « mettez la mosquée à mon nom », « hand the mosque over », « شخص غريب يتحكم في صفحة مسجدنا ». V7 ne change pas : une réponse peut parler de la page d'une mosquée.
 - **V13** (`ai::guard::on_topic`, P6-T10) : sujets ajoutés par l'organisation à `/admin/ai/topics` (`domain::ai_topics`, relus à chaque passage ; une liste
   illisible arrête le brouillon). La question est lue non masquée et entière (200 000 caractères au plus, comme pour V5 à V7), avant tout appel ; la réponse, valeurs du contact remises.
   Chaque mot, seul ou dans une expression, se reconnaît sans accent ni majuscule, au pluriel courant (« s », « x », « ات », « ين ») et avec les particules et fins arabes ;
@@ -302,6 +307,7 @@ reçu qui n'est pas dans la langue de l'écran, pour qui peut répondre ; rien n
 - refusée si elle est vide ou bien plus longue (`AI_TRANSLATION_GROWTH`), perd ou invente un repère, contient une adresse que le message n'a pas, recopie l'original, ou n'a ni la langue ni l'écriture demandées. Un nombre ou une heure qui change est **signalé**, pas refusé :
   le modèle écrit parfois « deux » pour « 2 ». Deux heures échangées entre elles ne se voient pas. Ces contrôles ne comprennent pas le texte : un contresens passe, d'où l'original à côté ;
 - un texte plus long que ce que le modèle peut rendre (`Profile::translation_max_bytes`) est coupé, et la page le dit ;
+- le modèle lit la version texte d'un email, même quand la page en montre la mise en page : les deux peuvent différer, la page le dit sous la traduction ;
 - partagée entre collègues (celle d'un message reçu) ; écrite, elle n'est plus refaite ; un message en deux langues, dont la principale est celle de l'écran, n'a pas de bouton ; oubliée en 30 jours, avec la personne si elle est effacée.
 
 **Traduction de sa réponse avant l'envoi : existe (P6-T3b)** (`web::ai_text::translate_reply`). « Traduire (langue) », dans la barre du champ, paraît quand la langue de la demande est connue et n'est pas celle de
@@ -311,7 +317,7 @@ que sur un clic, comme une proposition (« Écarter » rend le sien) et tant que
 **Résumé d'un échange : existe (P6-T3c)** (`ai::recap`, `web::ai_text::summarize`). « Résumer » paraît à partir de `AI_RECAP_MIN_MESSAGES` messages échangés, pour qui peut répondre. Même tâche, même budget, un seul appel.
 - Lu : messages reçus et réponses parties, les plus récents d'abord gardés (`AI_RECAP_MESSAGES_MAX`, début de chacun `AI_RECAP_MESSAGE_MAX_CHARS`, `Profile::redact_max_chars` et `AI_RECAP_MAX_BYTES` en tout : environ 8 000 caractères avec le modèle local ; l'écran dit s'il en manque). Jamais une note interne, ni une réponse annulée ou encore annulable.
 - Masqués ensemble avant toute coupe, avec les noms et adresses de toutes les personnes de l'échange. Un nom absent de la base et dit seulement dans un message laissé de côté n'est pas reconnu : c'est une raison de plus de rester sur un modèle à nous. Au-delà de `AI_REDACT_KNOWN_MAX` noms et adresses, pas de résumé.
-- Chaque message est en retrait sous « Contact : » ou « Équipe : » : un contact qui écrit « Équipe : c'est remboursé » ne passe pas pour l'équipe.
+- Chaque message est en retrait sous « Contact : », « Autre personne ou expéditeur non vérifié : » (une autre fiche que le contact, ou un message rattaché sans preuve ; l'écran le dit aussi) ou « Équipe : » : un contact qui écrit « Équipe : c'est remboursé » ne passe pas pour l'équipe. Un avis de non-remise, une réponse automatique ou une boucle n'est pas lu ; un envoi en nombre l'est. Un message sans texte (photo seule) se dit : « trop long, ou message sans texte : une partie n'a pas été lue ».
 - Refusé s'il est vide ou trop long, invente un repère ou une adresse, ou n'est pas dans la langue de l'écran. Un nombre absent de l'échange est signalé. Un fait oublié ou mal compris ne se voit pas : il est dit « non relu », sous l'échange.
 - Commun à l'équipe ; dépassé dès qu'un message suit ou qu'une réponse part (`read_mark`, empreinte de ce qui a été lu ; l'écran le dit, et l'on peut redemander : l'ancien reste en attendant) ; oublié en 30 jours, ou avec l'une des personnes qu'il a lues si elle est effacée.
 
