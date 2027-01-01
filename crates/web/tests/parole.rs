@@ -318,7 +318,7 @@ async fn ac_p1_t25_order_read_by_the_model_only_proposes() -> R<()> {
     // Allumée : la page l'annonce, puis demande.
     assert_eq!(understood(&app, &agent, phrase).await?, json!({ "kind": "ask" }));
     assert_eq!(understood(&app, &viewer, phrase).await?, unknown);
-    assert_eq!(asked(&viewer, phrase).await?, unknown);
+    assert_eq!(say_to(&app, "/parole/ia", &viewer, &texte(phrase), true).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(heard.lock().map(|h| h.len()).map_err(|_| "verrou")?, 0);
     let guess = |kind: &str, target: &str| json!({ "kind": kind, "target": target, "guess": true, "name": "" });
     set(Ok(Some("marquer résolue")))?;

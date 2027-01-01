@@ -157,6 +157,9 @@ pub(crate) async fn read_by_model(
     headers: HeaderMap,
     form: Bytes,
 ) -> Response {
+    if can_reply(&principal).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let Some(text) = phrase(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     if let Ok(order) = interpret(&text) {
         return no_store(Json(told(&state, &principal, Ok(order))).into_response());
@@ -204,11 +207,11 @@ pub(crate) async fn write_told(
     Signed { principal, .. }: Signed,
     form: Bytes,
 ) -> Response {
+    let Ok(cap) = can_reply(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let prefix = &state.settings.conversation_prefix;
     let number = once(&form, "demande").and_then(|number| ConversationNumber::parse(&number, prefix).ok());
     let (Some(text), Some(number)) = (phrase(&form), number) else { return StatusCode::BAD_REQUEST.into_response() };
     let Ok(Order::Tell(said)) = interpret(&text) else { return StatusCode::BAD_REQUEST.into_response() };
-    let Ok(cap) = can_reply(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let answer = |body: Value| no_store(Json(body).into_response());
     let Some(write) = state.ai_told.clone() else { return answer(unread(Unread::Off)) };
     if !lit(&state, &principal).await {
