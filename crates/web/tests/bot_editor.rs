@@ -723,6 +723,9 @@ async fn ac_p5_t18_drawn_text_names_its_field() -> R {
         assert!(html.contains(&format!(r#"data-ecrit="{field}""#)), "{field} : {html}");
     }
     assert_eq!(html.matches("data-ecrit=").count(), 3, "rien à écrire sur l'équipe ni le Début");
+    // La fiche se nomme par ce que dit le bloc, et par sa sorte quand il ne dit rien.
+    assert!(html.contains(r#"<h2 id="fiche-2-nom" data-court="Quel souci ?">"#), "{html}");
+    assert!(!html.contains(r#"data-court="""#) && html.contains(r#"<h2 id="fiche-3-nom" data-court=""#), "{html}");
     let (_, html) = get(&app, "/bot", &reader, "fr").await?;
     assert!(!html.contains("data-ecrit=") && !html.contains("bloc-menu") && html.contains(r#"id="touches""#), "{html}");
     Ok(())
