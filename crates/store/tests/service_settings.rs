@@ -953,6 +953,46 @@ async fn ac_p6_t5_ai_settings_audited_and_policy_dated() -> R {
     Ok(())
 }
 
+/// P6-T12a : le modèle d'une fonction s'enregistre avec les autres réglages de l'IA, une ligne au journal par fonction changée ;
+/// la base refuse une ligne mal formée, et une ligne qu'elle garde sans que le code la comprenne éteint sa fonction.
+#[tokio::test]
+async fn ac_p6_t12_uses_saved_and_audited() -> R {
+    use domain::ai_use::{AiUse, AiUses, UseModel};
+    use domain::service_settings::AiDrafts;
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    let (session, token) =
+        (SessionHash::of_token(&SESSION), ReauthTokenHash::of(&TOKEN, ReauthPurpose::SensitiveSettings));
+    let reauth = SettingsReauth { session: &session, token: &token };
+    let (cap, at) = (lasting_cap()?, now()?);
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let uses = AiUses::default().with(AiUse::Summary, UseModel::Off).with(AiUse::Drafts, UseModel::Off);
+    for (seen, uses) in [(0, uses), (1, uses.with(AiUse::Drafts, UseModel::Server))] {
+        reauthenticated(&pool).await?;
+        let new = AiDrafts::default().with_uses(uses);
+        assert_eq!(service_settings::save_ai_drafts(&mut conn, &cap, reauth, new, seen, at).await?, Saved::Changed);
+        assert_eq!(service_settings::ai_drafts(&mut conn).await?, (new, seen + 1));
+    }
+    let journal: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws('|', details->>'setting', details->>'from', details->>'to') FROM audit.audit_log
+         WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal, ["ai_use_drafts|server|off", "ai_use_summary|server|off", "ai_use_drafts|off|server"]);
+    let set = async |line: &str| {
+        sqlx::query("UPDATE service_settings SET ai_uses = ARRAY[$1]").bind(line).execute(&pool).await
+    };
+    for bad in ["", "drafts", "drafts:off,", "Drafts:off", "drafts:off\n"] {
+        assert!(set(bad).await.is_err(), "{bad}");
+    }
+    set("drafts:elsewhere").await?;
+    let (read, _) = service_settings::ai_drafts(&mut conn).await?;
+    assert_eq!(read.uses().get(AiUse::Drafts), UseModel::Off, "jamais lu comme allumé");
+    Ok(())
+}
+
 /// AC-ADMIN-1-7 : le fuseau a sa propre version et une ligne de journal ; un nom que la base ne connaît pas est refusé.
 #[tokio::test]
 async fn ac_p2_t40_zone_saved_stale_and_audited() -> R {

@@ -374,7 +374,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-20** : une réponse contenant du balisage s'affiche comme texte dans le parcours, dans le formulaire et chez l'agent.
 - **AC-BOT-21** : une réponse forgée (question inconnue ou hors du chemin rejoué, type ou longueur faux) est écartée et la demande est créée.
 - **AC-BOT-22** : l'aperçu et la page publique donnent les mêmes écrans pour le même contenu.
-- **AC-BOT-23** : effacer un contact ou anonymiser une demande efface aussi les réponses données au bot.
+- **AC-BOT-23** : effacer un contact ou anonymiser une demande efface aussi les réponses données au bot, le chemin suivi et l'écran d'où la personne a écrit. Les compteurs anonymes du bot restent.
 - **AC-BOT-25** : un envoi vers une liste crée une entrée et une seule, même renvoyé, et ne crée ni demande, ni email, ni tâche d'envoi.
 - **AC-BOT-26** : une coupure du réseau pendant une modification ne perd aucun geste et n'en applique aucun deux fois.
 - **AC-BOT-27** (P1-T22r) : un administrateur qui ne peut pas relancer le bot faute d'un deuxième administrateur le lit sur l'historique, avant toute page et toute clé d'accès.
@@ -466,7 +466,7 @@ entières, jamais le jour en cours.
   lecture par le rôle `app_ro` seulement ; « moins de 5 » sous 5 et aucun pourcentage sous 20 demandes, export compris, sans qu'une
   soustraction (total moins parts, autre période) ne rende un nombre masqué : une part voisine peut alors être masquée aussi, et un pourcentage
   n'être qu'une borne (mêmes règles que
-  BOT §11) ; rien n'est envoyé à un service extérieur, tout est calculé par l'application. Un contact effacé (F-CONTACT-4) reste compté.
+  BOT §11) ; rien n'est envoyé à un service extérieur, tout est calculé par l'application. Un contact effacé (F-CONTACT-4) reste compté, mais plus parmi les demandes venues du bot (AC-BOT-23).
   - **AC-REPORT-1** : sur un jeu de données construit, les chiffres de F-REPORT-1 (volume, tendance, stock par âge, délais médian et p90,
     part dans l'objectif) sont exactement ceux attendus, semaine par semaine.
   - **AC-REPORT-2** : une demande résolue par le système n'entre pas dans le délai de résolution et est comptée à part ; une demande rouverte

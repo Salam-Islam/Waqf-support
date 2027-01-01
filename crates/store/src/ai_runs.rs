@@ -261,7 +261,7 @@ pub(crate) fn source(kind: &str, id: &str, version: Option<i32>, section: Option
 /// Le passage est-il toujours voulu ? Non si l'IA vient d'être éteinte, ou la personne effacée.
 pub async fn wanted(conn: &mut PgConnection, id: AiRunId) -> Result<bool, RepoError> {
     let wanted = sqlx::query_scalar(
-        "SELECT ai_on AND EXISTS (SELECT 1 FROM ai_runs WHERE id = $1::uuid AND finished_at IS NULL) FROM service_settings",
+        "SELECT ai_on AND NOT 'drafts:off' = ANY (ai_uses) AND EXISTS (SELECT 1 FROM ai_runs WHERE id = $1::uuid AND finished_at IS NULL) FROM service_settings",
     )
     .bind(id.as_uuid().to_string())
     .fetch_one(conn)

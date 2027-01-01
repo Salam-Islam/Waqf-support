@@ -447,13 +447,13 @@ async fn ac_p2_t8b_inv7_no_personal_data_left() -> TestResult {
 
 /// Colonnes des tables liées à une personne (clés étrangères suivies depuis `contacts`) qui ne portent jamais ce qu'elle
 /// a écrit : codes, langues, réglages de l'outil, titres de l'équipe, empreintes. En ajouter une ici, c'est dire qu'elle
-/// peut rester après un effacement.
+/// peut rester après un effacement (`conversations.bot_from` part quand même : `ac_p2_t8_erasure_takes_the_bot_step`).
 const NOT_PERSONAL: &str = "ai_run_sources.kind ai_run_sources.title ai_runs.lang ai_runs.model ai_runs.proposal ai_runs.reason \
     ai_texts.kind ai_texts.lang ai_texts.model ai_texts.read_mark ai_texts.reason \
     attachments.blob_sha256 attachments.rendered_sha256 attachments.sniffed_mime \
     bot_list_entries.bot_at bot_list_entries.locale bot_list_entries.status contact_form_replies.key_sha256 contact_form_replies.request_sha256 contacts.locale \
     conversation_events.actor_kind conversation_events.payload conversation_events.type \
-    conversations.bot_from conversations.bot_path conversations.language conversations.product conversations.status_by_kind \
+    conversations.bot_from conversations.language conversations.product conversations.status_by_kind \
     conversations.topic email_meta.category email_meta.message_id_hash email_meta.raw_sha256 email_meta.suspicion \
     inbound_outcomes.outcome inbound_outcomes.refuse_reason inbound_outcomes.sender_sha256 \
     messages.language messages.raw_blob_sha256 outbound_emails.raw_sha256 \
@@ -480,7 +480,8 @@ async fn ac_p2_t8b_inv7_every_column_of_a_person_is_erased() -> TestResult {
     // Ce que le jeu commun laisse vide.
     sqlx::raw_sql(
         "UPDATE contacts SET former_names = '{nadia-avant}' WHERE display_name = 'nadia-nom';
-         UPDATE conversations SET reply_email = 'nadia-perso@example.net' WHERE subject = 'nadia-sujet';
+         UPDATE conversations SET reply_email = 'nadia-perso@example.net', bot_path = '{nadia}'
+          WHERE subject = 'nadia-sujet';
          UPDATE attachments SET declared_mime = 'image/nadia', thumbnail = 'nadia-vignette' WHERE filename = 'nadia-photo.png';
          UPDATE email_meta SET to_addresses = to_addresses || '{nadia-pro@example.org}' WHERE from_address = 'nadia-perso@example.net';
          UPDATE bot_list_entries SET note = 'nadia-suivi' WHERE id = '0190a8f0-0000-7000-8000-000000000411';
@@ -1753,5 +1754,85 @@ async fn ac_p3_t3_confirm_never_escapes_an_erasure() -> TestResult {
             "confirmée d'abord : {confirmed_first}"
         );
     }
+    Ok(())
+}
+
+/// Le chemin suivi dans le bot part avec la personne, comme ses réponses au bot ; celui des autres reste.
+#[tokio::test]
+async fn ac_p2_t8_erasure_takes_the_bot_path() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_path = '{0,1}'").execute(&pool).await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    let kept = "SELECT DISTINCT (contact_id = '0190a8f0-0000-7000-8000-0000000000c1')::text || array_to_string(bot_path, '.') \
+                FROM conversations ORDER BY 1";
+    assert_eq!(texts(&pool, kept).await?, ["false0.1", "true"]);
+    Ok(())
+}
+
+/// Le dernier bloc du bot, sa version et la mention d'une réponse perdue partent aussi ; ceux des autres restent.
+#[tokio::test]
+async fn ac_p2_t8_erasure_takes_the_bot_step() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true")
+        .execute(&pool)
+        .await?;
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    Ok(())
+}
+
+const BOT_STEPS: &str = "SELECT concat_ws(' ', right(contact_id::text, 2), bot_version, bot_from, bot_answers_lost) FROM conversations ORDER BY 1";
+
+/// L'application ne peut que vider l'étape du bot, et seulement dans la demande d'une personne effacée.
+#[tokio::test]
+async fn ac_p2_t8_bot_step_only_cleared_by_an_erasure() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let step = "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true";
+    sqlx::query(step).execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let clear = "UPDATE conversations SET bot_version = NULL, bot_from = NULL, bot_answers_lost = false";
+    for sql in
+        [clear, "UPDATE conversations SET bot_from = '1.5.0.b'", "UPDATE conversations SET bot_answers_lost = false"]
+    {
+        assert_eq!(
+            as_role(&mut conn, "app_rw", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "en service : {sql}"
+        );
+    }
+    assert_eq!(erase(&pool, NADIA).await??, ALONE);
+    for sql in [
+        "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b' WHERE bot_version IS NULL",
+        "UPDATE conversations SET bot_answers_lost = true WHERE bot_version IS NULL",
+    ] {
+        assert_eq!(
+            as_role(&mut conn, "app_rw", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "effacée : {sql}"
+        );
+    }
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    Ok(())
+}
+
+/// Les personnes effacées avant la migration 0209 perdent leur étape à la mise à jour ; les autres gardent la leur.
+#[tokio::test]
+async fn ac_p2_t8_bot_steps_of_past_erasures_cleared() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    sqlx::query(
+        "UPDATE conversations SET bot_version = 7, bot_from = '1.4.0.b', bot_answers_lost = true, bot_path = '{0,1}'",
+    )
+    .execute(&pool)
+    .await?;
+    let migration = include_str!("../migrations/0209_bot_step_erasure.sql");
+    let start = migration.find("UPDATE public.conversations v").ok_or("reprise")?;
+    let backfill: &'static str = migration[start..].split_inclusive(';').next().ok_or("reprise")?;
+    sqlx::raw_sql(backfill).execute(&pool).await?;
+    assert_eq!(texts(&pool, BOT_STEPS).await?, ["c1 f", "c2 7 1.4.0.b t"]);
+    let paths = "SELECT array_to_string(bot_path, '.') FROM conversations ORDER BY contact_id";
+    assert_eq!(texts(&pool, paths).await?, ["", "0.1"]);
     Ok(())
 }

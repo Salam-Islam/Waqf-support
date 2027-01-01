@@ -4,6 +4,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 
 use domain::accent::Accent;
+use domain::ai_use::{AiUse, AiUses};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditValue};
 use domain::authz::{CanChangeSensitiveSettings, CanChangeSettings};
 use domain::bot::review::ReviewEvery;
@@ -1239,13 +1240,14 @@ pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<Privacy, Re
 
 /// Les brouillons de l'IA (P6-T5b2), et la version de ce groupe.
 pub async fn ai_drafts(conn: &mut PgConnection) -> Result<(AiDrafts, i64), RepoError> {
-    let (on, calls, days, version): (bool, i32, i32, i64) =
-        sqlx::query_as("SELECT ai_on, ai_calls_a_day, ai_fresh_days, ai_version FROM service_settings")
+    let (on, calls, days, uses, version): (bool, i32, i32, Vec<String>, i64) =
+        sqlx::query_as("SELECT ai_on, ai_calls_a_day, ai_fresh_days, ai_uses, ai_version FROM service_settings")
             .fetch_one(conn)
             .await?;
     let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
     let drafts = AiDrafts::new(on, [whole(calls)?, whole(days)?]).map_err(|_| RepoError::Corrupt)?;
-    Ok((drafts, version))
+    let uses = AiUses::parse(&uses).map_err(|_| RepoError::Corrupt)?;
+    Ok((drafts.with_uses(uses), version))
 }
 
 /// Enregistre les réglages de l'IA (P6-T5b2d, D20), si la page montrait encore la version en vigueur (`seen`). L'allumer ou
@@ -1273,17 +1275,24 @@ pub async fn save_ai_drafts(
     let to = new.values();
     sqlx::query(
         "UPDATE service_settings SET ai_version = ai_version + 1, ai_on = $1, ai_calls_a_day = ($2::int[])[1],
-           ai_fresh_days = ($2::int[])[2],
+           ai_fresh_days = ($2::int[])[2], ai_uses = $4,
            privacy_updated_at = CASE WHEN ai_on = $1 THEN privacy_updated_at
                                      ELSE to_timestamp($3::bigint / 1000000.0) END",
     )
     .bind(new.on())
     .bind(ints(&to)?)
     .bind(now.as_unix_micros())
+    .bind(new.uses().lines())
     .execute(&mut *tx)
     .await?;
     if old.on() != new.on() {
         append_switch(&mut tx, cap.agent(), "ai_drafts", [on_off(old.on()), on_off(new.on())], &[]).await?;
+    }
+    for of in AiUse::ALL {
+        let [from, to] = [old, new].map(|set| set.uses().get(of));
+        if from != to {
+            append_switch(&mut tx, cap.agent(), of.setting(), [from.code(), to.code()], &[]).await?;
+        }
     }
     audit_changes(&mut tx, cap.agent(), &AI_DRAFTS, false, &old.values(), &to).await?;
     tx.commit().await?;

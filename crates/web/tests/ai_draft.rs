@@ -36,6 +36,10 @@ impl domain::ports::TaskHealth for NoTasks {
 
 /// `ai` : un modèle est configuré.
 fn app(pool: &PgPool, ai: bool) -> R<Router> {
+    app_at(pool, ai.then_some(web::AiPlace::Ours))
+}
+
+fn app_at(pool: &PgPool, ai: Option<web::AiPlace>) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -48,7 +52,7 @@ fn app(pool: &PgPool, ai: bool) -> R<Router> {
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    let options = Options { ai: ai.then_some(|_| 0), ..Options::default() };
+    let options = Options { ai: ai.map(|place| web::AiModel::new(place, |_| 0)), ..Options::default() };
     Ok(web::router_with_tasks(settings, pool.clone(), clock, Arc::new(NoTasks), Shared::default(), options)?)
 }
 
@@ -176,6 +180,24 @@ async fn ready(pool: &PgPool, app: &Router) -> R<(i64, Agent)> {
     let n = conversation(pool).await?;
     inbound(pool, n, "Bonjour, mon écran est noir.").await?;
     Ok((n, agent))
+}
+
+/// P6-T11d : l'aide du bouton dit où tourne le modèle.
+#[tokio::test]
+async fn ac_p6_t11_button_help_names_where_the_ai_runs() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (ours, outside) = (app(&pool, true)?, app_at(&pool, Some(web::AiPlace::Outside("Service Essai".to_owned())))?);
+    let (n, agent) = ready(&pool, &ours).await?;
+    let uri = format!("/c/WS-{n}");
+    let named = "title=\"Propose une réponse à relire avant de l’envoyer ; \u{2068}Service Essai\u{2069} ne reçoit";
+    let html = get(&outside, &uri, &agent).await?.1;
+    assert!(html.contains(named), "{html}");
+    let html = get(&ours, &uri, &agent).await?.1;
+    assert!(
+        html.contains("title=\"L’IA installée sur nos serveurs propose") && !html.contains("Service Essai"),
+        "{html}"
+    );
+    Ok(())
 }
 
 /// Éteinte, sans modèle, pour un observateur ou sur une demande fermée : rien n'en paraît, et la demander est refusé.
