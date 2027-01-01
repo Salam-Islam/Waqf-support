@@ -3,7 +3,7 @@
 # Construire : `just image` (construit puis lance les tests de l'image).
 
 # Étape 1 : compilation, sur la même Debian (13, trixie) que l'image finale, pour la même glibc.
-FROM docker.io/library/rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS build
+FROM docker.io/library/rust:1.101.0-trixie@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be AS build
 WORKDIR /src
 COPY . .
 # La version de Rust de l'image doit être celle de rust-toolchain.toml. `RUSTUP_TOOLCHAIN` évite que rustup télécharge

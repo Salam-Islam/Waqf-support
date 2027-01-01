@@ -18,7 +18,7 @@ rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-r
 rustls-native-certs = "=0.8.5"
 tokio = { version = "1.54.1", default-features = false, features = ["net", "time", "io-util", "rt", "sync"] }
 # Analyse MIME (ADR 0015, P1-T3b) : jeux de caractères complets (Windows-1256, ISO-8859-6) ; les versions suivantes ont moins de 7 jours.
-mail-parser = { version = "=1.0.6", features = ["full_encoding"] }
+mail-parser = { version = "=1.1.2", features = ["full_encoding"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
 # Port `InboundMailSource`, types de la relève, `SecretName` et limites.
 # Nettoyage du HTML reçu (ADR 0015, P1-T6b) : liste blanche sur un vrai parseur HTML5.
@@ -26,7 +26,7 @@ ammonia = "=4.2.9"
 domain = { path = "../domain", version = "0.0.0" }
 # Construction MIME (P1-T9b1) et transport SMTP (P1-T9b2) des réponses, ADR 0015 §4 et ADR 0017 : rustls avec aws-lc-rs (pas d'OpenSSL),
 # autorités du système, sans pool de connexions.
-lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
+lettre = { version = "=0.11.27", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
 # Adresses de réponse signées (ADR 0012, P1-T5c2) : mêmes versions que `store` et `web`.
 hmac = "0.13.0"
 sha2 = "0.11.1"

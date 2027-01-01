@@ -1,12 +1,12 @@
 # PostgreSQL 18 de développement et de test (P0-T5a). Jamais en production : voir OPERATIONS §2.
-# Image épinglée par digest (18.7-trixie, Debian 13, construite le 16 décembre 2026) : même PostgreSQL 18.7 que l'ancienne 18.7-bookworm,
+# Image épinglée par digest (18.7-trixie, Debian 13, construite le 19 décembre 2026) : même PostgreSQL 18.7 que l'ancienne 18.7-bookworm,
 # sans les failles de Debian 12 non reconstruites en amont. Sans risque pour les données : collation intégrée (ADR 0013).
 # Aucun mot de passe : authentification « trust », port publié sur 127.0.0.1 seulement (base locale sans donnée réelle).
 name: waqf-dev
 
 services:
   postgres:
-    image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    image: postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
       POSTGRES_DB: waqf
