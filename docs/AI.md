@@ -316,7 +316,7 @@ qu'il ne reconnaît pas est lue par le modèle local, quand l'IA est allumée et
 Une phrase à la fois, une minute au plus (`AI_ORDER_TIMEOUT`), dans les appels du jour ; la table `ai_orders` garde la dépense deux jours, pas la phrase. Un
 brouillon commencé au même instant peut dépasser le budget d'un appel ; une phrase qui attend derrière un brouillon expire et compte un appel.
 **Réponse dictée : existe (P1-T25c)** (`ai::tell`, `POST /parole/ecrire`). « Dis-lui que c'est réparé » : le modèle reçoit ces mots masqués et la langue de la demande, rien
-d'autre, et rend un texte que `ai::tell` vérifie avec les gardes des brouillons (sauf V12 : ici, l'action est dite par la personne). Ni citation ni fiche.
+d'autre, et rend un texte que `ai::tell` vérifie avec les gardes des brouillons (sauf V12 : ici, l'action est dite par la personne), puis que le second avis (V14) relit : deux appels. Ni citation ni fiche.
 À savoir avant de l'allumer : llama.cpp garde en mémoire le début de la dernière conversation. Avec une seule place, lire un ordre chasse le sommaire des fiches, et le
 brouillon suivant le relit (environ 5 minutes sur un petit serveur). Donner deux places au serveur du modèle (`--parallel 2`, contexte doublé), ou accepter ce délai.
 

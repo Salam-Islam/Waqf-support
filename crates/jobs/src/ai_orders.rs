@@ -73,7 +73,8 @@ impl<C: LlmClient + Sync> OrderReader<C> {
         let output = settings.calls().saturating_mul(profile.output_tokens());
         let left =
             DailyBudget::for_profile(profile, settings.calls(), output).after(ai_runs::spent(&mut conn, now).await?);
-        if left.calls == 0 {
+        // Pas de quoi aller au bout : rien n'est commencé.
+        if left.calls < worst.calls {
             return Ok(Err(Unread::Budget));
         }
         // La connexion est rendue au groupe à la fin : le modèle peut prendre son temps.

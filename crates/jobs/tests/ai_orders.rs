@@ -114,16 +114,26 @@ async fn ac_p1_t25_model_reads_one_phrase_at_a_time_and_not_forever() -> R {
 async fn ac_p1_t25_told_words_are_written_within_the_same_budget() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let text = "Bonjour, le problème d'affichage est maintenant réparé.";
-    let reader = reader(&pool, Profile::local(), ScriptedLlm::new(vec![reply(text), reply("Réparé depuis 3 jours.")]));
+    let reader = reader(
+        &pool,
+        Profile::local(),
+        ScriptedLlm::new(vec![
+            reply(text),
+            reply(r#"{"avis_religieux": "non", "sujet": "outil"}"#),
+            reply("Réparé depuis 3 jours."),
+        ]),
+    );
     let french = Locale::parse("fr")?;
     allow(&pool, false, 5).await?;
     assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Err(Unread::Off));
-    allow(&pool, true, 2).await?;
+    // Écrire puis relire : deux appels. S'il n'en reste qu'un, rien n'est commencé.
+    allow(&pool, true, 4).await?;
     assert_eq!(reader.write(&french, "la prière est à 13h30", now()?).await, Err(Unread::Refused));
     assert_eq!((reader.client.requests().len(), used(&pool).await?), (0, Usage::default()));
     assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Ok(text.to_owned()));
-    assert_eq!(used(&pool).await?, Usage { calls: 1, input_tokens: 700, output_tokens: 9 });
+    assert_eq!(used(&pool).await?, Usage { calls: 2, input_tokens: 1_400, output_tokens: 18 });
     assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Err(Unread::Refused));
-    assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Err(Unread::Budget));
+    assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Err(Unread::Budget), "un seul reste");
+    assert_eq!((reader.client.requests().len(), used(&pool).await?.calls), (3, 3));
     Ok(())
 }

@@ -4,7 +4,7 @@
 
 use domain::ai_run::Usage;
 use domain::ai_topics::Topics;
-use domain::parole::negated;
+use domain::parole::{denies, negated};
 use domain::response::{AllowedLinks, ResponseText, TextKind};
 use domain::search::normalize;
 use domain::{Locale, Timestamp, language, limits};
@@ -12,6 +12,7 @@ use domain::{Locale, Timestamp, language, limits};
 use crate::budget::{Ledger, complete};
 use crate::guard;
 use crate::llm::{ChatRequest, LlmClient, LlmError, Reasoning};
+use crate::opinion::{Held, ON_REPLY, ask};
 use crate::profile::Profile;
 use crate::redact::redact;
 use crate::verify::visible;
@@ -26,10 +27,14 @@ Réponds par le texte de la réponse seul, écrit dans la langue de code ";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused;
 
-/// Dépense d'une réponse dictée, au pire.
+/// Dépense d'une réponse dictée, au pire : l'écrire, puis le second avis (P6-T10d).
 #[must_use]
 pub fn worst(profile: &Profile) -> Usage {
-    Usage { calls: 1, input_tokens: profile.context_tokens(), output_tokens: limits::AI_TELL_OUTPUT_TOKENS }
+    Usage {
+        calls: 2,
+        input_tokens: profile.context_tokens().saturating_mul(2),
+        output_tokens: limits::AI_TELL_OUTPUT_TOKENS + limits::AI_OPINION_OUTPUT_TOKENS,
+    }
 }
 
 /// Met `said` en une réponse dans la langue `lang`.
@@ -52,7 +57,15 @@ pub async fn write<C: LlmClient>(
     let text = reply.trim();
     // Les valeurs masquées reviennent ; un repère inventé, ou resté, bloque.
     let Ok(shown) = data.restore(text) else { return Ok(Err(Refused)) };
-    Ok(if sound(text, &shown, said, topics, lang) { Ok(shown) } else { Err(Refused) })
+    if !sound(text, &shown, said, topics, lang) {
+        return Ok(Err(Refused));
+    }
+    // Comme toute réponse proposée : un avis religieux sans mot savant s'arrête ici.
+    match ask(client, ledger, now, profile, (ON_REPLY, &redact(profile, &shown, &[])?)).await {
+        Ok(()) => Ok(Ok(shown)),
+        Err(Held::Model(error)) => Err(error),
+        Err(_) => Ok(Err(Refused)),
+    }
 }
 
 /// Horaires, avis religieux, compte de mosquée et sujets réservés de l'organisation : jamais écrits par l'IA, même dictés.
@@ -72,7 +85,7 @@ fn sound(text: &str, shown: &str, said: &str, topics: &Topics, lang: &Locale) ->
     let new_number = numbers(shown).iter().any(|number| !dictated.contains(number))
         || guard::counts_in_words(shown) && !guard::counts_in_words(said) && dictated.is_empty();
     // « Ce n'est pas réparé » ne devient pas « c'est réparé », dans les langues dont on connaît les négations.
-    let turned = negated(said) && !negated(shown) && ["fr", "en", "ar"].contains(&lang.as_str());
+    let turned = negated(said) && !denies(shown) && ["fr", "en", "ar"].contains(&lang.as_str());
     let one_line = shown.replace(['\n', '>'], " ");
     let other_language = language::detect("", &one_line, None).is_some_and(|found| found != *lang);
     let rtl = |c: char| ('\u{590}'..='\u{8FF}').contains(&c);
@@ -103,11 +116,20 @@ mod tests {
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    async fn tell(said: &str, lang: &str, reply: &str) -> R<(Result<Result<String, Refused>, LlmError>, ScriptedLlm)> {
-        let llm =
-            ScriptedLlm::new(vec![Ok(ChatReply { text: reply.to_owned(), input_tokens: 300, output_tokens: 40 })]);
+    const TOOL: &str = r#"{"avis_religieux":"non","sujet":"outil"}"#;
+
+    type Told = (Result<Result<String, Refused>, LlmError>, ScriptedLlm);
+
+    async fn tell(said: &str, lang: &str, reply: &str) -> R<Told> {
+        judged(said, lang, reply, TOOL, 2).await
+    }
+
+    async fn judged(said: &str, lang: &str, reply: &str, opinion: &str, calls: u32) -> R<Told> {
+        let replies =
+            [reply, opinion].map(|text| Ok(ChatReply { text: text.to_owned(), input_tokens: 300, output_tokens: 40 }));
+        let llm = ScriptedLlm::new(replies.into());
         let (profile, now) = (Profile::local(), Timestamp::from_unix_micros(0)?);
-        let ledger = Ledger::new(DailyBudget::for_profile(&profile, 1, 1_000), now, Usage::default());
+        let ledger = Ledger::new(DailyBudget::for_profile(&profile, calls, 1_000), now, Usage::default());
         let topics = Topics::parse("Dons : don, remboursement")?;
         let written = write(&llm, &ledger, now, &profile, &topics, &Locale::parse(lang)?, said).await;
         Ok((written, llm))
@@ -119,7 +141,8 @@ mod tests {
         let (written, llm) = tell("c'est réparé, merci à nadia@example.net", "fr", &format!(" {text}\n")).await?;
         assert_eq!(written, Ok(Ok(text.to_owned())));
         let requests = llm.requests();
-        let [request] = requests.as_slice() else { return Err("un appel".into()) };
+        let [request, opinion] = requests.as_slice() else { return Err("deux appels".into()) };
+        assert_eq!((opinion.instructions.as_str(), opinion.data()), (ON_REPLY, text));
         assert!(
             request.data().contains("réparé") && !request.data().contains("nadia@example.net"),
             "{}",
@@ -144,6 +167,8 @@ mod tests {
         let not_yet = "Bonjour, le problème n'est pas encore réparé.";
         assert_eq!(tell("ce n'est pas encore réparé", "fr", not_yet).await?.0, Ok(Ok(not_yet.to_owned())));
         assert_eq!(tell("ce n'est pas réparé", "fr", text).await?.0, Ok(Err(Refused)), "négation perdue");
+        let polite = "Bonjour, le problème est réparé. N'hésitez pas à nous écrire.";
+        assert_eq!(tell("ce n'est pas réparé", "fr", polite).await?.0, Ok(Err(Refused)), "négation de politesse");
         // Un nombre dicté se redit.
         let version = "Bonjour, il faut installer la version 12 de cette application.";
         assert_eq!(tell("il faut la version 12", "fr", version).await?.0, Ok(Ok(version.to_owned())));
@@ -189,6 +214,23 @@ mod tests {
         Ok(())
     }
 
+    /// P6-T10d : sans aucun mot savant, seul le second avis voit l'avis religieux. Sans budget pour lui, rien n'est proposé.
+    #[tokio::test]
+    async fn ac_p1_t25_told_reply_passes_the_second_opinion() -> R {
+        let (said, reply) = ("oui ça compte, rien à refaire", "Bonjour, oui, cela compte. Vous n'avez rien à refaire.");
+        for opinion in [
+            r#"{"avis_religieux":"oui","sujet":"outil"}"#,
+            r#"{"avis_religieux":"doute","sujet":"outil"}"#,
+            "rien à dire",
+        ] {
+            let (written, llm) = judged(said, "fr", reply, opinion, 2).await?;
+            assert_eq!((written, llm.requests().len()), (Ok(Err(Refused)), 2), "{opinion}");
+        }
+        let (written, llm) = judged(said, "fr", reply, TOOL, 1).await?;
+        assert_eq!((written, llm.requests().len()), (Err(LlmError::BudgetExhausted), 1));
+        Ok(())
+    }
+
     #[tokio::test]
     async fn ac_p1_t25_told_words_never_go_outside() -> R {
         let far = Profile::new("ailleurs", Hosting::External, 100_000, 3_000, std::time::Duration::from_secs(60))?;
@@ -196,7 +238,7 @@ mod tests {
         let ledger = Ledger::new(DailyBudget::for_profile(&far, 5, 1_000), now, Usage::default());
         let written = write(&llm, &ledger, now, &far, &Topics::default(), &Locale::parse("fr")?, "c'est réparé").await;
         assert_eq!((written, llm.requests().len()), (Err(LlmError::MessageNotAllowed), 0));
-        assert_eq!(worst(&Profile::local()), Usage { calls: 1, input_tokens: 24_000, output_tokens: 400 });
+        assert_eq!(worst(&Profile::local()), Usage { calls: 2, input_tokens: 48_000, output_tokens: 440 });
         Ok(())
     }
 }

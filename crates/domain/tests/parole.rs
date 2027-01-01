@@ -403,3 +403,27 @@ fn ac_p1_t25_order_tells_the_contact_in_the_words_as_typed() {
     // Pas en tête : une autre phrase.
     assert!(!matches!(interpret("ne dis-lui rien"), Ok(Order::Tell(_))));
 }
+
+/// P1-T25c : une formule de politesse ne compte pas pour la négation dictée.
+#[test]
+fn ac_p1_t25_courtesy_is_not_a_negation() {
+    for polite in [
+        "C'est réparé. N'hésitez pas à nous écrire.",
+        "C'est réparé, n'hésite pas",
+        "Ne vous inquiétez pas, c'est réparé.",
+        "It is fixed. Do not hesitate to write, don't worry.",
+        "Fixed. Don’t hesitate! Do not worry.",
+        "تم الإصلاح. لا تتردد، لا تقلق.",
+        "تم الإصلاح. لا تترددوا في مراسلتنا، لا تقلقوا.",
+        "تم الإصلاح. لا تترددي.",
+    ] {
+        assert!(!domain::parole::denies(polite), "{polite}");
+    }
+    for denied in [
+        "Ce n'est pas encore réparé. N'hésitez pas à nous écrire.",
+        "It is not fixed. Don't worry.",
+        "لم يتم الإصلاح. لا تتردد في مراسلتنا.",
+    ] {
+        assert!(domain::parole::denies(denied), "{denied}");
+    }
+}

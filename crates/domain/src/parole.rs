@@ -152,6 +152,29 @@ pub fn negated(text: &str) -> bool {
     negates(&fold(text).split_whitespace().collect::<Vec<_>>())
 }
 
+/// Formules de politesse qui portent une négation sans rien nier, entre deux espaces.
+const COURTESIES: &[&str] = &[
+    " n hesitez pas ",
+    " n hesite pas ",
+    " ne vous inquietez pas ",
+    " do not hesitate ",
+    " don t hesitate ",
+    " do not worry ",
+    " don t worry ",
+    " لا تتردد ",
+    " لا تترددي ",
+    " لا تترددوا ",
+    " لا تقلق ",
+    " لا تقلقوا ",
+];
+
+/// Vrai si un texte écrit nie quelque chose, formules de politesse mises à part : « N'hésitez pas à nous écrire » ne nie rien.
+pub fn denies(text: &str) -> bool {
+    let words = fold(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain = COURTESIES.iter().fold(format!(" {words} "), |text, polite| text.replace(polite, " "));
+    negated(&plain)
+}
+
 /// Petits mots retirés du titre d'une réponse cherchée : « insérer la réponse pour l'heure » cherche « heure ».
 const STOP_WORDS: &[&str] = &[
     "la", "le", "les", "l", "un", "une", "de", "du", "des", "d", "pour", "sur", "the", "a", "an", "for", "about", "of",
