@@ -233,6 +233,11 @@ fn pass(html: &str) -> Option<(String, u32, u32)> {
                 ("a", "title") => None,
                 (_, "bgcolor") => is_colour(&lower).then_some(Cow::Borrowed(value)),
                 (_, "style") if lower.contains("url(") || lower.contains("expression(") => None,
+                // Avec ammonia 4.2.9, une fonction qu'il ne connaît pas, dont ces deux-là, coupe le style à cet endroit : un texte
+                // blanc perdrait son fond. Les noms sans « a » disent la même couleur (CSS Color 4).
+                (_, "style") if lower.contains("rgba(") || lower.contains("hsla(") => {
+                    Some(Cow::Owned(lower.replace("rgba(", "rgb(").replace("hsla(", "hsl(")))
+                }
                 _ => Some(Cow::Borrowed(value)),
             }
         })
