@@ -299,7 +299,7 @@ pub(crate) async fn gesture(
             let id = ListEntryId::parse(&field(&form, "back")).unwrap_or(entry.id);
             show(&state, &headers, &team, id, (field(&form, "q"), Again { error, note: typed })).await
         }
-        (None, Asks::Delete) => go("/bot/lists"),
+        (None, Asks::Delete) => go("/bot/lists?gone=1"),
         // Un doublon se sort depuis la page de l'entrée gardée, une entrée rangée mène à celle qui la garde.
         (None, Asks::Group(kept)) => go(&address(kept.id)),
         (None, _) => {

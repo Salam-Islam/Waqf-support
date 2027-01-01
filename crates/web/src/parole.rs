@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ai_use::AiUse;
 use domain::authz::{Principal, can_reply};
-use domain::parole::{NotUnderstood, Order, Page, interpret};
+use domain::parole::{Gesture, NotUnderstood, Order, Page, interpret, names_a_time};
 use domain::parole_menu::{Unread, menu};
 use domain::{ConversationNumber, Locale, Timestamp};
 use serde_json::{Value, json};
@@ -76,13 +76,17 @@ fn title(page: Page) -> &'static str {
     }
 }
 
-/// Ce que la page fait de cet ordre.
-fn told(state: &AppState, principal: &Principal, order: Result<Order, NotUnderstood>) -> Value {
+/// Ce que la page fait de cet ordre, tiré de la phrase `text`.
+fn told(state: &AppState, principal: &Principal, order: Result<Order, NotUnderstood>, text: &str) -> Value {
     let go = |page: Page, href: String| {
         if opens(principal, page) { json!({ "kind": "go", "href": href }) } else { json!({ "kind": "absent" }) }
     };
     match order {
         Ok(Order::Go(view)) => json!({ "kind": "show", "target": format!("palette-view-{}", view.as_str()) }),
+        // La pause proposée est la durée habituelle : la page dit que le moment demandé est laissé de côté.
+        Ok(Order::Do(Gesture::Snooze)) if names_a_time(text) => {
+            json!({ "kind": "act", "target": format!("palette-action-{}", Gesture::Snooze.palette_id()), "timed": true })
+        }
         Ok(Order::Do(gesture)) => json!({
             "kind": if gesture.changes_request() { "act" } else { "show" },
             "target": format!("palette-action-{}", gesture.palette_id()),
@@ -144,7 +148,7 @@ pub(crate) async fn understand(
     } else if matches!(order, Ok(Order::Tell(_))) && state.ai_told.is_some() && lit(&state, &principal).await {
         json!({ "kind": "tell" })
     } else {
-        told(&state, &principal, order)
+        told(&state, &principal, order, &text)
     };
     no_store(Json(body).into_response())
 }
@@ -162,21 +166,21 @@ pub(crate) async fn read_by_model(
     }
     let Some(text) = phrase(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     if let Ok(order) = interpret(&text) {
-        return no_store(Json(told(&state, &principal, Ok(order))).into_response());
+        return no_store(Json(told(&state, &principal, Ok(order), &text)).into_response());
     }
     let Some(read) = reader(&state, &principal, &text).await else {
         return no_store(Json(json!({ "kind": "unknown" })).into_response());
     };
     let menu = menu(&text);
     let lines = menu.iter().map(|(_, line)| *line).collect();
-    let body = match read(lines, text, state.clock.now()).await {
+    let body = match read(lines, text.clone(), state.clock.now()).await {
         Ok(chosen) => {
             let order = chosen.and_then(|at| menu.into_iter().nth(at)).map(|(order, _)| order);
             let name = match &order {
                 Some(Order::Open(page)) => state.i18n.negotiate(&headers).msg(title(*page)),
                 _ => String::new(),
             };
-            let mut body = told(&state, &principal, order.ok_or(NotUnderstood));
+            let mut body = told(&state, &principal, order.ok_or(NotUnderstood), &text);
             if let Some(map) = body.as_object_mut() {
                 map.insert("guess".into(), Value::Bool(true));
                 map.insert("name".into(), Value::String(name));

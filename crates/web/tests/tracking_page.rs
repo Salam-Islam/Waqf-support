@@ -422,8 +422,9 @@ async fn ac_p3_t6_tracking_page_says_where_the_request_stands() -> R {
     let answered = site.get(LINK, "fr").await?.html;
     assert!(answered.contains("<p class=\"etape\">Nous vous avons répondu.</p>"), "{answered}");
     assert!(answered.contains(">Répondre à l&#39;équipe</label>"), "{answered}");
-    // L'adresse garde « ?sent » : rechargée plus tard, elle dit quand même que nous avons répondu.
-    assert!(site.get(&format!("{LINK}?sent"), "fr").await?.html.contains("Nous vous avons répondu."));
+    // L'adresse garde « ?sent » : rechargée plus tard, elle dit que nous avons répondu, plus que le message est arrivé (P1-T22za).
+    let later = site.get(&format!("{LINK}?sent"), "fr").await?.html;
+    assert!(later.contains("Nous vous avons répondu.") && !later.contains("bien arrivé"), "{later}");
     // L'heure de Londres ne s'affiche pas à quelqu'un qui vit ailleurs : le jour seul, l'heure au survol.
     assert!(!answered.contains("UTC<") && answered.contains("title=\"04:"), "{answered}");
     // Résolue sans réponse de notre part : ne plus promettre une réponse, et laisser écrire.
@@ -431,5 +432,10 @@ async fn ac_p3_t6_tracking_page_says_where_the_request_stands() -> R {
     let resolved = site.get(LINK, "fr").await?.html;
     assert!(resolved.contains("<p class=\"etape\">Pour nous, c&#39;est réglé."), "{resolved}");
     assert!(resolved.contains("<textarea") && !resolved.contains("Nous vous avons répondu"), "{resolved}");
+    for status in ["resolved", "closed"] {
+        sqlx::query("UPDATE conversations SET status = $1::conv_status, status_by_kind = CASE $1 WHEN 'resolved' THEN 'system' END").bind(status).execute(&pool).await?;
+        let later = site.get(&format!("{LINK}?sent"), "fr").await?.html;
+        assert!(later.contains("class=\"etape\"") && !later.contains("bien arrivé"), "{status} : {later}");
+    }
     Ok(())
 }

@@ -121,11 +121,18 @@ async fn list(state: &AppState, lang: &str, collection: Option<&str>) -> Result<
     let (now, only) = (state.clock.now(), collection.clone());
     let found = state.help.read(&state.pool, move |conn| {
         Box::pin(async move {
-            let shelves = shelf::list(conn, locale, only.as_ref(), now).await.map_err(|e| e.to_string())?;
+            let mut shelves = shelf::list(conn, locale, only.as_ref(), now).await.map_err(|e| e.to_string())?;
             let served = match only {
                 None => served_or_none(conn, now).await,
                 Some(_) => Vec::new(),
             };
+            // Un bulletin seul ouvre aussi la page : elle mène aux langues qui ont des articles (P1-T22za). `list` ne les donne que s'il y en a ici.
+            if !served.is_empty() {
+                shelves.languages = shelf::languages(conn, now).await.map_err(|e| e.to_string())?;
+                if !shelves.languages.is_empty() {
+                    shelves.languages.insert(locale);
+                }
+            }
             Ok::<_, String>((shelves, served))
         })
     });

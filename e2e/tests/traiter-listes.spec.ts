@@ -148,6 +148,7 @@ test("ac_p5_t16_entries_handled_by_keyboard_e2e", async ({ page }) => {
   await page.getByRole("button", { name: "Supprimer pour de bon" }).click();
   await expect(page.locator(`#entree-${id("11")}`)).toBeVisible();
   await expect(page.locator(`#entree-${id("13")}`)).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Entrée supprimée." })).toBeFocused();
   // Les refus voulus plus haut, et rien d'autre.
   expect(problems.filter((said) => !said.startsWith("info:"))).toEqual(Array(2).fill("error: Failed to load resource: the server responded with a status of 409 (Conflict)"));
 });

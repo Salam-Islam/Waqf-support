@@ -133,6 +133,8 @@ struct ListsPage<'a> {
     /// La page qui exporte cette recherche ; `None` : rien à exporter.
     export: Option<String>,
     manages: bool,
+    /// Une entrée vient d'être supprimée.
+    gone: bool,
     refused: Refused,
 }
 
@@ -199,7 +201,13 @@ pub(crate) fn go(address: &str) -> Response {
     no_store([("HX-Redirect", address)].into_response())
 }
 
-async fn show(state: &AppState, headers: &HeaderMap, team: &Team, filter: Filter, refused: Refused) -> Response {
+async fn show(
+    state: &AppState,
+    headers: &HeaderMap,
+    team: &Team,
+    filter: Filter,
+    (gone, refused): (bool, Refused),
+) -> Response {
     let read = async {
         let mut conn = state.pool.acquire().await?;
         let lists = bot_lists::lists(&mut conn).await?;
@@ -237,6 +245,7 @@ async fn show(state: &AppState, headers: &HeaderMap, team: &Team, filter: Filter
             older: last.map(|place| filter.address(here, Some(place))),
             manages: team.edit.is_some(),
             typed: filter.typed,
+            gone,
             refused,
             tr,
             nav,
@@ -253,7 +262,8 @@ pub(crate) async fn page(
     RawQuery(query): RawQuery,
 ) -> Response {
     let Some(filter) = Filter::read(query.as_deref()) else { return StatusCode::NOT_FOUND.into_response() };
-    show(&state, &headers, &team, filter, Refused::default()).await
+    let gone = parameter(query.as_deref(), "gone").is_some();
+    show(&state, &headers, &team, filter, (gone, Refused::default())).await
 }
 
 /// Ce que l'export contiendra, et la clé d'accès à donner : le fichier porte les adresses des visiteurs.
@@ -361,7 +371,7 @@ async fn refuse(
     // La page d'où part le geste, avec sa recherche.
     let current = headers.get("HX-Current-URL").and_then(|value| value.to_str().ok());
     let query = current.and_then(|address| address.split_once('?')).map(|(_, query)| query);
-    let mut page = show(state, headers, team, Filter::read(query).unwrap_or_default(), refused).await;
+    let mut page = show(state, headers, team, Filter::read(query).unwrap_or_default(), (false, refused)).await;
     if page.status().is_success() {
         *page.status_mut() = status;
     }

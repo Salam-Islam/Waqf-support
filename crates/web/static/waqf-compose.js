@@ -186,6 +186,7 @@
     if (!form || !ctx.response || ctx.response.status >= 300) return;
     forget();
     closed = true;
+    document.documentElement.dataset.closed = ""; // `waqf-palette.js` n'écrit plus non plus
     tabs?.postMessage("logout");
   });
   // Ce que l'onglet sait du brouillon du serveur (audit du 22 déc. 2026) : `at`, l'instant du dernier enregistrement
@@ -399,6 +400,8 @@
       area.focus();
       area.setSelectionRange(area.value.length, area.value.length);
     }
+    // `waqf-palette.js` y remet la mention d'un texte de l'IA pas encore relu.
+    document.dispatchEvent(new Event("waqf:restored"));
   };
   // Brouillon enregistré sur le serveur (P1-T12f2, F-COLLAB-5) : toutes les 5 s, le texte du champ part s'il a changé
   // depuis le dernier enregistrement accepté, jamais pendant l'envoi de la réponse ; aussi quand l'onglet est quitté.

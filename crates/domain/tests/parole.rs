@@ -3,7 +3,7 @@
 use domain::ConversationNumber;
 use domain::inbox::InboxView;
 use domain::limits::{PAROLE_MAX_CHARS, PAROLE_MAX_WORDS, PAROLE_NAME_MAX_WORDS};
-use domain::parole::{Gesture, NotUnderstood, Order, Page, fold, interpret, table_phrases};
+use domain::parole::{Gesture, NotUnderstood, Order, Page, fold, interpret, names_a_time, table_phrases};
 
 fn go(view: InboxView) -> Order {
     Order::Go(view)
@@ -425,5 +425,30 @@ fn ac_p1_t25_courtesy_is_not_a_negation() {
         "لم يتم الإصلاح. لا تتردد في مراسلتنا.",
     ] {
         assert!(domain::parole::denies(denied), "{denied}");
+    }
+}
+
+/// P1-T22za : « mets en pause demain » n'obtient que la durée habituelle ; la barre doit pouvoir dire que le moment est laissé de côté.
+#[test]
+fn ac_p1_t22_pause_with_a_time_is_known() {
+    for timed in [
+        "mets en pause demain",
+        "Pause jusqu'à LUNDI",
+        "reporte à la semaine prochaine",
+        "pause deux heures",
+        "snooze until tomorrow",
+        "reporte au week-end",
+        "reporte au weekend",
+        "reporte à février",
+        "snooze until today",
+        "أجّل غدًا",
+        "أجّل إلى الغد",
+        "أجل إلى الأسبوع القادم",
+    ] {
+        assert_eq!(interpret(timed), Ok(act(Gesture::Snooze)), "{timed}");
+        assert!(names_a_time(timed), "{timed}");
+    }
+    for plain in ["mets la demande en pause", "plus tard", "snooze", "أجل", ""] {
+        assert!(!names_a_time(plain), "{plain}");
     }
 }
