@@ -332,8 +332,8 @@ async fn ac_p6_t11_service_only_for_the_owner() -> R {
     Ok(())
 }
 
-/// Aucun chemin n'allume le service pour une fonction (ADR 0031 §4) : enregistré, testé et déclaré, les propositions gardent
-/// le modèle du serveur, et sans lui rien ne s'allume. Le refus d'un message vers un tiers est dans `ai::llm` (`allowed`).
+/// Enregistrer, tester et déclarer un service n'allume rien (ADR 0031 §4) : les propositions gardent le modèle du serveur, et sans
+/// lui rien ne s'allume. Le choix du service est dans `ai_settings` ; le refus d'un message vers un tiers, dans `ai::llm` (`allowed`).
 #[tokio::test]
 async fn ac_p6_t11_external_not_turned_on_before_its_conditions() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -344,7 +344,7 @@ async fn ac_p6_t11_external_not_turned_on_before_its_conditions() -> R {
     assert_eq!(save(&app, &pool, &owner, MISTRAL, "").await?.0, StatusCode::NO_CONTENT);
     assert!(post(&app, TEST, &owner, "").await?.2.contains("Test réussi le"));
     let (_, html) = get(&app, PAGE, &owner).await?;
-    assert!(html.contains("Aucun usage ne s’en sert encore") && html.contains("sans-modele"), "{html}");
+    assert!(html.contains("sans-modele"), "{html}");
     let on = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=40&ai_fresh_days=";
     assert_eq!(get(&app, on, &owner).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     key(&pool).await?;

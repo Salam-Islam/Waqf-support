@@ -25,6 +25,13 @@ impl AiUse {
         }
     }
 
+    /// Traduire et résumer lisent le message : ils restent chez nous (ADR 0026). Proposer une réponse se partage : le modèle du serveur
+    /// lit la demande, le service n'a qu'une fiche.
+    #[must_use]
+    pub const fn accepts(self, model: UseModel) -> bool {
+        matches!((self, model), (Self::Drafts, _) | (_, UseModel::Off | UseModel::Server))
+    }
+
     /// Son nom de réglage : champ du formulaire, libellé et journal.
     #[must_use]
     pub const fn setting(self) -> &'static str {
@@ -44,16 +51,19 @@ pub enum UseModel {
     /// Le modèle du serveur.
     #[default]
     Server,
+    /// Le service extérieur enregistré, sous les conditions de l'ADR 0031 §4 ([`crate::ai_service::Missing`]).
+    Service,
 }
 
 impl UseModel {
-    pub const ALL: [Self; 2] = [Self::Off, Self::Server];
+    pub const ALL: [Self; 3] = [Self::Off, Self::Server, Self::Service];
 
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Server => "server",
+            Self::Service => "service",
         }
     }
 
@@ -68,6 +78,7 @@ impl UseModel {
         match self {
             Self::Off => 0,
             Self::Server => 1,
+            Self::Service => 2,
         }
     }
 
@@ -99,8 +110,10 @@ impl AiUses {
         }
     }
 
+    /// Un choix que cette fonction n'accepte pas laisse le modèle du serveur.
     #[must_use]
     pub const fn with(mut self, of: AiUse, model: UseModel) -> Self {
+        let model = if of.accepts(model) { model } else { UseModel::Server };
         match of {
             AiUse::Drafts => self.drafts = model,
             AiUse::Translate => self.translate = model,
@@ -110,12 +123,15 @@ impl AiUses {
     }
 
     /// Relit la base, une ligne `fonction:choix` chacune. Une fonction inconnue est passée : elle vient d'une version plus
-    /// récente, avant un retour arrière. Un choix inconnu, pour la même raison, éteint sa fonction : jamais lu comme « allumée ».
+    /// récente, avant un retour arrière. Un choix inconnu ou refusé, pour la même raison, éteint sa fonction : jamais lu comme « allumée ».
     pub fn parse(lines: &[String]) -> Result<Self, UsesError> {
         lines.iter().try_fold(Self::default(), |uses, line| {
             let (code, model) = line.split_once(':').ok_or(UsesError)?;
             match AiUse::ALL.into_iter().find(|of| of.code() == code) {
-                Some(of) => Ok(uses.with(of, UseModel::parse(model).unwrap_or(UseModel::Off))),
+                Some(of) => {
+                    Ok(uses
+                        .with(of, UseModel::parse(model).filter(|model| of.accepts(*model)).unwrap_or(UseModel::Off)))
+                }
                 None => Ok(uses),
             }
         })

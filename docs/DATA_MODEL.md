@@ -1267,11 +1267,12 @@ CREATE TABLE tracking_tokens (
 --           chaque enregistrement), address, model, clé d'API chiffrée (key_version, key_nonce, key_sealed : AES-256-GCM, sous-clé HKDF
 --           d'`ip_hash_key`, liée à id et address), key_saved_at, tested_at (essai réussi avec ces réglages exacts), tries, tries_since
 --           (10 essais par quart d'heure), contract_at, contract_by, register_at, register_by. Changer d'adresse remet tout à zéro.
---           Hors de l'export complet ; app_rw ne modifie ni id ni address ; app_ro : aucun droit. Ne dit pas qui s'en sert : rien ne l'allume encore.
+--           Hors de l'export complet ; app_rw ne modifie ni id ni address ; app_ro : aucun droit. Qui s'en sert : `service_settings.ai_uses` (P6-T12b), remis au modèle du serveur quand l'adresse change ou que le service est oublié.
 -- ai_sandbox : (migration 0201, P6-T7, `store::ai_sandbox`) un essai de l'IA sur une question inventée, demandé par un administrateur ; aussi sa
 --           file d'attente. id, requested_by → agents, requested_at, lang, question, puis comme `ai_runs` (started_at, finished_at, calls,
 --           input_used, output_used, comptés dans le même budget du jour, model, rules_version, proposal ou reason, question_cut), et le
---           chemin : masked (question lue par le modèle), failed_check (1 à 12, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON).
+--           chemin : masked (question lue par le modèle), failed_check (1 à 12, AI §4), raw (réponse refusée), body, cards (fiches lues, JSON),
+--           sent (migration 0215 : le dernier texte parti vers le service extérieur ; nul, rien n'est parti, sauf arrêt brutal de l'application pendant l'essai).
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- ai_texts : (migration 0205, P6-T3, `store::ai_texts`) un texte que l'IA écrit pour un agent, et sa file d'attente. id, kind (message : traduction d'un

@@ -441,8 +441,6 @@ struct ConversationPage<'a> {
     reply_owner: String,
     /// Brouillon de l'IA (P6-T5b2c) ; `None` tant qu'elle est éteinte : rien n'en paraît.
     ai: Option<crate::ai_draft::Panel>,
-    /// Où tourne le modèle : l'aide du bouton le dit.
-    ai_place: &'a crate::AiPlace,
     /// Brouillon enregistré de cet agent (P1-T12f2), avec son instant et la version de la demande qu'il connaissait.
     draft: Option<store::drafts::Draft>,
     /// Fichiers joints à sa réponse (P1-T7d1), dans l'ordre d'ajout.
@@ -1115,7 +1113,6 @@ pub(crate) async fn page(
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
             ai: ai.filter(|_| reply_closed.is_none()),
-            ai_place: crate::admin_ai::place_of(&state),
             draft,
             reply_files,
             reply_files_more,

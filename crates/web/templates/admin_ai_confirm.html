@@ -19,7 +19,7 @@
 </table>
 </div>
 {%- for note in notes %}
-<p>{% if *note == "ai-note-on" || *note == "ai-note-other-policy-on" %}{{ place.say(tr, note) }}{% else %}{{ tr.msg(note) }}{% endif %}</p>
+<p>{% if *note == "ai-note-on" || *note == "ai-note-other-policy-on" %}{{ place.say(tr, note) }}{% else if *note == "ai-note-outside" %}{{ place.say(tr, "ai-note") }}{% else %}{{ tr.msg(note) }}{% endif %}</p>
 {%- endfor %}
 {% include "reauth_form.html" %}
 <form id="settings-ai" data-after-reauth hidden data-error='{{ tr.msg("ai-error") }}' data-conflict='{{ tr.msg("settings-conflict") }}'>

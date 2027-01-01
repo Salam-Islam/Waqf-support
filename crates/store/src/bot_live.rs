@@ -350,7 +350,7 @@ async fn change(
 
 /// Alerte à chaque administrateur actif, sans texte : seulement le modèle. La clé reprend le numéro de la ligne d'audit
 /// du geste, unique.
-pub(crate) async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -> Result<(), BotStoreError> {
+pub(crate) async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', $1 || ':' || $2 || ':' || id, jsonb_build_object('template', $1, 'agent_id', id::text)
