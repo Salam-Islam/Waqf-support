@@ -386,10 +386,9 @@ impl<C: LlmClient + Sync> Drafter<C> {
         });
         let question_cut = question.cut_short();
         let choice = draft::choose(&client, ledger, now, &material, question).await?;
-        // Sans fiche choisie, il n'y aura pas de réponse : inutile de décrire la demande.
         let form = match service {
-            Some(_) if !choice.ids().is_empty() => self.form(&client, ledger, now, &material, &choice).await?,
-            _ => None,
+            Some(_) => self.form(&client, ledger, now, &material, &choice).await?,
+            None => None,
         };
         // Lues après : un texte retiré pendant ce temps ne sert plus.
         let cards = self.cards(choice.ids().to_vec(), lang, now, since).await?;
