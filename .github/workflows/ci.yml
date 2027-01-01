@@ -25,6 +25,12 @@ jobs:
     # 40 min (P2-T22n) : à 30, un passage sain était coupé quand un runner lent devait aussi réinstaller les outils (8 min), deux
     # fois le 31 déc. 2026. Un test bloqué est arrêté bien avant, par nextest (5 min).
     timeout-minutes: 40
+    # Deux runners se partagent les tests (P2-T22o) : chaque test tourne dans une part et une seule (`just test k/n`). Le reste est
+    # court et tourne dans les deux, sauf clippy, dans la première seulement.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     env:
       # Pas de compilation incrémentale en CI : ses fichiers grossissent le cache sans accélérer un build neuf.
       CARGO_INCREMENTAL: 0
@@ -76,19 +82,21 @@ jobs:
       # Chaque SHA d'action est le commit de sa version dans le dépôt officiel (pas un commit de fork).
       - run: just actions-origin
       - run: just fmt-check
-      - run: just clippy
+      - if: matrix.part == 1
+        run: just clippy
       # Base jetable sans fsync (`just db-fast`) : chaque test crée sa base et rejoue les migrations, d'abord limité par le disque.
       # La traçabilité (`ac_p0_t1_traceability_complete`) fait partie de `just test` : plus d'étape à part qui la relançait.
       - run: just db-fast
-      - run: just test
+      - run: just test ${{ matrix.part }}/${{ strategy.job-total }}
       - run: just deny
       - run: just sqlx-check
+      # La première part seule : son `target` contient aussi les dépendances vues par clippy.
       - name: Ne garder que les dépendances (main)
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
           cargo clean --workspace
           rm -rf target/tests target/tmp # essais qui compilent eux-mêmes (trybuild, sondes clippy)
-      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -288,6 +296,11 @@ jobs:
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Deux runners, chacun avec ses bases et ses serveurs (P2-T22o) : partage dans e2e/playwright.config.ts.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,7 +328,9 @@ jobs:
           npx playwright install --with-deps chromium
       - run: npx playwright test --trace off
         working-directory: e2e
-      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        env:
+          WAQF_E2E_PART: ${{ matrix.part }}
+      - if: github.ref == 'refs/heads/main' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
