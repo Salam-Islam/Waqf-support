@@ -99,13 +99,13 @@ tâche `prévu` est encore ouverte dans le PLAN.
 
 ## 5. Tests bout en bout indispensables (Playwright)
 1. Invitation → enrôlement passkey → connexion → déconnexion.
-2. Email entrant (via le Dovecot de test) → apparaît dans l'inbox → réponse → l'email reçu par le « client » est bien threadé → réponse du client → même conversation.
+2. Email entrant (via le Dovecot de test) → apparaît dans l'inbox → réponse → l'email reçu par le « client » est bien threadé → réponse du client → même conversation (`essentiels.spec.ts`, P2-T2f).
 3. Collision : deux navigateurs, deux agents, réponses simultanées → 1 envoi, 1 avertissement, brouillon conservé.
 4. Note interne avec mention → notification → jamais visible dans l'email ni sur la page de suivi.
 5. Widget en arabe (RTL) : recherche → bot → formulaire → lien de suivi → réponse de l'agent visible → réponse du client.
-6. Demande de changement d'administrateur : le sujet délicat mène à l'équipe ou à la réponse « procédure officielle » (F-SENSITIVE-3, BOT §4).
+6. Demande de changement d'administrateur : le sujet délicat mène à l'équipe ou à la réponse « procédure officielle » (F-SENSITIVE-3, BOT §4 ; `essentiels.spec.ts`).
 7. Effacement RGPD : plus aucune trace recherchable.
-8. Bulletin publié → visible dans le widget en moins de 60 s.
+8. Bulletin publié → visible dans le widget en moins de 60 s (`essentiels.spec.ts`).
 9. Éditeur du bot (P5-T7, P5-T12) : chaque geste de la table d'équivalence de BOT §16 au glisser-déposer réel, au clavier seul et par le menu ; contrôle d'accessibilité du canevas et de la vue Plan en arabe, en sombre et à 320 px.
 
 ## 6. CI (GitHub Actions) : ce qui tourne aujourd'hui

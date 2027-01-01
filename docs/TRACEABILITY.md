@@ -45,7 +45,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-MAIL-IN-5 | P1-T3 | `ac_p1_t3_windows_1256_decoded` |
 | AC-MAIL-IN-6 | P1-T1b, P1-T2 | `ac_p1_t1_junk_folder_ingested` (Dovecot) |
 | AC-MAIL-OUT-1 | P1-T9b | `ac_p1_t9b_mail_out_snapshots_fr_ar_en` |
-| AC-MAIL-OUT-2 | P1-T9b | `ac_p1_t9b_smtp_retry_sends_once` |
+| AC-MAIL-OUT-2 | P1-T9b, P2-T2f | `ac_p2_t2_email_and_answers_in_one_request_e2e`, `ac_p1_t9b_smtp_retry_sends_once` |
 | AC-MAIL-OUT-3 | P1-T10 | `prop_internal_note_never_emailed`, preuve K2 (`kani_note_never_emailed`), `ac_p1_t10_note_written_without_outbox` |
 | AC-MAIL-OUT-4 | P1-T22 (lot T22n) | `ac_p1_t22_reply_language_frozen_at_queue`, `ac_p1_t22_known_language_wins_over_the_setting`, `ac_p1_t22_preview_context_follows_the_setting`, `ac_p1_t22_preview_follows_the_set_language`, `ac_p1_t22_ack_of_an_unknown_language_follows_the_setting`, `ac_p1_t22_ack_written_in_the_set_language` |
 | AC-MAIL-OUT-5 | P1-T22 (lot T22r), P1-T22 (lot T22y), P2-T40 (lot a7) | `ac_p1_t22_failed_reply_says_why_and_what_next`, `ac_p1_t22_refused_reply_replaces_the_queued_message_e2e`, `ac_p1_t22_reader_page_still_follows_e2e`, `ac_p1_t22_refusal_reads_beside_the_reply_e2e` |
@@ -160,7 +160,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-HC-2 | P4-T2d | `ac_p4_t2d_lists_describe_themselves` ; `ac_p4_t2d_lighthouse_fr_ar` (à écrire) |
 | AC-HC-3 | P1-T22 (lot T22q), lot T22za | `ac_p1_t22_no_search_field_without_an_article`, `ac_p1_t22_bulletin_alone_leads_to_other_languages` |
 | AC-HC-4 | P1-T22 (lot T22r) | `ac_p1_t22_pending_translation_is_not_offered_for_publication` |
-| AC-BULLETIN-1 | P4-T4, P3-T5 | `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close`, `ac_p4_t4_visible_in_widget_within_60s` (centre d'aide), `ac_p3_t5_home_shows_active_bulletins` (cadre) |
+| AC-BULLETIN-1 | P4-T4, P3-T5, P2-T2f | `ac_p2_t2_bulletin_reaches_the_site_e2e`, `ac_p4_t4_expired_bulletin_hidden`, `ac_p4_t4_expired_bulletin_not_served`, `ac_p4_t4_state_machine`, `ac_p4_t4_fields_are_bounded`, `ac_p4_t4_screen_create_publish_close`, `ac_p4_t4_visible_in_widget_within_60s` (centre d'aide), `ac_p3_t5_home_shows_active_bulletins` (cadre) |
 | F-BULLETIN-1 (correction) | P4-T4 | `ac_p4_t4_bulletin_is_corrected`, `ac_p4_t4_screen_corrects_a_bulletin`, `ac_p4_t4_refused_correction_is_said`, `ac_p4_t4_state_machine`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
 | F-BULLETIN-1 (produits) | P4-T4 | `ac_p4_t4_products_are_stored_and_checked`, `ac_p4_t4_screen_chooses_products`, `ac_p4_t4_current_incidents_above_the_requests`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
 | AC-BULLETIN-2 | P4-T4 | `ac_p4_t4_current_incidents_above_the_requests`, `ac_p4_t4_public_step_makes_open_screens_reread`, `ac_p4_t4_gravest_is_served_beyond_the_list_limit`, `ac_p4_t4_incident_reaches_open_screens_e2e` |
