@@ -129,6 +129,8 @@ async fn ac_p1_t25_told_words_are_written_within_the_same_budget() -> R {
     // Écrire puis relire : deux appels. S'il n'en reste qu'un, rien n'est commencé.
     allow(&pool, true, 4).await?;
     assert_eq!(reader.write(&french, "la prière est à 13h30", now()?).await, Err(Unread::Refused));
+    sqlx::query("UPDATE service_settings SET ai_topics = ARRAY['Dons : reçu fiscal']").execute(&pool).await?;
+    assert_eq!(reader.write(&french, "son reçu fiscal est parti", now()?).await, Err(Unread::Refused));
     assert_eq!((reader.client.requests().len(), used(&pool).await?), (0, Usage::default()));
     assert_eq!(reader.write(&french, "c'est réparé", now()?).await, Ok(text.to_owned()));
     assert_eq!(used(&pool).await?, Usage { calls: 2, input_tokens: 1_400, output_tokens: 18 });
