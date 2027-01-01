@@ -29,14 +29,14 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Navigation (`.rail`) | « À moi », « Libres », « Mentions », « Toutes » ; les pages (réponses types, centre d'aide, équipe, chiffres) ; au pied, réglages, commandes, aide et profil | 88 px (`--rail`) |
+| Navigation (`.rail`) | « À moi », « Libres », « Mentions », « Toutes », « Réponses types » ; les autres pages (bot, centre d'aide, équipe, chiffres) sous « Plus » (P1-T26) ; au pied, réglages, commandes, aide et profil | 88 px (`--rail`) |
 | Liste (`.liste`) | Titre de la vue, recherche (`/`), « Trier et filtrer », onglets, demandes en retard s'il y en a, les demandes | 316 px (`--liste`), repliable |
 | Demande (`.flux`) | En-tête, conversation (`#fil`), champ (`.saisie`), l'un sous l'autre | le reste, texte de 740 px au plus (`--texte`) |
 | Panneau (`#fiche`) | Contact et ses demandes, puis classement (numéro, priorité, langue, étiquettes) | 304 px (`--panneau`), repliable |
 
 - La navigation est sur fond de nuit (`--nuit`), la liste sur ivoire (`--lettre`), la demande sur `--papier` ; un trait fin sépare le panneau.
-- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse non confirmée » sur fond rouge clair s'il y a
-  lieu, l'état (« Ouverte · urgente · à moi »), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
+- En-tête (P1-T22b) : l'objet en titre, sur toute la largeur. Dessous, le contact, « adresse non confirmée » sur fond safran (prudence, pas erreur) s'il y a
+  lieu, l'état, sans ce qui va de soi (« Ouverte », et « à moi » dans la vue « À moi », restent pour les lecteurs d'écran seulement), puis tous les gestes, nommés : « Me l'assigner » (demande libre seulement),
   « Passer à », « Mettre en pause », « … » (Autres actions), « Résoudre » à trait. Aucun geste n'est caché dans le panneau.
 - Menus (`details[data-menu]`) : « Passer à », « Mettre en pause » et « … » s'ouvrent sous leur bouton ; un choix par ligne, qui
   agit tout de suite. Échap ou un clic à côté ferme ; Échap et un choix refusé rendent le focus au bouton. Un seul menu
@@ -52,6 +52,12 @@ rester utilisable et ne jamais déborder sur un téléphone.
   point rouge et il est annoncé. Le destinataire reste écrit au-dessus de la réponse, en entier (une adresse longue a sa ligne).
   Trop haut pour la fenêtre, le bloc défile et la ligne d'envoi reste en bas. Outils à gauche (joindre, « Réponse
   type », mise en forme, aperçu), « Envoyer » à l'autre bout, seul bouton plein. L'annulation de 10 s est juste au-dessus du champ.
+- Montrer le nécessaire, replier le rare (P1-T26) : dans la liste, la demande ouverte a un fond, pas de cadre (le cadre est au focus).
+  « Fusionner », « Exporter » et « Effacer » sont sous « Gérer cette personne », et les pages rares sous « Plus » ; tout ce qui est
+  replié reste dans Ctrl K. Un choix du panneau (`select.calme`) se lit comme un texte et prend son cadre au survol et
+  au focus. Champ de réponse vide et sans curseur : mise en forme, aperçu et délai d'annulation s'effacent sans perdre leur place.
+- Ctrl Entrée (Cmd Entrée sur Mac) envoie la réponse ou range la note, par le même chemin que le bouton : même délai d'annulation,
+  mêmes confirmations. Entrée seule va à la ligne.
 - Panneau (P1-T22b) : ouvert d'office à partir de 85 rem (1360 px), il garde le dernier choix sur l'appareil (`localStorage`,
   clé `waqf.fiche`) ; plus étroit, il part fermé et passe par-dessus la page, Échap le ferme. `p`, `t` et la palette l'ouvrent.
 - Présence (P1-T11c) : juste au-dessus du champ, en 13 px, les collègues sur la même demande ; « Nour écrit une

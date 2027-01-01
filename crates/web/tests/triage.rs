@@ -181,7 +181,7 @@ async fn ac_p1_t11_assign_stale_version_conflict() -> R<()> {
     assert_eq!(row(&pool, n).await?, after, "rien n'est écrit sur une page périmée");
     // La page rechargée dit l'assigné courant, et ses formulaires portent la nouvelle version.
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains(" · <bdi>Bilal</bdi></span>"), "{html}");
+    assert!(html.contains("<bdi>Bilal</bdi></span></span>"), "{html}");
     let fresh = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "assign", &agent, form(&fresh, &second), true).await?.0, StatusCode::OK);
     assert_eq!(row(&pool, n).await?.2.as_deref(), Some(second.as_str()));
@@ -453,7 +453,7 @@ async fn ac_p1_t13c_agent_can_correct_language_audited() -> R<()> {
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let n = conversation(&pool).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains(r#"<select id="triage-language" name="value">"#), "{html}");
+    assert!(html.contains(r#"<select id="triage-language" name="value" class="calme">"#), "{html}");
     assert!(html.contains(r#"<option value="" disabled selected>Inconnue</option>"#), "{html}");
     let version = form_version(&app, n, &agent).await?;
     for bad in ["", "AR", "ar-MA", "fa", "xx", "ar%20"] {
@@ -974,12 +974,15 @@ async fn ac_p2_t29_agent_chooses_product_and_theme() -> R<()> {
     assert!(!html.contains("triage-product") && !html.contains("triage-theme"), "{html}");
     let (tv, gone) = (item("product", "tv", "Télé <b>").await?, item("product", "old", "Ancien").await?);
     let (_, html) = get(&app, &page, &agent).await?;
-    assert!(html.contains(r#"<select id="triage-product" name="value">"#) && !html.contains("triage-theme"), "{html}");
+    assert!(
+        html.contains(r#"<select id="triage-product" name="value" class="calme">"#) && !html.contains("triage-theme"),
+        "{html}"
+    );
     assert!(html.contains(r##"data-target="#triage-product""##) && !html.contains(r##"data-target="#triage-theme""##));
     assert!(html.contains(r#"<option value="none" selected>Non précisé</option>"#), "{html}");
     assert!(html.contains(&format!(r#"<option value="{tv}">Télé &#60;b&#62;</option>"#)), "{html}");
     // L'entrée d'attente n'existe que pour un choix sorti de la liste.
-    let waiting = "<select id=\"triage-product\" name=\"value\">\n<option value=\"\" disabled";
+    let waiting = "<select id=\"triage-product\" name=\"value\" class=\"calme\">\n<option value=\"\" disabled";
     assert!(!html.contains(waiting), "{html}");
     let sound = item("theme", "son", "Son").await?;
     sqlx::query("UPDATE catalogue_items SET retired = true WHERE slug = 'old'").execute(&pool).await?;

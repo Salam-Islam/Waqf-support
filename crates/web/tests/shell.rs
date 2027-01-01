@@ -198,7 +198,7 @@ async fn ac_p1_t21_row_signs_priority_and_ready() -> R<()> {
     let pri = "<span class=\"mark mark-priority\">";
     let pret = "<span class=\"mark mark-ready\">Mon brouillon</span>";
     let line = row(&html, "sujet-urgent")?;
-    assert!(line.contains(&format!("{pri}Priorité urgente</span>")) && !line.contains(pret), "{line}");
+    assert!(line.contains(&format!("{pri}Urgente</span>")) && !line.contains(pret), "{line}");
     let line = row(&html, "sujet-pret")?;
     assert!(line.contains(pret) && !line.contains("mark-priority"), "{line}");
     // Le brouillon d'un collègue n'est pas une réponse prête pour moi.
