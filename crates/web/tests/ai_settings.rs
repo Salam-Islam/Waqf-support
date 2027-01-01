@@ -472,6 +472,8 @@ async fn ac_p6_t12_each_use_has_its_own_choice() -> R {
     Ok(())
 }
 
+const ABROAD: &str = "hors de l’Union européenne";
+
 /// P6-T12b, ADR 0031 §4 : le service extérieur se choisit pour les réponses proposées seulement, quand rien ne manque ; sinon la page dit
 /// quoi, et le serveur refuse. Choisi, la confirmation, l'aide et la politique le nomment.
 #[tokio::test]
@@ -518,6 +520,13 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
             "au moins un thème",
         ),
         (
+            &app,
+            "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position, retired) VALUES
+               ('product', 'tv', 'Écran', 'شاشة', 'Screen', 1, false), ('theme', 'ancien', 'Ancien', 'قديم', 'Old', 2, true),
+               ('theme', 'other', 'Autre', 'آخر', 'Other', 3, false), ('theme', '4g', '4G', '4G', '4G', 4, false)",
+            "au moins un thème",
+        ),
+        (
             &without_relay,
             "INSERT INTO catalogue_items (kind, slug, label_fr, label_ar, label_en, position) VALUES
                ('theme', 'ecran', 'Écran', 'شاشة', 'Screen', 1)",
@@ -528,6 +537,7 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
         let html = get(app, PAGE, &owner).await?.1;
         assert!(html.contains(said) && html.contains(closed) && html.contains(r#"id="manque""#), "{said} : {html}");
         assert_eq!(html.matches("(service extérieur)").count(), 1, "les réponses proposées seulement : {html}");
+        assert!(!html.contains("l’IA ne propose aucune réponse"), "pas encore choisi : {html}");
         let (status, html) = get(app, ask, &owner).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
         assert!(html.contains("Ce service ne peut pas encore écrire"), "{html}");
@@ -538,11 +548,7 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     assert!(!html.contains(r#"id="manque""#) && !html.contains(r#"value="2" disabled"#), "{html}");
     let (status, html) = get(&app, ask, &owner).await?;
     assert_eq!(status, StatusCode::OK);
-    for said in [
-        "Mistral (UE) (service extérieur)",
-        "qu’une fiche à choix fermés, jamais le message",
-        "hors de l’Union européenne",
-    ] {
+    for said in ["Mistral (UE) (service extérieur)", "qu’une fiche à choix fermés, jamais le message", ABROAD] {
         assert!(html.contains(said), "{said} : {html}");
     }
     key(&pool).await?;
@@ -557,6 +563,9 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     assert_eq!(kept, ["drafts:service"]);
     let told = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'ai_service_changed'";
     assert_eq!(sqlx::query_scalar::<_, i64>(told).fetch_one(&pool).await?, 1, "les responsables sont prévenus");
+    // L'avertissement sur le lieu du service se lit au moment de le choisir, pas à chaque changement.
+    let html = get(&app, &ask.replace("day=100", "day=99"), &owner).await?.1;
+    assert!(html.contains(r#"<th scope="row">"#) && !html.contains(ABROAD), "{html}");
     // Une réponse demande trois appels : en dessous, il n'y en aurait jamais.
     let (status, html) = get(&app, &ask.replace("day=100", "day=2"), &owner).await?;
     assert!(status == StatusCode::UNPROCESSABLE_ENTITY && html.contains("au moins 3 appels par jour"), "{html}");
@@ -586,5 +595,8 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     key(&pool).await?;
     assert_eq!(send(&app, &owner, body(2, 1, 0), true).await?, StatusCode::NO_CONTENT);
     assert!(!get(&app, "/privacy/fr", "").await?.1.contains("Mistral"));
+    // L'IA déjà allumée, choisir de nouveau le service le redit.
+    sqlx::query("UPDATE ai_service SET tested_at = now()").execute(&pool).await?;
+    assert!(get(&app, ask, &owner).await?.1.contains(ABROAD));
     Ok(())
 }
