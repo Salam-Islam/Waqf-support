@@ -303,7 +303,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   confiance pour l'authentification) ; le journal le montre si le geste passe par l'écran, et l'email aux administrateurs aussi tant qu'une boîte reste en service pour l'envoyer.
   **Une boîte en service mais mal réglée retarde les alertes, sans les perdre** (audit du 31 déc. 2026, P2-T40a6). Les alertes de l'équipe, du compte et du bot partent toutes par la première boîte en service, jamais par une autre :
   - serveur injoignable ou mot de passe refusé : elles attendent en file jusqu'à la réparation (24 heures au plus sur une installation qui n'a encore envoyé aucune annonce) ;
-  - serveur qui accepte le mot de passe mais refuse l'expéditeur ou le message (erreur 5xx) : elles attendent de même (avec la même limite de 24 heures sur une installation neuve), un essai par heure, et `/tasksz` le dit (`envoi_bloque`) si le refus dure plus d'une heure. Une alerte n'est abandonnée que si elle est refusée cinq fois alors que d'autres emails partent de la boîte : adresse disparue, ou destinataire que le fournisseur n'autorise pas encore.
+  - serveur qui accepte le mot de passe mais refuse l'expéditeur ou le message (erreur 5xx) : elles attendent de même (avec la même limite de 24 heures sur une installation neuve), chacune un essai par heure (trois annonces en attente font trois refus par heure), et `/tasksz` le dit (`envoi_bloque`) si le refus dure plus d'une heure. Une alerte n'est abandonnée que si elle est refusée cinq fois alors que d'autres emails partent de la boîte : adresse disparue, ou destinataire que le fournisseur n'autorise pas encore.
 
   Restent perdues : les alertes que le serveur accepte puis jette, ou renvoie plus tard en non-remise.
 

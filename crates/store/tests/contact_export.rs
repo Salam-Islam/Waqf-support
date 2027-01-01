@@ -2,6 +2,8 @@
 //! (test inverse), le dossier écrit, les refus et l'audit. Sous le rôle de l'application (`app_rw`), données inventées
 //! (`testkit::erasure`).
 
+#![recursion_limit = "256"]
+
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -164,7 +166,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
     let numbers: Vec<i64> =
         sqlx::query_scalar("SELECT number FROM conversations ORDER BY contact_id").fetch_all(&pool).await?;
     testkit::bot::raw_asking(&pool).await?;
-    sqlx::query("UPDATE conversations SET bot_version = 1, bot_from = '1.4.0.b', product = 'tv', topic = 'son' WHERE number = $1")
+    sqlx::query("UPDATE conversations SET bot_version = 1, bot_from = '1.4.0.b', bot_path = '{1}', product = 'tv', topic = 'son' WHERE number = $1")
         .bind(numbers[0])
         .execute(&pool)
         .await?;
@@ -199,7 +201,7 @@ async fn ac_p2_t8b_export_holds_everything_about_the_contact() -> TestResult {
             }],
             "conversations": [{
                 "number": format!("WS-{}", numbers[0]), "subject": "nadia-sujet", "channel": "email", "status": "open",
-                "language": null, "product": "tv", "topic": "son", "attributes": {"ville": "nadia-ville"}, "bot_version": 1, "bot_from": "1.4.0.b",
+                "language": null, "product": "tv", "topic": "son", "attributes": {"ville": "nadia-ville"}, "bot_version": 1, "bot_from": "1.4.0.b", "bot_path": ["1"],
                 "bot_answers": [{"question": {"fr": "Votre <prénom> ?"}, "answer": "nadia-prenom", "verified": true}], "tags": ["horaires"], "created_at": "date",
                 "messages": [
                     {"from": "contact", "address": "nadia-perso@example.net", "at": "date", "language": null,

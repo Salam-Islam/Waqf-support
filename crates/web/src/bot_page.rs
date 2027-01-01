@@ -582,6 +582,7 @@ mod tests {
                 let form = form.then(|| Form {
                     contact: "aide@example.org",
                     privacy: "https://www.example.org/vie-privee?l=<fr>".to_owned(),
+                    hours: None,
                     products: Arc::default(),
                     again: String::new(),
                     leaving: "bot-leaving",

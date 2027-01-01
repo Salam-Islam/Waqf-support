@@ -27,6 +27,8 @@ pub(crate) struct Panel {
     pub(crate) said: &'static str,
     /// Le dernier brouillon écrit, gardé pendant qu'un autre se prépare.
     pub(crate) draft: Option<Draft>,
+    /// La traduction de sa réponse (P6-T3b), vers la langue de la demande.
+    pub(crate) reply: Option<crate::ai_text::Reply>,
 }
 
 pub(crate) struct Draft {
@@ -60,7 +62,11 @@ pub(crate) async fn panel(
         let Some(latest) = ai_runs::latest(conn, cap, conversation).await? else { return Ok(Some(Panel::default())) };
         let written = ai_runs::last_written(conn, cap, conversation).await?;
         let said = said(&latest.state);
-        Ok::<_, RepoError>(Some(Panel { said, draft: written.and_then(|written| shown(written, principal)) }))
+        Ok::<_, RepoError>(Some(Panel {
+            said,
+            draft: written.and_then(|written| shown(written, principal)),
+            reply: None,
+        }))
     };
     match read.await {
         Ok(panel) => panel,

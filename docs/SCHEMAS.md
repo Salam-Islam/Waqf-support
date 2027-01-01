@@ -250,7 +250,7 @@ Surveillance, en trois étages :
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
-- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes) : `/tasksz` rend `envoi_bloque`.
+- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé, serveur en panne depuis une vingtaine de minutes, ou trois destinataires refusés sans rien de parti depuis) : `/tasksz` rend `envoi_bloque`.
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
 - **Effacement** : `/tasksz` rend `effacement_en_panne` (dernier passage en échec) ou `efface_revenu` (message d'un contact en service venu d'un email effacé).
 
@@ -939,6 +939,8 @@ erDiagram
     int notice_keep_hours
     bigint zone_version
     text time_zone
+    bigint hours_version
+    text[] team_hours
     bigint languages_version
     text[] languages
     text default_language
@@ -1460,8 +1462,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), traduction d'une réponse et
-résumé par l'IA (P6-T3b, c), réponse de l'IA au public (P7).
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), résumé par l'IA (P6-T3c), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :
 

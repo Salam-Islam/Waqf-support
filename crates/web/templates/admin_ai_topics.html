@@ -35,4 +35,21 @@
 <p class="hint" id="aide-sujets">{{ tr.msg("ai-topics-hint") }}</p>
 <p><button class="button-neutral">{{ tr.msg("settings-save") }}</button></p>
 </form>
+{%- if !known.all().is_empty() %}
+<div class="tableau" role="region" aria-labelledby="sujets-titre" tabindex="0">
+<table class="tags" id="sujets-lus">
+<caption id="sujets-titre">{{ tr.msg("ai-topics-read") }}</caption>
+<thead><tr><th scope="col">{{ tr.msg("ai-topics-name") }}</th><th scope="col">{{ tr.msg("ai-topics-words") }}</th></tr></thead>
+<tbody>
+{%- for topic in known.all() %}
+<tr><th scope="row"><bdi>{{ topic.name() }}</bdi></th><td><ul>
+{%- for word in topic.words() %}
+<li><bdi>{{ word }}</bdi></li>
+{%- endfor %}
+</ul></td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endif %}
 {% endblock %}

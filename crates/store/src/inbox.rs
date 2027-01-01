@@ -367,8 +367,9 @@ pub struct ConversationHead {
     pub product: Option<(String, String, String, String)>,
     /// Son thème (P2-T29b), de même.
     pub theme: Option<(String, String, String, String)>,
-    /// Parcours du bot déclaré par le visiteur (P5-T4c2) : version et dernier bloc, à lire par `bot_trail::read`.
-    pub bot: Option<(i64, String)>,
+    /// Parcours du bot déclaré par le visiteur (P5-T4c2) : version, dernier bloc et sorties prises, à lire par
+    /// `bot_trail::read`.
+    pub bot: Option<(i64, String, Vec<String>)>,
     /// Une réponse au bot au moins n'a pas pu être lue (P5-T15d) ; les autres : `bot_trail::answers`.
     pub bot_answers_lost: bool,
     /// Arrivée de la demande (P1-T22g), UTC, `AAAA-MM-JJ HH:MI`.
@@ -449,7 +450,7 @@ pub async fn conversation(
                     coalesce(p.label_ar, c.product), coalesce(p.label_en, c.product)) END AS product,
                 CASE WHEN c.topic IS NOT NULL THEN ROW(c.topic, coalesce(h.label_fr, c.topic),
                     coalesce(h.label_ar, c.topic), coalesce(h.label_en, c.topic)) END AS theme,
-                CASE WHEN c.bot_version IS NOT NULL THEN ROW(c.bot_version, c.bot_from) END AS bot, c.bot_answers_lost,
+                CASE WHEN c.bot_version IS NOT NULL THEN ROW(c.bot_version, c.bot_from, c.bot_path) END AS bot, c.bot_answers_lost,
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS received_at,
                 to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
                 coalesce(b.send_mode = 'parallel', false) AS parallel,

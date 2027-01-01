@@ -1008,12 +1008,16 @@ pub const AI_TOPIC_NAME_MAX_CHARS: usize = 60;
 pub const AI_TOPIC_WORD_MAX_CHARS: usize = 40;
 /// Un mot plus court se trouverait dans presque toutes les demandes.
 pub const AI_TOPIC_WORD_MIN_LETTERS: usize = 3;
+/// Gardes de l'IA : au-delà, aucune fin arabe n'est cherchée. Le plus long mot d'un sujet, en lettres de deux octets, et ses particules.
+pub const AI_GUARD_WORD_MAX_BYTES: usize = 2 * AI_TOPIC_WORD_MAX_CHARS + 20;
 /// La liste entière, telle que tapée.
 pub const AI_TOPICS_FORM_MAX_BYTES: usize = 256 * KIB;
 /// IA : une traduction a au plus `AI_TRANSLATION_GROWTH` fois les caractères de l'original, plus `AI_TRANSLATION_SPARE_CHARS` : au-delà,
 /// le modèle a ajouté du texte (P6-T3).
 pub const AI_TRANSLATION_GROWTH: usize = 3;
 pub const AI_TRANSLATION_SPARE_CHARS: usize = 100;
+/// Et la traduction d'une réponse en a au moins un sur `AI_TRANSLATION_SHRINK` (le chinois en demande bien moins que le français).
+pub const AI_TRANSLATION_SHRINK: usize = 6;
 /// IA : réponses comparées à une question, et fiches lues pour le sommaire, au plus, les plus récemment vérifiées d'abord.
 pub const AI_SOURCES_SCANNED_MAX: usize = 500;
 /// IA (ADR 0025) : article donné en une seule fiche jusqu'à cette taille, en caractères ; au-delà, une fiche par section.
@@ -1304,6 +1308,9 @@ pub const NOTICE_LATE_AFTER: Duration = Duration::from_hours(48);
 /// Annonce refusée définitivement (5xx) par le serveur d'envoi (P2-T40a6) : délai avant le nouvel essai. Le refus peut viser
 /// l'expéditeur, donc la boîte, et non la personne : l'annonce attend que la boîte soit corrigée.
 pub const NOTICE_REFUSED_RETRY: Duration = Duration::from_hours(1);
+/// Destinataires différents dont une boîte a vu refuser définitivement (5xx) la réponse ou l'accusé, sans que rien n'en parte
+/// depuis, avant que la surveillance la dise bloquée (P2-T40a7) : une ou deux adresses fausses ne prouvent rien.
+pub const REFUSED_RECIPIENTS_ALERT: u32 = 3;
 /// Résumé quotidien (P2-T12d) : demandes citées au plus par liste ; au-delà, l'email dit qu'il y en a d'autres.
 pub const DIGEST_LISTED_MAX: u16 = 50;
 /// … et avis réunis au plus dans un résumé ; le reste attend le suivant.

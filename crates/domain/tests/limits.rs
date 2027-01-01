@@ -553,7 +553,7 @@ fn ac_p2_t12_digest_leaves_before_its_notices_expire() {
     let longest = std::time::Duration::from_hours(25) + limits::QUIET_HOURS_MAX;
     assert!(longest + std::time::Duration::from_hours(4) <= limits::NOTICE_LATE_AFTER);
     assert_eq!(limits::NOTICE_LATE_AFTER.as_secs(), 172_800);
-    assert_eq!(limits::NOTICE_REFUSED_RETRY.as_secs(), 3_600);
+    assert_eq!((limits::NOTICE_REFUSED_RETRY.as_secs(), limits::REFUSED_RECIPIENTS_ALERT), (3_600, 3));
     assert_eq!((limits::DIGEST_LISTED_MAX, limits::DIGEST_NOTICES_MAX, limits::DIGEST_BATCH_MAX), (50, 1_000, 50));
 }
 
@@ -582,6 +582,7 @@ fn ac_p6_t10_topics_limits() {
     let (topics, words) = (limits::AI_TOPICS_MAX, limits::AI_TOPIC_WORDS_MAX);
     assert_eq!((topics, words, limits::AI_TOPIC_WORD_MIN_LETTERS), (20, 20, 3));
     assert_eq!((limits::AI_TOPIC_NAME_MAX_CHARS, limits::AI_TOPIC_WORD_MAX_CHARS), (60, 40));
+    assert_eq!(limits::AI_GUARD_WORD_MAX_BYTES, 100);
     let most = limits::AI_TOPIC_NAME_MAX_CHARS + 4 + words * (limits::AI_TOPIC_WORD_MAX_CHARS + 2);
     assert!(most * topics * 12 < limits::AI_TOPICS_FORM_MAX_BYTES);
 }
@@ -679,4 +680,5 @@ fn ac_p5_t3_exports_at_once_limit() {
 #[test]
 fn ac_p6_t3_translation_limits() {
     assert_eq!((limits::AI_TRANSLATION_GROWTH, limits::AI_TRANSLATION_SPARE_CHARS), (3, 100));
+    assert_eq!(limits::AI_TRANSLATION_SHRINK, 6);
 }

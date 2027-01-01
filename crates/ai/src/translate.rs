@@ -1,6 +1,7 @@
 //! Traduction d'un texte pour un agent (A1, P6-T3) : un appel, le texte masqué comme pour un brouillon, et une réponse vérifiée. Elle se
 //! montre « non relue », toujours à côté de l'original : c'est lui qui fait foi.
 
+use domain::ai_run::TextKind;
 use domain::language;
 use domain::search::normalize;
 use domain::{Locale, Timestamp, limits};
@@ -34,6 +35,8 @@ pub enum NoTranslation {
     Context(#[from] ContextError),
     #[error("modèle : {0}")]
     Model(#[from] LlmError),
+    #[error("réponse trop longue pour être traduite en entier")]
+    TooLong,
     #[error("traduction refusée : {0}")]
     Refused(#[from] Unfaithful),
 }
@@ -43,6 +46,8 @@ pub enum NoTranslation {
 pub enum Unfaithful {
     #[error("vide, ou bien plus longue que l'original")]
     Length,
+    #[error("ligne, lien ou grande partie du texte perdus")]
+    Shape,
     #[error("repère perdu, inventé ou abîmé")]
     Tag,
     #[error("adresse absente de l'original")]
@@ -67,17 +72,37 @@ pub async fn translate<C: LlmClient>(
     ledger: &Ledger,
     now: Timestamp,
     profile: &Profile,
-    (text, lang): (&str, Locale),
+    (kind, text, lang): (TextKind, &str, Locale),
     known: &[Known<'_>],
 ) -> Result<Translated, NoTranslation> {
     let question = Question::to_translate(profile, text, known)?;
+    if kind == TextKind::Reply && question.cut_short() {
+        return Err(NoTranslation::TooLong);
+    }
     let source = question.masked();
     let rules = format!("{RULES}\nLangue de la traduction : {lang}.");
     let request = ChatRequest::new(profile, &rules, source, profile.output_tokens(), Reasoning::Off)?;
     let reply = complete(client, ledger, now, request).await?.text;
-    let body = faithful(source, &reply, lang)?;
+    let mut body = faithful(source, &reply, lang)?;
+    if kind == TextKind::Reply {
+        whole(source.text(), reply.trim())?;
+        // Son propre texte, rendu à lui seul : un mot pris pour un secret ne doit pas partir au contact sous la forme d'un repère.
+        body = source.restore_all(reply.trim()).map_err(|_| Unfaithful::Tag)?;
+    }
     let numbers_differ = numbers(source, source.text()) != numbers(source, &reply);
     Ok(Translated { body, cut: question.cut_short(), numbers_differ })
+}
+
+/// Une réponse part sans que l'agent puisse la lire : rien de visible ne doit y manquer, ni ligne, ni lien nommé, ni l'essentiel du texte.
+fn whole(source: &str, reply: &str) -> Result<(), Unfaithful> {
+    let lines = |text: &str| text.lines().filter(|line| !line.trim().is_empty()).count();
+    let links = |text: &str| text.matches("](").count();
+    let (from, to) = (source.chars().count(), reply.chars().count());
+    let short = from > limits::AI_TRANSLATION_SPARE_CHARS && to * limits::AI_TRANSLATION_SHRINK < from;
+    if short || lines(reply) < lines(source) || links(reply) != links(source) {
+        return Err(Unfaithful::Shape);
+    }
+    Ok(())
 }
 
 /// La traduction, si elle tient ce qui se vérifie sans comprendre le texte.

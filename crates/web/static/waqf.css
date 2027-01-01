@@ -680,11 +680,12 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 /* Brouillon de l'IA (P6-T5b2c), au-dessus du champ : pointillé lapis, comme toute proposition ; rien tant que rien n'est demandé. */
 .ia { margin: 0 var(--u4); font-size: var(--t-13); } /* vide, reste dans l'arbre d'accessibilité : les zones `status` sont annoncées */
 .ia:has(details, .ia-etat:not(:empty)) { margin-block-start: var(--u2); }
-.ia p { margin: 0; }
+.traduction { margin-block-start: var(--u1); font-size: var(--t-13); } /* sous un message reçu (P6-T3) */
+:is(.ia, .traduction) p { margin: 0; }
 .ia-etat { color: var(--encre-2); }
 .ia-texte { padding: 0 var(--u3) var(--u1); border: 1px dashed var(--action); border-radius: var(--angle); }
 .ia-texte > summary { color: var(--action); font-weight: var(--gras-nom); cursor: pointer; }
-.ia .ia-prudence { margin-block-end: var(--u1); color: var(--prudence); }
+:is(.ia, .traduction) .ia-prudence { margin-block-end: var(--u1); color: var(--prudence); }
 .ia-lu { max-block-size: 30vh; margin: var(--u1) 0 var(--u2); overflow-y: auto; font-size: var(--t-15); line-height: 1.6; overflow-wrap: anywhere; }
 .ia-fiches { color: var(--encre-2); overflow-wrap: anywhere; }
 .essai-texte { overflow-wrap: anywhere; white-space: pre-line; }
@@ -1009,6 +1010,13 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .teintes { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u6); }
 .teintes span { display: inline-flex; align-items: center; gap: var(--u2); }
 .teintes svg { inline-size: var(--u6); block-size: var(--u6); border: 1px solid var(--trait); border-radius: var(--angle-signe); }
+/* Horaires de l'équipe (P2-T32c) : un jour par ligne, ses heures à la suite, dessous si la place manque. */
+.semaine { display: grid; gap: var(--u2); margin: var(--u3) 0 0; padding: 0; list-style: none; }
+.semaine li > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u1) var(--u4); }
+.semaine label { display: inline-flex; align-items: center; gap: var(--u2); margin: 0; }
+.semaine label:first-child { min-inline-size: 9rem; }
+.semaine input[type="time"] { inline-size: auto; margin: 0; }
+@media (max-width: 40rem) { .semaine label:first-child { flex-basis: 100%; } }
 .fonds { display: flex; flex-wrap: wrap; gap: var(--u4) var(--u6); margin: var(--u3) 0 0; padding: 0; list-style: none; }
 .fond { display: grid; place-content: center; margin-block-start: var(--u1); padding: var(--u4); min-inline-size: 10rem; min-block-size: 4.5rem; border: 1px solid var(--trait); border-radius: var(--angle); background: Canvas; }
 .fond.clair { color-scheme: light; }

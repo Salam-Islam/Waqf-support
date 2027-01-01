@@ -1105,11 +1105,11 @@ async fn ac_p5_t4_trail_kept_with_the_request() -> TestResult {
     assert_eq!(kept(1, from("1.4.0.b")).await?, known);
     assert_eq!(kept(2, from("1.9.0.w")).await?, None, "bloc inconnu");
     let mut conn = pool.acquire().await?;
-    let journey = bot_trail::read(&mut conn, 1, "1.4.0.b").await?.ok_or("illisible")?;
-    let shown: Vec<&str> = journey.labels.iter().filter_map(|l| l.get(&fr)).map(Label::as_str).collect();
+    let journey = bot_trail::read(&mut conn, 1, "1.4.0.b", &["1".to_owned()]).await?.ok_or("illisible")?;
+    let shown: Vec<&str> = journey.labels.iter().flatten().filter_map(|l| l.get(&fr)).map(Label::as_str).collect();
     assert_eq!((shown, journey.origin.code()), (vec!["Autre"], "1.4.0.b".to_owned()));
     assert_eq!(journey.last_read.map(|block| block.get()), Some(2), "le bloc Équipe ne dit rien (P5-T5d)");
-    assert_eq!(bot_trail::read(&mut conn, 1, "1.9.0.w").await?, None);
+    assert_eq!(bot_trail::read(&mut conn, 1, "1.9.0.w", &["w".to_owned()]).await?, None);
 
     // Une version suivante, à l'instant donné ; l'ancienne reste acceptée 24 h, bornes comprises dans un seul sens.
     replace_version(&admin, 0).await?;
@@ -1131,7 +1131,50 @@ async fn ac_p5_t4_trail_kept_with_the_request() -> TestResult {
         .execute(&admin)
         .await?;
     assert_eq!(kept(6, from("1.4.0.b")).await?, None, "caviardée");
-    assert_eq!(bot_trail::read(&mut conn, 1, "1.4.0.b").await?, None, "caviardée depuis");
+    assert_eq!(bot_trail::read(&mut conn, 1, "1.4.0.b", &["1".to_owned()]).await?, None, "caviardée depuis");
+    Ok(())
+}
+
+/// P1-T22w : les sorties prises sont gardées avec la demande quand elles expliquent l'arrivée au formulaire ; l'agent lit le chemin
+/// suivi, pas le plus court. Sinon rien n'est gardé, et le chemin est inconnu.
+#[tokio::test]
+async fn ac_p1_t22_followed_path_kept_not_the_shortest() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let fr = Locale::parse("fr")?;
+    let mark = testkit::bot::raw_running(&admin).await?;
+    let mut conn = pool.acquire().await?;
+    let long = vec!["Mon <compte>", "Fermer"];
+    for (n, code, path, kept, labels, read) in [
+        (1, "1.4.0.b", "0.1", vec!["0", "1"], Some(long), Some(3)),
+        (2, "1.4.0.b", "1", vec!["1"], Some(vec!["Autre"]), Some(2)),
+        (3, "1.3.0.d", "0.d", vec!["0", "d"], Some(vec!["Mon <compte>"]), Some(3)),
+        (4, "1.4.0.b", "0", vec![], None, None),
+        (5, "1.3.0.d", "<b>", vec![], None, Some(3)),
+    ] {
+        let id = created(create(&pool, &told(n, Some(format!("{mark}.{code}")), path, &[])?, &key(n)?, now()?).await?)?;
+        let row: (i64, String, Vec<String>) =
+            sqlx::query_as("SELECT bot_version, bot_from, bot_path FROM conversations WHERE id = $1::uuid")
+                .bind(id.to_string())
+                .fetch_one(&admin)
+                .await?;
+        assert_eq!(row, (1, code.to_owned(), kept.into_iter().map(str::to_owned).collect()), "{path}");
+        let journey = bot_trail::read(&mut conn, row.0, &row.1, &row.2).await?.ok_or("illisible")?;
+        let shown = journey
+            .labels
+            .as_ref()
+            .map(|labels| labels.iter().filter_map(|label| label.get(&fr)).map(Label::as_str).collect::<Vec<_>>());
+        assert_eq!((shown, journey.last_read.map(|block| block.get())), (labels, read), "{path}");
+    }
+    // Bot arrêté pendant la visite : rien du chemin n'est gardé.
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&admin).await?;
+    let id = created(create(&pool, &told(6, Some(format!("{mark}.1.4.0.b")), "0.1", &[])?, &key(6)?, now()?).await?)?;
+    let row: (Option<i64>, Vec<String>) =
+        sqlx::query_as("SELECT bot_version, bot_path FROM conversations WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .fetch_one(&admin)
+            .await?;
+    assert_eq!(row, (None, vec![]));
     Ok(())
 }
 

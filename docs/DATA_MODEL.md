@@ -489,7 +489,7 @@ CREATE TABLE conversations (
   product          text,                          -- code d'un produit de `catalogue_items` (P3-T3c2 : choisi dans le formulaire ; P2-T29b : par l'agent)
   topic            text,                          -- code d'un thème de `catalogue_items` (P2-T29b : choisi par l'agent)
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
-  bot_path         text[] NOT NULL DEFAULT '{}',   -- jamais écrit, remplacé par les deux suivantes ; à retirer une version plus tard
+  bot_path         text[] NOT NULL DEFAULT '{}',   -- P1-T22w : sorties prises dans le bot (`Tap::code`), si elles mènent à `bot_from` ; vide : aucune, ou chemin inconnu (demandes d'avant)
   bot_version      bigint REFERENCES bot_versions(number), -- 0141 : version du bot suivie avant d'écrire, déclarée par le visiteur
   bot_from         text,                          -- 0141 : dernier bloc, « parcours.bloc.appel.sorte » ; les deux ou aucune, jamais modifiées ; lue aussi par `bot_stats::handed` (P6-T8)
   bot_answers_lost boolean NOT NULL DEFAULT false, -- 0142 : une réponse au bot au moins n'a pas pu être lue ; écrite à la création seulement
@@ -821,6 +821,10 @@ CREATE TABLE service_settings (
   languages_version  bigint NOT NULL DEFAULT 0,
   languages          text[] NOT NULL DEFAULT '{fr,ar,en}',  -- parmi celles-là
   default_language   text NOT NULL DEFAULT 'fr',     -- une de `languages`, donc une au moins
+  -- Horaires de l'équipe (migration 0206, P2-T32c), avec leur propre version : du lundi au dimanche, « HH:MM-HH:MM » ou vide (pas
+  -- de réponse ce jour-là), la fin après le début ; à l'heure de `time_zone`. Au journal : le nom du réglage, sans les heures.
+  hours_version      bigint NOT NULL DEFAULT 0,
+  team_hours         text[] NOT NULL DEFAULT '{"","","","","","",""}',  -- sept éléments, toujours
   -- Première mise en route (migration 0178, P2-T42a, `store::first_setup`), sans version ni journal : étapes passées par le
   -- propriétaire (name, profile, languages, mailbox, form), et guide fermé (d'office si l'outil avait déjà des demandes).
   setup_passed       text[] NOT NULL DEFAULT '{}',
@@ -1264,10 +1268,10 @@ CREATE TABLE tracking_tokens (
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- ai_texts : (migration 0205, P6-T3, `store::ai_texts`) un texte que l'IA écrit pour un agent, et sa file d'attente. id, kind (message : traduction d'un
---           message reçu, seul écrit pour l'instant ; reply et summary : lots b et c), conversation_id, message_id, requested_by → agents,
---           requested_at, lang (langue demandée), source (la réponse à traduire, lot b), puis comme `ai_runs` (started_at, finished_at, calls,
+--           message reçu, vue de l'équipe ; reply : celle de sa réponse, vue de son auteur ; summary : lot c), conversation_id, message_id, requested_by → agents,
+--           requested_at, lang (langue demandée), source (la réponse à traduire), puis comme `ai_runs` (started_at, finished_at, calls,
 --           input_used, output_used, dans le même budget du jour, model, rules_version) ; à la fin body ou reason, source_cut, numbers_differ.
---           [DB] une seule demande pas finie par message, sorte et langue. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
+--           [DB] une seule demande pas finie par message, sorte et langue ; pour une réponse, par demande et auteur. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
 --           fini : un jour (`purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
