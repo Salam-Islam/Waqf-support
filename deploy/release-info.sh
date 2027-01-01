@@ -24,7 +24,7 @@ git cat-file -e "$OLD^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origi
 runs=$(gh api "repos/$REPO/commits/$commit/check-runs?per_page=100" --jq '.check_runs[] | [.name, .status, .conclusion // "-", .id] | @tsv')
 bad=$(awk -F'\t' '$2 != "completed" || ($3 != "success" && $3 != "skipped") { print $1 " : " $2 " " $3 }' <<<"$runs")
 [[ -z $bad ]] || die "CI de main pas verte sur $commit :"$'\n'"$bad"
-for name in check image publish; do
+for name in "check (1)" "check (2)" "e2e (1)" "e2e (2)" image publish; do
 	awk -F'\t' -v n="$name" '$1 == n && $3 == "success" { found = 1 } END { exit !found }' <<<"$runs" || die "contrôle « $name » absent ou sauté sur $commit"
 done
 job=$(awk -F'\t' '$1 == "publish" { print $4; exit }' <<<"$runs")
