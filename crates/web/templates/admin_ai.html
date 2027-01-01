@@ -62,6 +62,9 @@
 <p class="hint">{{ tr.msg("ai-use-bot") }} {{ tr.msg("ai-use-voice") }}</p>
 </fieldset>
 {%- endif %}
+{%- if let Some(least) = too_few %}
+<p id="trop-peu" class="a-regarder">{{ tr.with("ai-too-few-now", *least) }}</p>
+{%- endif %}
 <details id="limites" class="plus"{% if self.limits_wrong() %} open{% endif %}>
 <summary>{{ limits }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 {%- for f in inputs %}

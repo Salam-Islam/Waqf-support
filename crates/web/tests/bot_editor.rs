@@ -709,16 +709,25 @@ async fn ac_p5_t18_pending_page_tells_what_visitors_see() -> R {
     // Le bot d'exemple passe devant ; sans page publique, personne ne voit rien, même en ligne.
     let example = app_serving(&pool, web::BotSource::Example, Some(pool.clone()))?;
     let closed = app_with(&pool, None, web::BotSource::Live, Some(pool.clone()))?;
-    for (site, said) in [
-        (&example, "Le site montre le bot d’exemple aux visiteurs."),
-        (&closed, "La page publique est fermée : les visiteurs ne voient ni le bot ni le formulaire."),
+    let drawn = "Les visiteurs ne la voient pas encore";
+    for (site, said, stopped) in [
+        (
+            &example,
+            "Le site montre le bot d’exemple aux visiteurs.",
+            "Le bot est arrêté, et le site montre le bot d’exemple aux visiteurs.",
+        ),
+        (
+            &closed,
+            "La page publique est fermée : les visiteurs ne voient ni le bot ni le formulaire.",
+            "Le bot est arrêté, et la page publique est fermée.",
+        ),
     ] {
-        for state in ["running", "stopped"] {
+        for (state, line, other) in [("running", drawn, stopped), ("stopped", stopped, drawn)] {
             sqlx::query("UPDATE bot_live SET state = $1").bind(state).execute(&pool).await?;
             let (_, html) = get(site, "/bot", &cookie, "fr").await?;
             assert!(html.contains(said), "{state} : {html}");
             let (_, live) = get(site, "/bot?version=live", &cookie, "fr").await?;
-            assert!(live.contains("Les visiteurs ne la voient pas encore"), "{state} : {live}");
+            assert!(live.contains(line) && !live.contains(other), "{state} : {live}");
         }
     }
     let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;

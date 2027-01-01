@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use domain::bot::graph::risk::Shown;
 use domain::bot::graph::{
-    AnswerKind, Block, BlockId, BlockKind, Button, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange,
-    PathPrefix, compare,
+    AnswerKind, Block, BlockId, BlockKind, Channel, Filing, Flow, FlowId, FlowKind, Graph, GraphChange, PathPrefix,
+    became, compare,
 };
 use domain::bot::{Piece, Texts};
 use domain::{Locale, ResponseId};
@@ -183,49 +183,6 @@ fn identity(kind: &BlockKind) -> String {
         BlockKind::SubEnd { exit } => exit.to_string(),
         _ => String::new(),
     }
-}
-
-/// Le rang d'aujourd'hui de chaque bouton d'avant. Un bouton ajouté ou retiré décale les suivants sans les changer : ceux
-/// de même libellé se retrouvent d'abord (plus longue suite commune), les autres vont ensemble dans l'ordre. Un bouton
-/// retiré prend un rang qu'aucun autre n'a.
-fn became(old: &[Button], new: &[Button]) -> Vec<usize> {
-    if old.len() == new.len() {
-        return (0..old.len()).collect();
-    }
-    let same = |i: usize, j: usize| old.get(i).zip(new.get(j)).is_some_and(|(a, b)| a.label == b.label);
-    // `best[i][j]` : combien se retrouvent à partir de `i` et `j` ; rien au-delà des bords.
-    let mut best = vec![vec![0_usize; new.len()]; old.len()];
-    let at = |best: &[Vec<usize>], i: usize, j: usize| best.get(i).and_then(|row| row.get(j)).copied().unwrap_or(0);
-    for i in (0..old.len()).rev() {
-        for j in (0..new.len()).rev() {
-            let found =
-                if same(i, j) { at(&best, i + 1, j + 1) + 1 } else { at(&best, i + 1, j).max(at(&best, i, j + 1)) };
-            if let Some(cell) = best.get_mut(i).and_then(|row| row.get_mut(j)) {
-                *cell = found;
-            }
-        }
-    }
-    // Les retrouvés, dans l'ordre : un bouton d'avant est laissé de côté quand le passer ne fait perdre personne.
-    let (mut kept, mut next) = (Vec::new(), 0);
-    for i in 0..old.len() {
-        let needed = at(&best, i, next) > at(&best, i + 1, next);
-        if let Some(j) = (next..new.len()).find(|j| same(i, *j)).filter(|j| *j == next || needed) {
-            kept.push((i, j));
-            next = j + 1;
-        }
-    }
-    let mut out: Vec<usize> = (0..old.len()).map(|i| new.len() + i).collect();
-    let (mut from, mut into) = (0, 0);
-    // La fin des deux listes ferme le dernier écart, comme un bouton retrouvé.
-    for (i, j) in kept.into_iter().chain([(old.len(), new.len())]) {
-        for (was, is) in (from..i).zip(into..j).chain([(i, j)]) {
-            if let Some(rank) = out.get_mut(was) {
-                *rank = is;
-            }
-        }
-        (from, into) = (i + 1, j + 1);
-    }
-    out
 }
 
 /// Un côté de la comparaison.
@@ -517,7 +474,7 @@ mod tests {
     use store::bot_history::Content;
     use store::bot_review::ContentDigest;
 
-    use super::{Button, Change, became, changes};
+    use super::{Change, changes};
     use crate::bot_canvas::Names;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -581,48 +538,6 @@ mod tests {
         let (before, after) = (with("0193b5f0-0000-7000-8000-0000000000a2")?, with(KNOWN)?);
         let found = flat(&changes(Some(before.shown()), after.shown(), &names, &i18n.of_address("fr")));
         assert_eq!(found, ["Article « Créer un compte » / bot-log-changed / Contenu : Introuvable > Créer un compte"]);
-        Ok(())
-    }
-
-    /// Un bouton par lettre : où va chacun quand on en ajoute, retire, récrit ou déplace. Un rang au-delà de la nouvelle
-    /// liste veut dire « retiré ».
-    #[test]
-    fn ac_p5_t18_each_button_is_found_again() -> R {
-        let buttons = |letters: &str| -> R<Vec<Button>> {
-            // Un bloc d'une autre sorte n'a pas de bouton.
-            if letters.is_empty() {
-                return Ok(Vec::new());
-            }
-            let button = |letter: char| format!(r#"{{"label":{{"fr":"{letter}"}},"next":3}}"#);
-            let list = letters.chars().map(button).collect::<Vec<_>>().join(",");
-            let blocks = format!(
-                r#"{{"id":1,"type":"start","next":2}},{{"id":2,"type":"buttons","text":{{"fr":"Quoi ?"}},"buttons":[{list}]}},{{"id":3,"type":"team"}}"#
-            );
-            let graph = content(&flow(1, "Un", DEFAULT, &blocks), "")?.graph;
-            let block = graph.flows().iter().flat_map(|flow| &flow.blocks).find(|block| block.id.get() == 2);
-            Ok(block.ok_or("bloc")?.kind.buttons().to_vec())
-        };
-        for (old, new, wanted) in [
-            ("ab", "xy", vec![0, 1]),
-            ("ab", "xab", vec![1, 2]),
-            ("ab", "axb", vec![0, 2]),
-            ("ab", "", vec![0, 1]),
-            ("abc", "bc", vec![2, 0, 1]),
-            ("abc", "ac", vec![0, 3, 1]),
-            ("abc", "xy", vec![0, 1, 4]),
-            ("aqb", "azwb", vec![0, 1, 3]),
-            ("abcz", "acy", vec![0, 4, 1, 2]),
-            // Deux du même nom : le premier reste le premier.
-            ("aab", "ab", vec![0, 3, 1]),
-            // Déplacé : on garde ce qui en retrouve le plus.
-            ("ab", "bax", vec![3, 0]),
-            ("abc", "cxab", vec![2, 3, 6]),
-            ("ab", "baa", vec![3, 0]),
-            ("axb", "bayz", vec![4, 5, 0]),
-            ("aa", "bac", vec![0, 1]),
-        ] {
-            assert_eq!(became(&buttons(old)?, &buttons(new)?), wanted, "{old} > {new}");
-        }
         Ok(())
     }
 

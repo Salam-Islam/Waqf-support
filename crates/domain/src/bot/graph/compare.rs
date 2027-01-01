@@ -3,11 +3,13 @@
 //! confirmer, P5-T3b4b2) et aux changements à risque (V1, codes de l'alerte X48). Ordre fixe : chaque parcours du
 //! graphe d'arrivée dans l'ordre (ajout, ou rang, nom, sorte et déclencheur, ordre des blocs, puis ses blocs dans
 //! l'ordre : ajout, ou sorte, liens, texte du bloc puis de chaque bouton par langue ; puis ses blocs
-//! retirés), puis les parcours retirés. Les boutons se comparent rang par rang : retirer un bouton au milieu annonce
-//! aussi le libellé des suivants. Déplacer un parcours annonce chaque parcours dont le rang change.
+//! retirés), puis les parcours retirés. Les boutons se comparent rang par rang quand il y en a autant ; sinon
+//! chacun se retrouve ([`became`]), et un bouton retiré au milieu n'annonce que les suites du bloc. Déplacer un parcours annonce chaque parcours dont le rang change.
 //! Deux graphes égaux ne donnent rien, et deux graphes différents donnent au moins un écart.
 
-use super::{Block, BlockId, BlockKind, Flow, FlowId, Graph};
+use super::{Block, BlockId, BlockKind, Button, Flow, FlowId, Graph};
+use std::ops::Range;
+
 use crate::Locale;
 use crate::bot::Texts;
 
@@ -16,7 +18,7 @@ use crate::bot::Texts;
 pub enum TextOf {
     /// Texte d'un Message, d'un bloc Boutons ou d'un Lien, titre d'une Vidéo, description d'une Image, intitulé d'une Question, remerciement d'une Liste.
     Block,
-    /// Libellé du bouton de ce rang.
+    /// Libellé du bouton de ce rang dans le graphe de départ : lui ne bouge pas pendant que l'équipe modifie l'autre.
     Button(usize),
 }
 
@@ -110,8 +112,10 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
         }
         (BlockKind::Buttons { text: a, buttons: x }, BlockKind::Buttons { text: b, buttons: y }) => {
             out.extend(texts(a, b, id, TextOf::Block));
-            for (i, (p, q)) in x.iter().zip(y).enumerate() {
-                out.extend(texts(&p.label, &q.label, id, TextOf::Button(i)));
+            for (rank, (old, now)) in x.iter().zip(became(x, y)).enumerate() {
+                if let Some(new) = y.get(now) {
+                    out.extend(texts(&old.label, &new.label, id, TextOf::Button(rank)));
+                }
             }
         }
         // Sorte changée (déjà annoncée), ou sans texte.
@@ -133,6 +137,81 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
             _,
         ) => {}
     }
+}
+
+/// Le rang d'aujourd'hui de chaque bouton d'avant. Un bouton ajouté ou retiré décale les suivants sans les changer : ceux
+/// de même libellé se retrouvent d'abord ; entre deux retrouvés, ceux qui mènent au même bloc ; les autres vont ensemble
+/// dans l'ordre. Un bouton retiré prend un rang qu'aucun autre n'a.
+#[must_use]
+pub fn became(old: &[Button], new: &[Button]) -> Vec<usize> {
+    if old.len() == new.len() {
+        return (0..old.len()).collect();
+    }
+    let mut out: Vec<usize> = (0..old.len()).map(|i| new.len() + i).collect();
+    let mut set = |was: usize, is: usize| {
+        if let Some(rank) = out.get_mut(was) {
+            *rank = is;
+        }
+    };
+    let whole = (0..old.len(), 0..new.len());
+    let named = common(old, new, &whole, |a, b| a.label == b.label);
+    for &(i, j) in &named {
+        set(i, j);
+    }
+    for gap in gaps(&whole, &named) {
+        let led = common(old, new, &gap, |a, b| a.next == b.next);
+        for &(i, j) in &led {
+            set(i, j);
+        }
+        for (from, into) in gaps(&gap, &led) {
+            for (i, j) in from.zip(into) {
+                set(i, j);
+            }
+        }
+    }
+    out
+}
+
+/// Des rangs qui se suivent, d'un côté et de l'autre.
+type Span = (Range<usize>, Range<usize>);
+
+/// Ce qui reste de `span` avant, entre et après ces paires.
+fn gaps(span: &Span, pairs: &[(usize, usize)]) -> Vec<Span> {
+    let (mut from, mut into) = (span.0.start, span.1.start);
+    let mut out = Vec::new();
+    for (i, j) in pairs.iter().copied().chain([(span.0.end, span.1.end)]) {
+        out.push((from..i, into..j));
+        (from, into) = (i + 1, j + 1);
+    }
+    out
+}
+
+/// Les paires de la plus longue suite commune, dans l'ordre : un bouton d'avant est laissé de côté quand le passer ne fait
+/// perdre personne.
+fn common(old: &[Button], new: &[Button], span: &Span, same: fn(&Button, &Button) -> bool) -> Vec<(usize, usize)> {
+    let (rows, columns) = span.clone();
+    let same = |i: usize, j: usize| old.get(i).zip(new.get(j)).is_some_and(|(a, b)| same(a, b));
+    // `best[i][j]` : combien se retrouvent à partir de `i` et `j` ; rien au-delà des bords.
+    let mut best = vec![vec![0_usize; columns.end]; rows.end];
+    let at = |best: &[Vec<usize>], i: usize, j: usize| best.get(i).and_then(|row| row.get(j)).copied().unwrap_or(0);
+    for i in rows.clone().rev() {
+        for j in columns.clone().rev() {
+            let found =
+                if same(i, j) { at(&best, i + 1, j + 1) + 1 } else { at(&best, i + 1, j).max(at(&best, i, j + 1)) };
+            if let Some(cell) = best.get_mut(i).and_then(|row| row.get_mut(j)) {
+                *cell = found;
+            }
+        }
+    }
+    let (mut kept, mut next) = (Vec::new(), columns.start);
+    for i in rows {
+        let needed = at(&best, i, next) > at(&best, i + 1, next);
+        if let Some(j) = (next..columns.end).find(|j| same(i, *j)).filter(|j| *j == next || needed) {
+            kept.push((i, j));
+            next = j + 1;
+        }
+    }
+    kept
 }
 
 /// Rangs, dans `list`, des éléments présents des deux côtés.
