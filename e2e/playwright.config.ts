@@ -1,6 +1,6 @@
 // Playwright : Chromium sur chaque PR (TESTING.md §1). Le serveur est le vrai binaire `app`, en `app_rw` sur la base jetable
 // `waqf_e2e` (e2e/config.toml), recréée et migrée par e2e/prepare-db.sh juste avant son démarrage.
-import { defineConfig, devices } from "@playwright/test";
+import { type Project, defineConfig, devices } from "@playwright/test";
 
 // Clés de test uniquement (jamais utilisées ailleurs).
 const TEST_CSRF_KEY = "ab".repeat(32);
@@ -16,12 +16,32 @@ const desktop = {
   launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
 };
 
+// Deux runners en CI (P2-T22o) : WAQF_E2E_PART vaut 1 ou 2 ; sans elle, tout tourne, comme en local.
+// Dans « chromium », la part 2 prend les tests de `second`, la part 1 tous les autres : un test nouveau est donc toujours dans
+// l'une des deux. Les tests `ac_p0_` (premier compte, connexion) ouvrent la session des suivants : ils tournent dans les deux.
+// Un autre projet tourne dans la part 1 s'il est dans `firstPart`, sinon dans la part 2.
+const part = process.env.WAQF_E2E_PART ?? "";
+if (!["", "1", "2"].includes(part)) throw new Error(`WAQF_E2E_PART : 1 ou 2, reçu « ${part} »`);
+const second = /\bac_p(1_t[789]|[2-9]_)/;
+const firstPart = ["aide", "chiffres-ecran", "modifier"];
+const split = (projects: Project[]): Project[] => {
+  if (part === "") return projects;
+  const kept = projects.filter((p) => p.name === "chromium" || firstPart.includes(p.name ?? "") === (part === "1"));
+  const names = kept.map((p) => p.name);
+  return kept.map((p) => ({
+    ...p,
+    ...(p.name !== "chromium" ? {} : part === "1" ? { grepInvert: second } : { grep: [second, /\bac_p0_/] }),
+    // « modifier » n'attend « formulaire » que s'ils partagent la même base.
+    dependencies: p.dependencies?.filter((d) => names.includes(d)),
+  }));
+};
+
 export default defineConfig({
   testDir: "tests",
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
-  projects: [
+  projects: split([
     { name: "chromium", testIgnore: ["aide.spec.ts", "incidents.spec.ts", "issue-envoi.spec.ts", "classement.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts", "clavier.spec.ts", "composeur.spec.ts", "gestes-bot.spec.ts"], use: desktop },
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
     { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
@@ -33,7 +53,7 @@ export default defineConfig({
       workers: 1 },
     // Après « formulaire » : les mêmes changements en attente du bot, que l'on modifie ici.
     { name: "modifier", testMatch: ["modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "gestes-bot.spec.ts"], dependencies: ["formulaire"], use: { ...desktop, baseURL: "http://localhost:8081" }, workers: 1 },
-  ],
+  ]),
   webServer: [{
     command: "bash e2e/prepare-db.sh && cargo run --locked -q -p app -- e2e/config.toml",
     cwd: "..",

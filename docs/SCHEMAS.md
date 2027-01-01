@@ -1458,7 +1458,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ![Du code au serveur : contrôles de la CI sur la pull request, publication de l'image signée et page de la version, puis mise en service avec sauvegarde, test et retour arrière](schemas/livraison.svg)
 
-`scope` décide d'abord si `kani` (code de `domain` ou outillage changé, toujours sur main) et `mutants` (code Rust changé) réservent des runners ; `mutants` (test de mutation sur le code modifié) ne tourne que sur les PR ; `publish` attend `check`, `gitleaks`, `kani`, `e2e` et
+`check` et `e2e` tournent chacun sur deux runners qui se partagent les tests (P2-T22o). `scope` décide d'abord si `kani` (code de `domain` ou outillage changé, toujours sur main) et `mutants` (code Rust changé) réservent des runners ; `mutants` (test de mutation sur le code modifié) ne tourne que sur les PR ; `publish` attend `check`, `gitleaks`, `kani`, `e2e` et
 `image` ; `release` (P2-T51) attend `publish` et n'écrit la page GitHub d'une version que si le commit pose un nouveau numéro en tête de `docs/VERSIONS.md` (`deploy/version.sh`). Le retour arrière remet l'ancienne image, jamais l'ancien schéma : d'où la sauvegarde juste avant la migration.
 
 ## 12. Écart avec la cible, et tenue à jour
