@@ -74,6 +74,8 @@ test("ac_p1_t27_hours_said_in_days_e2e", async ({ page, context }, info) => {
     await expect(said).toHaveText(week);
     await sound(page);
     await page.screenshot({ path: info.outputPath(`delais-${language}.png`), fullPage: true });
+    // axe et la capture laissent des attributs `style=""`, que la politique de sécurité signale au remplacement suivant : page neuve.
+    await page.reload();
     const version = page.locator('main form:has(#auto_resolve_hours) input[name="version"]');
     const saved = await version.inputValue();
     await field.fill(before);
