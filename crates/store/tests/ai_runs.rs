@@ -395,6 +395,11 @@ async fn ac_p6_t5_run_wanted_until_turned_off_or_gone() -> R {
     assert!(!still().await?, "éteinte, comme au départ");
     set(true).await?;
     assert!(still().await?);
+    // P6-T12a : la fonction éteinte aussi, pas une autre.
+    for (off, wanted) in [("{drafts:off}", false), ("{translate:off,summary:off}", true)] {
+        sqlx::query("UPDATE service_settings SET ai_uses = $1::text[]").bind(off).execute(&b.pool).await?;
+        assert_eq!(still().await?, wanted, "{off}");
+    }
     b.done(job.id, Err(Reason::NotCovered), Usage::default(), 3).await?;
     assert!(!still().await?, "fini");
     sqlx::query("DELETE FROM ai_runs").execute(&b.pool).await?;

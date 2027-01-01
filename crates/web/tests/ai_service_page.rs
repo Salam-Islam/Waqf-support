@@ -141,7 +141,7 @@ async fn ac_p6_t11_service_chosen_saved_and_tested_on_screen() -> R {
     let app = app(&pool, Some(&relay))?;
     let owner = account(&pool, "owner", 1).await?;
     let (_, html) = get(&app, PAGE, &owner).await?;
-    assert!(html.contains("Pas encore disponible") && html.contains(r#"value="mistral">"#), "{html}");
+    assert!(html.contains(r#"value="mistral">"#), "{html}");
     assert!(!html.contains(r#"type="password""#) && !html.contains("sans-relais") && !html.contains(TEST), "{html}");
     let ask = format!("{CONFIRM}?service=mistral&address=&model=modele-1&contract=1&register=1");
     let (status, html) = get(&app, &ask, &owner).await?;
@@ -348,7 +348,7 @@ async fn ac_p6_t11_external_not_turned_on_before_its_conditions() -> R {
     let on = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=40&ai_fresh_days=";
     assert_eq!(get(&app, on, &owner).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     key(&pool).await?;
-    let body = r#"{"version":0,"ai_on":1,"ai_calls_a_day":40,"ai_fresh_days":0}"#;
+    let body = r#"{"version":0,"ai_on":1,"ai_calls_a_day":40,"ai_fresh_days":0,"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1}"#;
     assert_eq!(post(&app, "/admin/ai/confirm", &owner, body).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }

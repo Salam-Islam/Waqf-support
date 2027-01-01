@@ -498,3 +498,55 @@ async function reply(page: Page, context: BrowserContext, info: TestInfo, lang: 
 
 test("ac_p6_t3_translate_reply_fr_e2e", ({ page, context }, info) => reply(page, context, info, "fr"));
 test("ac_p6_t3_translate_reply_ar_e2e", ({ page, context }, info) => reply(page, context, info, "ar"));
+
+// P6-T3c : le résumé d'un échange long, demandé au clavier, non relu, puis dépassé quand un message arrive.
+const summaries = {
+  fr: { name: "Yunus", question: "Bonjour, l’écran est noir depuis 18h30.", ask: "Résumer", why: "l’IA ne répond pas", ready: "non relu", stale: "depuis ce résumé",
+    body: "- Yunus a un écran noir depuis 18h30.\n- L’équipe a demandé de le débrancher : sans effet.\n- Reste à faire : proposer une autre solution." },
+  ar: { name: "Maryam", question: "السلام عليكم، الشاشة سوداء منذ 18:30.", ask: "تلخيص", why: "لا يستجيب", ready: "لم يُراجَع", stale: "بعد هذا الملخّص",
+    body: "- الشاشة سوداء عند مريم منذ 18:30.\n- طلب الفريق فصلها، دون نتيجة.\n- يبقى اقتراح حل آخر." },
+};
+
+async function summary(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = summaries[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+  const number = request(t.name, t.question);
+  const more = (count: number) => sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+    SELECT m.conversation_id, 'inbound', m.author_contact_id, m.body_text FROM (SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.number = ${number} LIMIT 1) m, generate_series(1, ${count}); SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  const ask = page.getByRole("button", { name: t.ask });
+  await page.goto(`/c/WS-${number}`);
+  await expect(ask).toHaveCount(0); // un seul message : rien à résumer
+  more(3);
+  await page.locator("#reply-body").fill("Début");
+  await ask.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#rs-etat")).toContainText(t.why, { timeout: 20_000 });
+  await expect(ask).toBeFocused();
+  sql(`INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang, started_at, finished_at, model, rules_version, body, read_mark)
+    SELECT 'summary', c.id, m.id, '${agent}'::uuid, now(), '${lang}', now(), now(), 'essai', 1, '${t.body}',
+      (SELECT md5(string_agg(x.id::text, ',' ORDER BY x.id)) FROM messages x WHERE x.conversation_id = c.id)
+    FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.number = ${number} LIMIT 1;
+    SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  const block = page.locator("#rs-texte");
+  await expect(block.locator("summary")).toContainText(t.ready);
+  await expect(block.locator("li")).toHaveCount(3);
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator("#reply-body")).toHaveValue("Début");
+  for (const [width, height, colorScheme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await look(page, info, `resume-${lang}-${width}-${colorScheme}`);
+  }
+  more(1);
+  await expect(block).toContainText(t.stale);
+  await expect(ask).toBeVisible();
+  await look(page, info, `resume-${lang}-depasse`);
+  expect(problems).toEqual([]);
+}
+
+test("ac_p6_t3_summary_fr_e2e", ({ page, context }, info) => summary(page, context, info, "fr"));
+test("ac_p6_t3_summary_ar_e2e", ({ page, context }, info) => summary(page, context, info, "ar"));

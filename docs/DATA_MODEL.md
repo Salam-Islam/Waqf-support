@@ -841,6 +841,7 @@ CREATE TABLE service_settings (
   ai_on              boolean NOT NULL DEFAULT false,
   ai_calls_a_day     integer NOT NULL DEFAULT 100,   -- appels au modèle par jour UTC, 2 à 2 000 (un brouillon : 2 ou 3)
   ai_fresh_days      integer NOT NULL DEFAULT 365,   -- âge d'une fiche encore utilisée ; 0 : sans limite ; sinon 30 à 3 650
+  ai_uses            text[] NOT NULL DEFAULT '{}',   -- migration 0207 (P6-T12), sous ai_version : « fonction:choix », seulement ce qui n'est pas le modèle du serveur
   ai_topics_version  bigint NOT NULL DEFAULT 0,      -- migration 0203 (P6-T10), avec sa propre version
   ai_topics          text[] NOT NULL DEFAULT '{}',   -- sujets réservés par l'organisation, « nom : mot, mot », 20 au plus
   -- Durée des connexions (migration 0172, P2-T40c), avec sa propre version. Le maximum est la règle du service.
@@ -1267,8 +1268,8 @@ CREATE TABLE tracking_tokens (
 --           [DB] un seul essai pas fini par personne. Aucun lien avec une demande ou un contact. Oublié deux jours après son départ
 --           (`AI_SANDBOX_KEEP`, tâche `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- ai_texts : (migration 0205, P6-T3, `store::ai_texts`) un texte que l'IA écrit pour un agent, et sa file d'attente. id, kind (message : traduction d'un
---           message reçu, vue de l'équipe ; reply : celle de sa réponse, vue de son auteur ; summary : lot c), conversation_id, message_id, requested_by → agents,
---           requested_at, lang (langue demandée), source (la réponse à traduire), puis comme `ai_runs` (started_at, finished_at, calls,
+--           message reçu, vue de l'équipe ; reply : celle de sa réponse, vue de son auteur ; summary : résumé de l'échange, vu de l'équipe), conversation_id, message_id, requested_by → agents,
+--           requested_at, lang (langue demandée), source (la réponse à traduire), read_mark (résumé : empreinte des messages lus), puis comme `ai_runs` (started_at, finished_at, calls,
 --           input_used, output_used, dans le même budget du jour, model, rules_version) ; à la fin body ou reason, source_cut, numbers_differ.
 --           [DB] une seule demande pas finie par message, sorte et langue ; pour une réponse, par demande et auteur. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
 --           fini : un jour (`purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.

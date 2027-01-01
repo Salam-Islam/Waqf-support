@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use crate::ai_use::{AiUse, AiUses, UseModel};
 use crate::conversation::Priority;
 use crate::limits;
 use crate::pause::Pauses;
@@ -71,11 +72,12 @@ pub const AI_DRAFTS: [Field; 2] =
 pub struct AiDrafts {
     on: bool,
     values: [u32; 2],
+    uses: AiUses,
 }
 
 impl Default for AiDrafts {
     fn default() -> Self {
-        Self { on: false, values: AI_DRAFTS.map(|field| field.proposed) }
+        Self { on: false, values: AI_DRAFTS.map(|field| field.proposed), uses: AiUses::default() }
     }
 }
 
@@ -85,12 +87,29 @@ impl AiDrafts {
         for (field, value) in AI_DRAFTS.iter().zip(values) {
             field.check(value)?;
         }
-        Ok(Self { on, values })
+        Ok(Self { on, values, uses: AiUses::default() })
+    }
+
+    /// Les mêmes réglages, avec ce modèle pour chaque fonction (P6-T12).
+    #[must_use]
+    pub fn with_uses(self, uses: AiUses) -> Self {
+        Self { uses, ..self }
     }
 
     #[must_use]
+    pub fn uses(self) -> AiUses {
+        self.uses
+    }
+
+    /// L'IA est allumée. Une fonction précise : [`AiDrafts::runs`].
+    #[must_use]
     pub fn on(self) -> bool {
         self.on
+    }
+
+    #[must_use]
+    pub fn runs(self, of: AiUse) -> bool {
+        self.on && self.uses.get(of) != UseModel::Off
     }
 
     #[must_use]
