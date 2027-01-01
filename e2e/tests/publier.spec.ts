@@ -39,7 +39,7 @@ test.beforeAll(() => {
 });
 // Les fichiers suivants retrouvent la base jetable comme avant.
 test.afterAll(() => {
-  sql(`DELETE FROM bot_draft; UPDATE bot_live SET version = ${live};`);
+  sql(`DELETE FROM bot_draft; DELETE FROM bot_discarded; UPDATE bot_live SET version = ${live};`);
 });
 
 function listen(page: Page) {
