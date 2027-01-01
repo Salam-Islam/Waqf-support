@@ -1,5 +1,8 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("file-title") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::SETTINGS_SCRIPT.name }}" integrity="{{ assets::SETTINGS_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -13,15 +16,15 @@
 <h2>{{ tr.msg("file-take") }}</h2>
 <p>{{ tr.msg("file-take-help") }}</p>
 <p>{{ tr.msg("file-left") }}</p>
-<p><a class="button-neutral" href="/admin/settings-file/download" download>{{ tr.msg("file-download") }}</a></p>
+<p><a class="button button-neutral" href="/admin/settings-file/download" download>{{ tr.msg("file-download") }}</a></p>
 <h2>{{ tr.msg("file-give") }}</h2>
 {%- if !owner %}
 <p>{{ tr.msg("file-owner-only") }}</p>
 {%- else %}
 <p id="aide-fichier">{{ tr.msg("file-give-help") }}</p>
 <form class="reglages-form" hx-post="/admin/settings-file/review" hx-sync="this:replace" hx-target="#revue" hx-select="#revue" hx-swap="outerHTML">
-<label for="settings-source">{{ tr.msg("file-choose") }}</label>
-<input id="settings-source" type="file" accept=".json,application/json" aria-describedby="aide-fichier" data-max="{{ max }}" data-large='{{ tr.msg("file-large") }}' data-error='{{ tr.msg("file-unread") }}'>
+<p class="fichier"><label><span class="button button-neutral">{{ tr.msg("file-choose") }}</span>
+<input id="settings-source" type="file" accept=".json,application/json" aria-describedby="aide-fichier" data-max="{{ max }}" data-large='{{ tr.msg("file-large") }}' data-error='{{ tr.msg("file-unread") }}'></label> <bdi></bdi></p>
 <input type="hidden" name="content">
 </form>
 <div id="revue">

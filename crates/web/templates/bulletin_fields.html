@@ -4,7 +4,7 @@
 {%- include "bulletin_langue.html" %}
 {%- endfor %}
 {%- if !form.others.is_empty() %}
-<details class="repli" id="autres-langues"><summary>{{ tr.msg("kb-bulletin-others") }}</summary>
+<details class="plus" id="autres-langues"><summary>{{ tr.msg("kb-bulletin-others") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 {%- for f in form.others %}
 {%- include "bulletin_langue.html" %}
 {%- endfor %}

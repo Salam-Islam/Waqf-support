@@ -1131,6 +1131,8 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 /* Semaines en colonnes (`/reports`) : l'intitulé reste en vue pendant que les semaines défilent. */
 .semaines :is(th, td) { min-inline-size: 7rem; }
 .semaines tr > :first-child { position: sticky; inset-inline-start: 0; min-inline-size: min(14rem, 30vw); background: var(--bg); }
+/* Au téléphone, trois ou quatre semaines en vue au lieu de deux ; s'il en reste, une colonne coupée montre que le tableau défile (P1-T27e). */
+@media (max-width: 47.9375rem) { .semaines :is(th, td) { min-inline-size: 4.25rem; } .semaines tr > :first-child { min-inline-size: 26vw; } }
 .tags th[scope="rowgroup"] { vertical-align: top; }
 @media (max-width: 47.9375rem) { .tableau :is(th, td) { padding-inline: var(--u1); font-size: var(--t-13); } .tableau time { white-space: normal; } }
 /* Journal au téléphone : une ligne se lit de haut en bas, chaque case précédée de son nom. Les rôles sont dans la page : `display`
@@ -1850,9 +1852,20 @@ main > .droits-revue { max-inline-size: var(--texte); }
 .reglages-form label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; align-items: flex-start; gap: var(--u2); }
 .reglages-form label > input:is([type="checkbox"], [type="radio"]) { flex: none; }
 .reglages-form > .plus { margin-block: var(--u4); }
+.reglages-form td > input + .hint { margin-inline-start: var(--u2); }
+/* Au téléphone, tout ce qu'on touche dans un réglage fait 44 px, et 16 px de texte évitent le zoom de l'iPhone (P1-T27e). */
+@media (max-width: 47.9375rem) { .reglages-form { --bouton: 44px; } .reglages-form :is(input, select, textarea) { font-size: 16px; } .reglages-form td > input + .hint { display: block; margin-inline-start: 0; } }
+/* Choisir un fichier (P1-T27e) : le bouton parle la langue de l'outil, pas celle du navigateur ; le vrai champ est dessus, invisible. */
+.fichier { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u3); }
+.fichier label { position: relative; margin: 0; }
+.fichier input[type="file"] { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.fichier label:hover > .button { background: var(--lettre); }
+.fichier label:has(:focus-visible) > .button { outline: 2px solid var(--action); outline-offset: 2px; }
+.fichier bdi { min-inline-size: 0; color: var(--encre-2); font-size: var(--t-13); overflow-wrap: anywhere; }
 .sommaire ul { display: flex; flex-wrap: wrap; gap: 0 var(--u5); margin: 0 0 var(--u6); padding: 0; list-style: none; font-size: var(--t-13); }
 .sommaire a { display: inline-block; padding-block: 6px; }
 @media (max-width: 47.9375rem) { .plus > summary { min-block-size: 44px; } .sujets .cles li { padding-block: var(--u3); } }
 
 /* Le message d'un bulletin reste sous son titre, quelle que soit sa langue. */
+.entree > .plus > * + * { margin-block-start: var(--u1); }
 .bulletin-message { text-align: match-parent; }

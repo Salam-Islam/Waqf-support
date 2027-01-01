@@ -151,6 +151,14 @@ pub(crate) const LOGO_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-logo.js"),
 };
 
+/// Petites aides des pages de réglages (P1-T27e) : des heures dites en jours, nom du mot de passe proposé, nom du fichier choisi, repli
+/// ouvert par un lien direct.
+pub(crate) const SETTINGS_SCRIPT: Asset = Asset {
+    name: "waqf-reglages.js",
+    integrity: "sha384-grvZXEw1hwqOEj/FW/DZ6oJUxl3JiZpP4iRAVZLNriryS9m1otWVfwAhKmG2b8Kn",
+    body: include_bytes!("../static/waqf-reglages.js"),
+};
+
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
 pub(crate) const HOME_SCRIPT: Asset = Asset {
     name: "waqf-accueil.js",
@@ -162,7 +170,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-xb71JAwqfNcu5q2NV2X6QE1s4vCaHbbm7mTEZz1fkeNWg+vf1xODqsx/vEtqMQYE",
+    integrity: "sha384-ogomNAii1Ucs9PdV+uvXCh1LYUNrkWTx9sMN8RO2S4B2/siGL7A4ioW4eG6vFu8o",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -323,6 +331,7 @@ fn file_of(file: &str) -> Response {
             &COLLEAGUES_SCRIPT,
             &HOME_SCRIPT,
             &LOGO_SCRIPT,
+            &SETTINGS_SCRIPT,
             &SITE_SCRIPT,
             &RIGHTS_SCRIPT,
         ])

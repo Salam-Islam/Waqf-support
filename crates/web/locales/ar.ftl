@@ -1434,6 +1434,7 @@ settings-min = من { $v }
 settings-max = إلى { $v }.
 settings-proposed = الموصى به: { $v }.
 settings-never = أبدًا
+settings-as-days = أي { $v }.
 settings-hours = { $v ->
     [one] ساعة واحدة
     [two] ساعتان
@@ -3747,7 +3748,7 @@ file-left = يبقى ضبطه يدويًا: الموقع العام، وإرسا
 file-give = استعمال ملف
 file-give-help = اختر ملفًا من نسخة أخرى. سترى ما يتغير قبل التأكيد بمفتاحك.
 file-owner-only = المالك وحده يستطيع استعمال ملف.
-file-choose = ملف الإعدادات
+file-choose = اختيار ملف الإعدادات
 file-large = لم يُحفظ شيء. هذا الملف أكبر من أن يكون ملف إعدادات.
 file-unread = تعذرت قراءة الملف. اختره من جديد.
 file-other = لم يُحفظ شيء. هذا ليس ملف إعدادات من الأداة، أو أنه تالف.

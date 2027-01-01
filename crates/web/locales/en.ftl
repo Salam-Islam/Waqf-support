@@ -1406,6 +1406,7 @@ settings-min = From { $v }
 settings-max = to { $v }.
 settings-proposed = Recommended: { $v }.
 settings-never = never
+settings-as-days = That is { $v }.
 settings-hours = { $v ->
     [one] { $v } hour
    *[other] { $v } hours
@@ -3665,7 +3666,7 @@ file-left = Still to be set by hand: the public site, email sending and mailboxe
 file-give = Use a file
 file-give-help = Choose a file from another installation. You will see what changes before you confirm with your key.
 file-owner-only = Only an owner can use a file.
-file-choose = Settings file
+file-choose = Choose the settings file
 file-large = Nothing is saved. This file is too big to be a settings file.
 file-unread = The file could not be read. Choose it again.
 file-other = Nothing is saved. This is not a settings file from the tool, or it has been damaged.

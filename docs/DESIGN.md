@@ -120,7 +120,9 @@ rester utilisable et ne jamais déborder sur un téléphone.
     personnelles, ni un état anormal (même source : les risques restent au premier niveau), ni ce que la plupart utilisent (GOV.UK,
     « Details »). Un sujet n'a un repli que pour deux réglages rares au moins.
   - Une ligne montre l'état, pas une description (Android, « Settings ») ; toute la ligne s'ouvre. Des jours pleins se disent en
-    jours : « 7 jours », pas « 168 heures ».
+    jours : « 7 jours », pas « 168 heures ». Un champ en heures le dit dessous, pendant la saisie (`fields::days`, P1-T27e).
+  - Un fichier se choisit par `.fichier` : notre bouton, dans la langue de l'outil, sous le vrai champ invisible ; puis son nom.
+  - Au téléphone, `--bouton` vaut 44 px dans `.reglages-form`, et le texte d'un champ 16 px (sous 16, l'iPhone agrandit la page).
   - Sur une page de réglage (`.reglage-bloc`) : le nom et l'explication d'un côté, ce qu'on règle de l'autre (Shopify, modèle
     « Settings ») ; un nombre se lit en face de son nom ; un bouton d'enregistrement par bloc (Primer, « Saving »).
   - Page « IA » et boîtes mail (P1-T27d) : une page qui s'enregistre en une fois est un seul formulaire coupé en blocs, avec un seul

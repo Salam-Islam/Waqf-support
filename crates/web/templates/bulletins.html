@@ -29,7 +29,7 @@
 {%- let shown = r.products %}
 {%- include "bulletin_products.html" %}
 {%- if !r.others.is_empty() %}
-<details class="repli"><summary aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-others") }}</summary>
+<details class="plus"><summary aria-describedby="name-{{ r.id }}">{{ tr.msg("kb-bulletin-others") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 {%- for t in r.others %}
 {% include "bulletin_text.html" %}
 {%- endfor %}
