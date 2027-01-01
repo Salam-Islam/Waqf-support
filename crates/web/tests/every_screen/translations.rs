@@ -13,7 +13,7 @@ type R<T = ()> = Result<T, Box<dyn Error>>;
 const LANGUAGES: [&str; 3] = ["fr", "ar", "en"];
 
 /// Messages faits d'un signe, d'un nombre ou du nom d'une touche : pas un mot à traduire.
-const NOT_WORDS: [&str; 14] = [
+const NOT_WORDS: [&str; 15] = [
     "format-bold-letter",
     "key-enter",
     "key-escape",
@@ -24,6 +24,7 @@ const NOT_WORDS: [&str; 14] = [
     "keys-copy",
     "kb-in-field",
     "reports-share",
+    "reports-short-none",
     "routing-colon",
     "bot-rules-colon",
     "roles-comma",
