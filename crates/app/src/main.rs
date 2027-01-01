@@ -1287,7 +1287,7 @@ fn drafter(config: &Config, pool: &sqlx::PgPool) -> Result<Option<Arc<Drafter>>>
     // Sans relais, aucun service extérieur n'est joignable, quoi que dise l'écran (ADR 0031 §3).
     let outlet = |relay: ai::openai::Relay| -> Result<_> {
         let key = Arc::new(store::ai_service::ServiceKey::derive_from_hex(&secret("ip_hash_key")?)?);
-        let connect: jobs::ai_drafts::Connect<OpenAiCompatible> = Box::new(move |open, profile| {
+        let connect: jobs::ai_drafts::Connect<ai::openai::OpenAiCompatible> = Box::new(move |open, profile| {
             ai::trial::connect(relay.clone(), &open.address, &open.model, &open.key, profile)
         });
         Ok(jobs::ai_drafts::Outlet { key, connect })

@@ -42,7 +42,7 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
 
-**Choix par fonction** (`domain::ai_use`, P6-T12a) : proposer une réponse, traduire et résumer ont chacun leur réglage, « le modèle du serveur » (départ) ou « aucun » ;
+**Choix par fonction** (`domain::ai_use`, P6-T12a) : proposer une réponse, traduire, résumer et lire un ordre de « Demander » ont chacun leur réglage, « le modèle du serveur » (départ) ou « aucun » ;
 écrire les réponses a un choix de plus, le service extérieur (« Réponse écrite par un service extérieur », ci-dessous).
 Une fonction éteinte ne prend plus rien, arrête l'appel en cours et retire ses boutons ; un choix enregistré que le code ne connaît pas éteint la fonction. Traduire et
 résumer lisent le message : ils n'auront jamais de choix extérieur (ADR 0026). Le bot et la voix n'appellent aucun modèle : la page le dit, sans choix à faire.
@@ -311,7 +311,7 @@ section `[ai]` de `config.toml` (adresse locale, nom du modèle, jamais de clé)
 - **Politique de confidentialité** : dès que `ai_on` est vrai, `/privacy/{lang}` dit qu'une IA de nos serveurs peut lire les messages, nomme le service extérieur s'il y en a un (« Lieu dit aux personnes »), et ce qui est gardé ; éteinte, la durée de garde reste dite tant qu'il reste un texte.
 
 **Ordres écrits : existe (P1-T25b)** (`web::parole`, `jobs::ai_orders`, `ai::order`, F-INBOX-11). « Demander » comprend d'abord sans IA (`domain::parole`) ; une phrase
-qu'il ne reconnaît pas est lue par le modèle local, quand l'IA est allumée, pour qui peut répondre aux demandes. Le modèle reçoit la phrase masquée et un menu fermé de
+qu'il ne reconnaît pas est lue par le modèle local, quand l'IA est allumée et cette fonction aussi (`AiUse::Orders`, jamais un service extérieur), pour qui peut répondre aux demandes. Le modèle reçoit la phrase masquée et un menu fermé de
 28 lignes (`domain::parole_menu`), sans rien de la demande affichée, et rend un numéro. La page le propose ; la personne valide, par la commande que la page offre déjà.
 Une phrase à la fois, une minute au plus (`AI_ORDER_TIMEOUT`), dans les appels du jour ; la table `ai_orders` garde la dépense deux jours, pas la phrase. Un
 brouillon commencé au même instant peut dépasser le budget d'un appel ; une phrase qui attend derrière un brouillon expire et compte un appel.

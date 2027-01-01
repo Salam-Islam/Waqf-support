@@ -310,6 +310,11 @@ async fn ac_p1_t25_order_read_by_the_model_only_proposes() -> R<()> {
     assert_eq!(understood(&app, &agent, phrase).await?, unknown);
     assert_eq!(asked(&agent, phrase).await?, unknown);
     sqlx::query("UPDATE service_settings SET ai_on = true").execute(&pool).await?;
+    // Allumée, mais pas pour lire les ordres.
+    sqlx::query("UPDATE service_settings SET ai_uses = '{orders:off}'").execute(&pool).await?;
+    assert_eq!(understood(&app, &agent, phrase).await?, unknown);
+    assert_eq!(asked(&agent, phrase).await?, unknown);
+    sqlx::query("UPDATE service_settings SET ai_uses = '{}'").execute(&pool).await?;
     // Allumée : la page l'annonce, puis demande.
     assert_eq!(understood(&app, &agent, phrase).await?, json!({ "kind": "ask" }));
     assert_eq!(understood(&app, &viewer, phrase).await?, unknown);

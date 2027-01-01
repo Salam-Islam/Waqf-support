@@ -51,6 +51,12 @@ async fn ac_p1_t25_model_reads_only_when_on_and_within_budget() -> R {
     allow(&pool, false, 2).await?;
     assert_eq!(reader.read(&MENU, PHRASE, now()?).await, Err(Unread::Off));
     assert_eq!((reader.client.requests().len(), used(&pool).await?), (0, Usage::default()));
+    // Cette fonction éteinte, l'IA allumée pour le reste : pareil.
+    allow(&pool, true, 2).await?;
+    sqlx::query("UPDATE service_settings SET ai_uses = '{orders:off}'").execute(&pool).await?;
+    assert_eq!(reader.read(&MENU, PHRASE, now()?).await, Err(Unread::Off));
+    assert_eq!((reader.client.requests().len(), used(&pool).await?), (0, Usage::default()));
+    sqlx::query("UPDATE service_settings SET ai_uses = '{}'").execute(&pool).await?;
     // Allumée : une ligne du menu, puis une réponse illisible ; les deux sont comptées, la troisième n'a plus de budget.
     allow(&pool, true, 2).await?;
     assert_eq!(reader.read(&MENU, PHRASE, now()?).await, Ok(Some(2)));

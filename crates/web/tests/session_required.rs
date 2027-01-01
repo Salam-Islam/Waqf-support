@@ -291,7 +291,7 @@ async fn ac_p2_t21_login_brings_back_to_the_page() -> R<()> {
 
 /// Le rôle le plus bas qui ouvre chaque route privée, sous le tableau des droits le plus strict (`testkit::db::fresh`). Une route
 /// neuve se range ici, ou dans `UNSEEN` : une à une, comme `PUBLIC`.
-const VIEWER: [&str; 21] = [
+const VIEWER: [&str; 23] = [
     "GET /bot",
     "GET /bot/figures",
     "GET /c/{number}",
@@ -307,6 +307,8 @@ const VIEWER: [&str; 21] = [
     "GET /search",
     "POST /c/{number}/presence",
     "POST /parole",
+    "POST /parole/ecrire",
+    "POST /parole/ia",
     "POST /passkeys/new/options",
     "POST /passkeys/new/passkey",
     "POST /passkeys/remove",
