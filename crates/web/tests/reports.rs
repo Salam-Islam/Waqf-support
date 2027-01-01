@@ -466,7 +466,7 @@ async fn ac_p2_t28_screen_and_csv_name_the_applied_target() -> R {
     for (lang, first, resolution) in [
         ("fr", "Premières réponses", "Résolutions"),
         ("en", "First replies", "Resolutions"),
-        ("ar", "الردود الأولى", "الحلول"),
+        ("ar", "الردود الأولى", "الطلبات المنتهية"),
     ] {
         let target = match lang {
             "fr" => "dans l'objectif (priorité et réglage actuels)",

@@ -39,7 +39,7 @@ pub(crate) async fn offered(
     flow: Option<FlowId>,
     tr: &Tr<'_>,
 ) -> Result<Vec<Choice>, ReadError> {
-    let named = |name: &str, label: &str| format!("{} : {label}", tr.msg(name));
+    let named = |name: &str, label: &str| format!("{}{}{label}", tr.msg(name), tr.colon());
     Ok(match new {
         New::Answer => {
             let rows = responses::public_titles(conn).await?.into_iter();

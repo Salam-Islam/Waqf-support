@@ -187,7 +187,10 @@ async fn ac_p5_t11_draft_drawn_block_by_block() -> R {
     );
     for (id, wanted) in [
         (1, vec!["<span>Début</span>"]),
-        (2, vec!["Question : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu</span><span", ">Passé</span><span"]),
+        (
+            2,
+            vec!["Champ à remplir : <bdi>Prénom</bdi>", "Votre prénom ?", ">Répondu</span><span", ">Passé</span><span"],
+        ),
         (3, vec!["Message", "Merci <b>Prénom</b>, &#60;i&#62;bienvenue&#60;/i&#62;."]),
         (4, vec!["Boutons", "Quel souci ?", ">Connexion</span><span", ">À écrire</span><span", ">Autre</span><span"]),
         (5, vec!["<span>Réponse</span>", "Retrouver son accès"]),
@@ -221,7 +224,7 @@ async fn ac_p5_t11_links_are_said() -> R {
     seed(&pool, agent).await?;
     let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
     for (id, next, wanted) in [
-        (1, "2", vec!["mène à Question : Prénom<"]),
+        (1, "2", vec!["mène à Champ à remplir : Prénom<"]),
         (
             2,
             "3 4",
@@ -382,7 +385,7 @@ async fn ac_p5_t5_panel_says_everything_of_a_block() -> R {
     let (_, html) = get(&app, "/bot", &cookie, "fr").await?;
     let fr = r#"lang="fr" dir="ltr" data-dit>"#;
     for (id, wanted) in [
-        (1, vec!["Quand aucun autre parcours ne convient", r#"data-vers="2"><bdi>Question : Prénom</bdi>"#]),
+        (1, vec!["Quand aucun autre parcours ne convient", r#"data-vers="2"><bdi>Champ à remplir : Prénom</bdi>"#]),
         (
             2,
             vec![

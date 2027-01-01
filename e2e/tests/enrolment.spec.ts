@@ -379,6 +379,7 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   // Aide des raccourcis ouverte (dialogue modal) : une langue et un thème suffisent.
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.goto("/inbox?view=open");
+  await tab.locator(".profile-menu > summary").click();
   await tab.getByRole("button", { name: "Raccourcis clavier" }).click();
   await expect(tab.locator("#shortcuts-help")).toBeVisible();
   const open = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -910,7 +911,8 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
       }),
     );
     for (const ornament of empty) expect(ornament, language).toMatchObject({ hidden: "true", clicks: "none", drawn: true, inside: true });
-    // Le lien du pied de colonne, posé sur le treillis, reçoit bien le clic.
+    // Le profil, au pied de la colonne sur le treillis, reçoit bien le clic ; la palette est dedans (P1-T29).
+    await tab.locator(".profile-menu > summary").click();
     await tab.locator("#palette-open").click();
     await expect(tab.locator("#palette")).toBeVisible();
     await tab.keyboard.press("Escape");
@@ -1047,12 +1049,14 @@ test("ac_p1_t8d_shortcuts_do_not_fire_in_inputs", async () => {
 });
 
 test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
-  // WCAG 2.1.4 : un bouton visible ouvre l'aide, qui permet de tout désactiver ; le choix survit au rechargement.
+  // WCAG 2.1.4 : un bouton nommé, sous le profil (P1-T29), ouvre l'aide, qui permet de tout désactiver ; le choix survit au rechargement.
   seedInbox();
   await page.goto("/inbox?view=open");
   const open = page.getByRole("button", { name: "Raccourcis clavier" });
   const dialog = page.locator("#shortcuts-help");
   const toggle = page.getByLabel("Activer les raccourcis clavier");
+  const profile = page.locator(".profile-menu > summary");
+  await profile.click();
   await expect(open).toBeVisible();
   await open.click();
   await expect(dialog).toBeVisible();
@@ -1067,6 +1071,7 @@ test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
     await page.keyboard.press("?");
     await expect(dialog, "? n'agit plus").toBeHidden();
   }
+  await profile.click();
   await open.click();
   await expect(toggle).not.toBeChecked();
   await toggle.check();
@@ -1447,6 +1452,7 @@ test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
   await page.keyboard.press("Meta+k");
   await expect(page.locator("#palette")).toBeVisible();
   await page.keyboard.press("Escape");
+  await page.locator(".profile-menu > summary").click();
   await page.getByRole("button", { name: /^Commandes/ }).click();
   await expect(page.locator("#palette")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -3183,6 +3189,7 @@ test("ac_p1_t22_responses_beside_their_list", async ({ browser }, info) => {
         await expect(list, where).toBeHidden();
         await tab.locator("body").press("[");
         await expect(list, where).toBeVisible();
+        await tab.locator(".profile-menu > summary").press("Enter");
         await tab.locator("#shortcuts-open").press("Enter");
         await expect(tab.locator("#shortcuts-help"), where).toBeInViewport({ ratio: 1 });
         await tab.keyboard.press("Escape");
@@ -4305,12 +4312,13 @@ test("ac_p1_t22_menus_stay_on_a_phone_screen", async ({ browser }, info) => {
       const { context, tab } = await signedInTab(browser, info, { language, width });
       for (const number of [free, taken]) {
         await tab.goto(`/c/WS-${number}`);
-        const menus = tab.locator(".conv-actions .menu");
-        await expect(menus).toHaveCount(3);
-        for (let i = 0; i < 3; i += 1) {
-          await menus.nth(i).locator("summary").click();
+        // « Passer à » et « Mettre en pause » s'ouvrent depuis « … » (P1-T29).
+        for (const menu of ["menu-autres", "menu-passer", "menu-pause"]) {
+          await tab.locator("#menu-autres > summary").click();
+          if (menu !== "menu-autres") await tab.locator(`[data-menu-ouvre="${menu}"]`).click();
           await expect(tab.locator(".conv-actions .menu[open]"), "un seul menu ouvert").toHaveCount(1);
-          expect(await fits(tab, ".conv-actions .menu[open] .menu-choix"), `${language} ${width} menu ${i}`).toBe(true);
+          expect(await fits(tab, `#${menu}[open] .menu-choix`), `${language} ${width} ${menu}`).toBe(true);
+          await tab.keyboard.press("Escape");
         }
       }
       await context.close();
@@ -7214,6 +7222,7 @@ test("ac_p2_t8a_settings_page_e2e", async ({ browser }, info) => {
     await tab.locator('input[name="auto_close_hours"]').fill("720");
     // P2-T16 : l'âge d'archivage, 24 mois au départ.
     await expect(tab.locator('input[name="mailbox_archive_months"]')).toHaveValue("24");
+    await unfold("mailbox_archive_months");
     await tab.locator('input[name="mailbox_archive_months"]').fill("12");
     // P2-T8b5 : l'anonymisation est décochée, 24 mois proposés ; cochée au clavier, la confirmation prévient.
     const anonymise = tab.locator('input[name="anonymise_on"]');

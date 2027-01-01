@@ -484,7 +484,7 @@ async fn ac_p5_t7_palette_explains_each_kind() -> R {
     for (icon, name, what) in [
         ("block-message", "Message", "Un texte à lire"),
         ("block-buttons", "Boutons", "Le visiteur choisit"),
-        ("block-question", "Question", "Le visiteur écrit"),
+        ("block-question", "Champ à remplir", "Le visiteur écrit"),
         ("link", "Lien", "Une page d’un site"),
         ("block-video", "Vidéo", "Une vidéo YouTube"),
         ("mail", "Écrire à l’équipe", "Le formulaire de contact"),

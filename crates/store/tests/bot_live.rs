@@ -167,6 +167,20 @@ async fn ac_p5_t3_any_agent_stops_with_reason() -> R {
     Ok(())
 }
 
+/// P1-T29 : seul un arrêt parce que le bot ne marche pas se dit « En panne » ; en marche, ou arrêté pour autre chose, non.
+#[tokio::test]
+async fn ac_p1_t29_only_a_fault_counts_as_broken() -> R {
+    for (reason, broken) in [(None, false), (Some(StopReason::WrongAnswer), false), (Some(StopReason::Broken), true)] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        setup(&pool, true).await?;
+        if let Some(reason) = reason {
+            stop(&pool, reason).await?;
+        }
+        assert_eq!(bot_live::stopped_broken(&mut *pool.acquire().await?).await?, broken, "{reason:?}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p5_t3_stop_atomic_with_audit() -> R {
     let (pool, _db) = testkit::db::fresh().await?;

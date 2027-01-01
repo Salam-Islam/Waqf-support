@@ -102,7 +102,7 @@
 </table>
 </div>
 {%- if follows %}
-<p class="hint"><a href="/bot/figures/csv?table=weeks&#38;weeks={{ weeks }}">{{ tr.msg("reports-export") }}<span class="visually-hidden"> : {{ tr.msg("reports-by-week") }}</span></a></p>
+<p class="hint"><a href="/bot/figures/csv?table=weeks&#38;weeks={{ weeks }}">{{ tr.msg("reports-export") }}<span class="visually-hidden">{{ tr.colon() }}{{ tr.msg("reports-by-week") }}</span></a></p>
 {%- endif %}
 {%- for flow in t.flows %}
 <h3 id="parcours-{{ flow.id }}"><bdi>{{ flow.name }}</bdi>{% if flow.sub %} ({{ tr.msg("canvas-sub") }}){% endif %}</h3>

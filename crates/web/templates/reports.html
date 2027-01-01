@@ -48,7 +48,7 @@
 <p class="hint">{{ moving }}</p>
 {%- endif %}
 {%- if v.name != "weeks-detail" %}
-<p class="hint"><a href="/reports/csv?table={{ v.name }}&amp;weeks={{ weeks }}">{{ tr.msg("reports-export") }}<span class="visually-hidden"> : {{ v.title }}</span></a></p>
+<p class="hint"><a href="/reports/csv?table={{ v.name }}&amp;weeks={{ weeks }}">{{ tr.msg("reports-export") }}<span class="visually-hidden">{{ tr.colon() }}{{ v.title }}</span></a></p>
 {%- endif %}
 </section>
 {%- endfor %}

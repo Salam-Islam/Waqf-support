@@ -472,7 +472,7 @@ test("ac_p2_t42_first_setup_e2e", async ({ page, context }, info) => {
   // La page normale, puis le retour.
   await current.getByRole("link", { name: "Ouvrir « Profil : seul ou en équipe »" }).click();
   await everywhere(page, context, info, "mise-en-route-retour");
-  await page.getByRole("link", { name: "Revenir à la mise en route" }).click();
+  await page.getByRole("link", { name: "Retour à la mise en route" }).click();
   await page.locator("#etape-name").getByRole("button", { name: "Reprendre cette étape" }).click();
   await expect(current).toHaveAttribute("id", "etape-name");
   for (const step of ["name", "profile", "languages", "mailbox", "form"]) {

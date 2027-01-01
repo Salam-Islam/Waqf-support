@@ -51,7 +51,7 @@
 {%- endfor %}
 </ul>
 {%- if shelf.articles.len() > limits::HELP_HOME_ARTICLES_MAX %}
-<p class="tous" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"><a href="{{ shelf.path }}">{{ tr.with("help-all", shelf.articles.len()) }}<span class="lu"> : <bdi lang="{{ shelf.lang }}">{{ shelf.title }}</bdi></span></a></p>
+<p class="tous" lang="{{ tr.lang() }}" dir="{{ tr.dir() }}"><a href="{{ shelf.path }}">{{ tr.with("help-all", shelf.articles.len()) }}<span class="lu">{{ tr.colon() }}<bdi lang="{{ shelf.lang }}">{{ shelf.title }}</bdi></span></a></p>
 {%- endif %}
 </section>
 {%- endfor %}

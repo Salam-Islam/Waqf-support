@@ -7,7 +7,7 @@
 <p class="retour"><a href="/responses{% if lib.late %}?view=late{% endif %}">{{ tr.msg("rail-responses") }}</a></p>
 <h1{% if title_lang.as_str() != tr.lang() %} lang="{{ title_lang.as_str() }}"{% endif %}><bdi>{{ title }}</bdi></h1>
 <div class="conv-ligne">
-<p class="conv-qui"><span>{{ tr.msg("responses-owner") }} : <bdi>{{ owner_name }}</bdi>{% if !to_review %} · {{ tr.msg("responses-verified") }} <time datetime="{{ verified }}">{{ tr.day(verified) }}</time>{% endif %}</span>
+<p class="conv-qui"><span>{{ tr.msg("responses-owner") }}{{ tr.colon() }}<bdi>{{ owner_name }}</bdi>{% if !to_review %} · {{ tr.msg("responses-verified") }} <time datetime="{{ verified }}">{{ tr.day(verified) }}</time>{% endif %}</span>
 {%- if archived %} <span class="mark mark-status">{{ tr.msg("responses-archived") }}</span>{% endif %}
 {%- if to_review %} <span class="mark mark-warn">{{ tr.msg("responses-to-review") }}</span>{% endif %}
 {%- if official %} <span class="mark mark-status">{{ tr.msg("responses-official") }}</span>{% endif %}
@@ -64,7 +64,7 @@
 <div class="response-text" lang="{{ b.code }}" dir="auto">{{ text }}</div>
 {%- endif %}
 {%- if let Some(r) = b.refused %}
-<p role="alert" class="form-error" tabindex="-1" autofocus>{% if !r.error.0.is_empty() %}{{ tr.msg(r.error.0) }} : {% endif %}{{ tr.msg(r.error.1) }}</p>
+<p role="alert" class="form-error" tabindex="-1" autofocus>{% if !r.error.0.is_empty() %}{{ tr.msg(r.error.0) }}{{ tr.colon() }}{% endif %}{{ tr.msg(r.error.1) }}</p>
 {%- if !can_edit %}
 <div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.body }}</div>
 <div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.email }}</div>

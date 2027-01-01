@@ -122,6 +122,11 @@ impl Tr<'_> {
         if self.0.is_some_and(|c| c.locale.is_rtl()) { "rtl" } else { "ltr" }
     }
 
+    /// Deux-points entre un nom et sa valeur : précédés d'une espace en français seulement.
+    pub(crate) fn colon(&self) -> &'static str {
+        if self.lang() == "fr" { " : " } else { ": " }
+    }
+
     /// Les langues proposées, dans l'ordre de l'outil.
     pub(crate) fn languages(&self) -> Vec<&'static Language> {
         self.1.languages().offered().to_vec()
@@ -230,6 +235,20 @@ mod tests {
         assert_eq!(day("ar", "2026-08-09"), "9 أغسطس 2026");
         for odd in ["", "—", "2026-13-01", "2026-00-01", "hier matin même", "éééééééé"] {
             assert_eq!(day("fr", odd), odd);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p1_t29_colon_follows_the_language() -> Result<(), super::I18nError> {
+        let i18n = super::I18n::load()?;
+        for (lang, colon, others) in [("fr", " : ", "3 de plus"), ("en", ": ", "3 more"), ("ar", ": ", "3 طلبات أخرى")]
+        {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.extend(lang.parse().ok().map(|lang| (axum::http::header::ACCEPT_LANGUAGE, lang)));
+            let tr = i18n.negotiate(&headers);
+            assert_eq!(tr.colon(), colon, "{lang}");
+            assert_eq!(tr.with("search-others", 3_u32), others, "{lang}");
         }
         Ok(())
     }

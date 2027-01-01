@@ -277,7 +277,7 @@ impl<'a> Reader<'a> {
             Filing::Product(code) => ("canvas-product", self.names.products.get(code.as_str()).cloned()),
             Filing::Priority(priority) => ("canvas-priority", Some(self.tr.msg(priority_key(*priority)))),
         };
-        format!("{} : {}", self.tr.msg(key), value.unwrap_or_else(|| self.lost()))
+        format!("{}{}{}", self.tr.msg(key), self.tr.colon(), value.unwrap_or_else(|| self.lost()))
     }
 
     /// Ce que dit le bloc ; `None` : il n'a rien à dire. Une liste vide est un texte à écrire.
@@ -335,7 +335,7 @@ impl<'a> Reader<'a> {
     /// Un bloc en une ligne : sa sorte, puis le début de ce qu'il dit.
     pub(crate) fn title(&self, block: &Block) -> String {
         let kind = self.face(&block.kind).1;
-        self.excerpt(block).map_or_else(|| kind.clone(), |said| format!("{kind} : {said}"))
+        self.excerpt(block).map_or_else(|| kind.clone(), |said| format!("{kind}{}{said}", self.tr.colon()))
     }
 
     /// Le début de ce qu'il dit, ou sa sorte s'il ne dit rien.

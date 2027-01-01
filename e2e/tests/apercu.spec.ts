@@ -149,8 +149,13 @@ test("ac_p5_t7_preview_follows_the_chosen_block_e2e", async ({ page }) => {
   const shown = frame.locator(".ecran:visible");
   await expect(shown).toHaveAttribute("id", "langue");
   // Le bloc choisi, puis « Aperçu » : l'écran où le visiteur le lit, marqué dans le dessin ; le clavier reste dans l'éditeur.
+  const lit = page.locator("#apercu-montre");
+  await expect(lit).toHaveAttribute("aria-pressed", "true");
   await page.locator("#bloc-3").click();
+  // P1-T29 : derrière le panneau du bloc, l'aperçu ne se voit pas ; son bouton n'est donc pas allumé.
+  await expect(lit).toHaveAttribute("aria-pressed", "false");
   await page.locator("#cote-apercu").click();
+  await expect(lit).toHaveAttribute("aria-pressed", "true");
   await expect(panel).toBeHidden();
   await expect(preview).toBeVisible();
   await expect(shown).toHaveAttribute("data-blocs", /(^| )3 /);

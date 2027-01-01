@@ -148,7 +148,7 @@ async fn ac_p2_t30_changes_sit_between_messages_in_french_and_arabic() -> R {
     assert!(!fr.contains(r#"class="changes""#));
 
     let ar = page.thread(&page.cookie, "ar").await?;
-    assert!(ar.contains("أُسندت إلى <bdi>") && ar.contains("حُلّ الطلب"), "{ar}");
+    assert!(ar.contains("أُسندت إلى <bdi>") && ar.contains("أُنهي الطلب"), "{ar}");
     Ok(())
 }
 

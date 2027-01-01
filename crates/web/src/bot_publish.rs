@@ -212,7 +212,8 @@ fn behind(changes: &[Change], graph: &Graph, served: &[Locale], tr: &Tr<'_>) -> 
         }
         let says = texts.into_iter().filter_map(|(label, codes)| {
             let left: Vec<Locale> = served.iter().filter(|l| !codes.contains(&l.as_str())).copied().collect();
-            (!left.is_empty()).then(|| format!("{label} : {}", tr.with("publish-behind", languages(&left, tr))))
+            (!left.is_empty())
+                .then(|| format!("{label}{}{}", tr.colon(), tr.with("publish-behind", languages(&left, tr))))
         });
         let place = block_place(flow, id, change.title.clone());
         spots.push(Spot { place: Some(place), says: says.collect() });

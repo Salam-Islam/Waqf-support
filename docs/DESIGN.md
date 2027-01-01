@@ -105,7 +105,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   telles quelles : 2 ») est une ligne `role="status"` sous les segments ; un refus s'écrit sous les gestes.
 - Navigation (P1-T22c) : une icône et un mot par entrée, jamais une icône seule. Un nombre seulement pour ce qui attend
   quelqu'un : À moi (à traiter), Libres, Mentions non lues ; « Toutes » n'en a pas. En bas, « Réglages » (une page, selon
-  les droits), les commandes (Ctrl K), l'aide du clavier et le profil.
+  les droits) et le profil. Les commandes (Ctrl K) et l'aide des touches sont sous le profil, avec leur nom et leur touche (P1-T29) :
+  deux icônes sans mot ne se devinaient pas. Sur un écran tactile étroit, elles n'y sont pas.
+- Une demande au téléphone (P1-T29) : trois gestes sur une ligne, les autres derrière « … » ; `.aller-repondre`, seul bouton plein
+  tant que le champ est hors de l'écran. Un mot court qui inquiète s'explique quand on l'ouvre (`.mot-dit`), souligné de points.
 - Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
   (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
   invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page
@@ -124,7 +127,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   - Un fichier se choisit par `.fichier` : notre bouton, dans la langue de l'outil, sous le vrai champ invisible ; puis son nom.
   - Au téléphone, les champs et boutons de `.reglages-form` font 44 px de haut au moins, et le texte d'un champ 16 px (sous 16, l'iPhone agrandit la page).
   - Sur une page de réglage (`.reglage-bloc`) : le nom et l'explication d'un côté, ce qu'on règle de l'autre (Shopify, modèle
-    « Settings ») ; un nombre se lit en face de son nom ; un bouton d'enregistrement par bloc (Primer, « Saving »).
+    « Settings ») ; un nombre se lit en face de son nom ; un bouton d'enregistrement par bloc (Primer, « Saving »), discret, plein quand
+    son formulaire a changé (P1-T29).
   - Page « IA » et boîtes mail (P1-T27d) : une page qui s'enregistre en une fois est un seul formulaire coupé en blocs, avec un seul
     bouton (`.champs`). Le repli des limites dit leur valeur ; celui du service extérieur s'ouvre quand il reste une condition à
     cocher ; celui d'une boîte dit ses serveurs, et un mot de passe absent reste devant avec sa commande.

@@ -19,7 +19,7 @@ use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, 
 use domain::team_hours::TeamHours;
 use domain::time_zone::TimeZone;
 use domain::updates::{UpdateMode, Waiting};
-use store::bot::BotStoreError;
+use store::bot::{BotStoreError, Live};
 use store::conversation::RepoError;
 use store::inbound::{self, InboundError};
 use store::mailboxes;
@@ -216,8 +216,27 @@ async fn bot(state: &AppState) -> &'static str {
         (None, _) | (_, None) => "hub-off",
         (Some(Source::Example(_)), _) => "hub-bot-example",
         (Some(source), _) if today(state, source).await.is_some() => "hub-on",
-        _ => "hub-bot-stopped",
+        _ => silent(state).await.unwrap_or(BROKEN),
     }
+}
+
+const BROKEN: &str = "hub-bot-broken";
+
+/// Pourquoi le bot réglé ne se montre pas (P1-T29) : l'équipe l'a arrêté, n'a encore rien mis en ligne, ou il est en panne. L'outil
+/// arrête lui-même une version qu'il refuse au chargement : c'est une panne, pas un choix.
+async fn silent(state: &AppState) -> Result<&'static str, BotStoreError> {
+    let mut conn = state.pool.acquire().await?;
+    Ok(match store::bot::live(&mut conn).await? {
+        Live::Stopped { version: Some(_) } if store::bot_live::stopped_broken(&mut conn).await? => BROKEN,
+        Live::Stopped { version: Some(_) } => "hub-bot-stopped",
+        Live::Stopped { version: None } => "hub-bot-never",
+        Live::Running { .. } => BROKEN,
+    })
+}
+
+/// Réglé pour le public, mais rien ne s'y montre.
+fn is_silent(bot: &str) -> bool {
+    matches!(bot, "hub-bot-stopped" | "hub-bot-never" | BROKEN)
 }
 
 /// Une durée en toutes lettres ; 0 : jamais, ou aucun délai où « jamais » n'est pas un choix.
@@ -234,7 +253,7 @@ pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
 
 /// Durées qu'on ne change presque jamais. Une durée qui protège un compte ou
 /// efface une donnée personnelle n'y est pas : elle reste à l'écran.
-const SELDOM: [&str; 10] = [
+pub(crate) const SELDOM: [&str; 10] = [
     "sla_soon_hours",
     "reply_cancel_secs",
     "notice_keep_hours",
@@ -401,11 +420,10 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 duration("article_review_days"),
                 link(everyday, "/admin/links", "links-title", active(i64::try_from(read.links).unwrap_or(i64::MAX))),
                 match *state.bot {
-                    Door::Server(_) => watched(server("rail-bot", read.bot), read.bot == "hub-bot-stopped"),
-                    Door::Screen { .. } => watched(
-                        link(everyday, "/admin/public#bot", "rail-bot", tr.msg(read.bot)),
-                        read.bot == "hub-bot-stopped",
-                    ),
+                    Door::Server(_) => watched(server("rail-bot", read.bot), is_silent(read.bot)),
+                    Door::Screen { .. } => {
+                        watched(link(everyday, "/admin/public#bot", "rail-bot", tr.msg(read.bot)), is_silent(read.bot))
+                    }
                 },
                 protection("setting-bot_lockout_hours", delay(tr, read.rules)),
                 protection("setting-bot_second_person", tr.msg(second_key(read.rules.second))),

@@ -194,7 +194,7 @@
 <ol role="list">
 {%- for card in canvas.cards %}
 <li class="bloc" id="bloc-{{ card.id }}" data-genre="{{ card.tone }}" data-x="{{ card.x }}" data-y="{{ card.y }}" data-height="{{ card.height }}" data-dx="{{ card.offset.x() }}" data-dy="{{ card.offset.y() }}" data-gx="{{ card.kept.x() }}" data-gy="{{ card.kept.y() }}" data-next="{{ card.next }}">
-<p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %} : <bdi>{{ name }}</bdi>{% endif %}</span></p>
+<p class="bloc-tete"><svg class="icon{% if card.icon == "block-start" || card.icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ card.icon }}"/></svg><span>{{ card.kind }}{% if let Some(name) = card.name %}{{ tr.colon() }}<bdi>{{ name }}</bdi>{% endif %}</span></p>
 {%- if card.has_body %}
 <div class="bloc-texte">
 <p dir="auto"{% if let Some(field) = drawn.writes(&card.id, None) %} data-ecrit="{{ field }}" title="{{ tr.msg("write-here") }}"{% endif %}>{% for part in card.body %}{% if let Look::Cited = part.look %}<b>{{ part.text }}</b>{% else %}{{ part.text }}{% endif %}{% endfor %}{% if card.body.is_empty() %}{{ tr.msg("canvas-to-write") }}{% endif %}</p>
@@ -207,15 +207,15 @@
 <p class="bloc-couche"{% if mark.todo %} data-reste{% endif %}><b aria-hidden="true">{{ mark.sign }}</b><span>{{ mark.text }}</span></p>
 {%- endif %}
 {%- if let Some((first, more)) = card.fault %}
-<p class="bloc-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg><span><span class="visually-hidden">{{ tr.msg("fault-title") }} : </span>{{ first }}</span>{% if *more > 0 %}<b>+{{ more }}</b>{% endif %}</p>
+<p class="bloc-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg><span><span class="visually-hidden">{{ tr.msg("fault-title") }}{{ tr.colon() }}</span>{{ first }}</span>{% if *more > 0 %}<b>+{{ more }}</b>{% endif %}</p>
 {%- endif %}
 {%- if let Some(note) = card.note %}
-<p class="bloc-note"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg><span><span class="visually-hidden">{{ tr.msg("bot-note-title") }} : </span><bdi>{{ note }}</bdi></span></p>
+<p class="bloc-note"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg><span><span class="visually-hidden">{{ tr.msg("bot-note-title") }}{{ tr.colon() }}</span><bdi>{{ note }}</bdi></span></p>
 {%- endif %}
 {%- if !card.exits.is_empty() %}
 <ul role="list">
 {%- for exit in card.exits %}
-<li><span dir="auto"{% if let Some(field) = drawn.writes(&card.id, Some(loop.index0)) %} data-ecrit="{{ field }}" title="{{ tr.msg("write-here") }}"{% endif %}>{{ exit.name }}</span><span class="visually-hidden"> : {{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-or-link") }}"></span>{% endif %}</li>
+<li><span dir="auto"{% if let Some(field) = drawn.writes(&card.id, Some(loop.index0)) %} data-ecrit="{{ field }}" title="{{ tr.msg("write-here") }}"{% endif %}>{{ exit.name }}</span><span class="visually-hidden">{{ tr.colon() }}{{ exit.leads }}</span>{% if edits %}<span class="bloc-plus" data-ajoute data-de="{{ card.id }}" data-rang="{{ loop.index0 }}" aria-hidden="true" title="{{ tr.msg("new-or-link") }}"></span>{% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
@@ -252,7 +252,7 @@
 {%- when Row::Exit { of, name, linked } %}
 <li role="treeitem" class="plan-sortie" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ of }}"><bdi>{{ name }}</bdi>{% if !linked %} <small>({{ tr.msg("canvas-unlinked") }})</small>{% endif %}</li>
 {%- when Row::Block { id, title, icon, note } %}
-<li role="treeitem" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ id }}" data-montre><svg class="icon{% if *icon == "block-start" || *icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><bdi>{{ title }}</bdi>{% if let Some(note) = note %} <small>({{ tr.msg(note.key()) }})</small>{% endif %}{% if *note != Some(Note::Again) %}{% if let Some(mark) = drawn.mark(id) %} <small{% if mark.todo %} class="plan-faute"{% endif %}><span aria-hidden="true">{{ mark.sign }}</span> {{ mark.text }}</small>{% endif %}{% if let Some(text) = drawn.note(id) %} <small class="plan-note"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg><span class="visually-hidden">{{ tr.msg("bot-note-title") }} : </span><bdi>{{ text }}</bdi></small>{% endif %}{% endif %}{% if drawn.is_wrong(id, note) %} <small class="plan-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg>{{ tr.msg("fault-title") }}</small>{% endif %}</li>
+<li role="treeitem" data-niveau="{{ line.level }}" aria-level="{{ line.level }}" data-bloc="{{ id }}" data-montre><svg class="icon{% if *icon == "block-start" || *icon == "pass" %} sens{% endif %}" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg><bdi>{{ title }}</bdi>{% if let Some(note) = note %} <small>({{ tr.msg(note.key()) }})</small>{% endif %}{% if *note != Some(Note::Again) %}{% if let Some(mark) = drawn.mark(id) %} <small{% if mark.todo %} class="plan-faute"{% endif %}><span aria-hidden="true">{{ mark.sign }}</span> {{ mark.text }}</small>{% endif %}{% if let Some(text) = drawn.note(id) %} <small class="plan-note"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#lock"/></svg><span class="visually-hidden">{{ tr.msg("bot-note-title") }}{{ tr.colon() }}</span><bdi>{{ text }}</bdi></small>{% endif %}{% endif %}{% if drawn.is_wrong(id, note) %} <small class="plan-faute"><svg class="icon mark-warn" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-warn"/></svg>{{ tr.msg("fault-title") }}</small>{% endif %}</li>
 {%- endmatch %}
 {%- endfor %}
 </ul>
@@ -354,7 +354,7 @@
 {%- endfor %}
 {%- if edits %}
 <div class="champ">
-<label for="suite-{{ sheet.id }}-{{ way.rank }}"><span id="sortie-{{ sheet.id }}-{{ way.rank }}" class="visually-hidden">{% if !way.inputs.is_empty() %}{{ label }} : {% else %}{% for text in way.said %}{% if loop.first %}{% for part in text.parts %}{{ part.text }}{% endfor %} : {% endif %}{% endfor %}{% endif %}</span>{{ tr.msg("way-to") }}</label>
+<label for="suite-{{ sheet.id }}-{{ way.rank }}"><span id="sortie-{{ sheet.id }}-{{ way.rank }}" class="visually-hidden">{% if !way.inputs.is_empty() %}{{ label }}{{ tr.colon() }}{% else %}{% for text in way.said %}{% if loop.first %}{% for part in text.parts %}{{ part.text }}{% endfor %}{{ tr.colon() }}{% endif %}{% endfor %}{% endif %}</span>{{ tr.msg("way-to") }}</label>
 <select id="suite-{{ sheet.id }}-{{ way.rank }}" data-suite data-de="{{ sheet.id }}" data-rang="{{ way.rank }}"{% if let Some(name) = &way.name %} data-nom="{{ name }}"{% endif %} data-etait="{% if let Some(to) = way.to %}{{ to.id }}{% endif %}">
 {%- if let Some(to) = way.to %}<option value="{{ to.id }}" selected>{{ to.short }}</option>{% else %}<option value="" selected>{{ tr.msg("way-free") }}</option>{% endif -%}
 </select>

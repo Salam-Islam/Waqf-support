@@ -25,7 +25,7 @@
 {%- if let Some(error) = error %}
 <p id="search-error" class="alerte" role="alert">{{ tr.msg(error) }}</p>
 {%- endif %}
-<nav class="segments" aria-label='{{ tr.msg("search-by") }}'><span aria-hidden="true">{{ tr.msg("search-by") }} :</span>
+<nav class="segments" aria-label='{{ tr.msg("search-by") }}'><span aria-hidden="true">{{ tr.msg("search-by") }}{{ tr.colon() }}</span>
 {%- for (way, key) in ways %}
 <a href="/search?{{ text_query }}by={{ way }}&amp;period={{ period }}"{% if **way == *by %} class="ici" aria-current="true"{% endif %}>{{ tr.msg(key) }}</a>
 {%- endfor %}
@@ -35,7 +35,7 @@
 <p id="bulk-result" role="status">{{ tr.msg(did) }} {{ changed }} · {{ tr.msg("search-bulk-same") }} {{ same }}</p>
 {%- endif %}
 {%- for (id, name) in to_answer %}
-<p class="hint"><a href="/kb/bulletins/{{ id }}/reply">{{ tr.msg("kb-bulletin-reply") }}</a> : <bdi>{{ name }}</bdi></p>
+<p class="hint"><a href="/kb/bulletins/{{ id }}/reply">{{ tr.msg("kb-bulletin-reply") }}</a>{{ tr.colon() }}<bdi>{{ name }}</bdi></p>
 {%- endfor %}
 <div class="colonnes">
 <div class="col resultats">
@@ -51,7 +51,7 @@
 {%- for h in g.shown %}{% call row(h) %}{% endcall %}{% endfor %}
 </ul>
 {%- if !g.rest.is_empty() %}
-<details class="res-autres"><summary>{{ g.rest.len() }} {{ tr.msg("search-others") }}</summary>
+<details class="res-autres"><summary>{{ tr.with("search-others", g.rest.len()) }}</summary>
 <ul class="res-liste">
 {%- for h in g.rest %}{% call row(h) %}{% endcall %}{% endfor %}
 </ul>

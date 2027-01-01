@@ -170,7 +170,7 @@ fn share(tr: &i18n::Tr<'_>, share: Share) -> String {
 fn bar(tr: &i18n::Tr<'_>, seen: Option<u64>, parts: &[(&'static str, &'static str, Option<u64>)]) -> Bar {
     let Some(seen) = seen else { return Bar { slices: Vec::new(), told: tr.msg("reports-few") } };
     let slices = bot_chart::bar(seen, &parts.iter().map(|(class, _, n)| (*class, *n)).collect::<Vec<_>>());
-    let told = parts.iter().filter_map(|(_, name, n)| n.map(|n| format!("{} : {n}", tr.msg(name))));
+    let told = parts.iter().filter_map(|(_, name, n)| n.map(|n| format!("{}{}{n}", tr.msg(name), tr.colon())));
     let mut told: Vec<String> = told.collect();
     if slices.iter().any(|slice| slice.class == "part-masque") {
         told.push(tr.msg("figures-masked"));

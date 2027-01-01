@@ -247,7 +247,7 @@ test("ac_p5_t7_typing_while_saving_e2e", async ({ page }) => {
   await name.fill("Nom ");
   await name.press("Enter");
   await page.keyboard.type("complet");
-  await expect(page.locator("#bloc-2")).toContainText("Question : Nom");
+  await expect(page.locator("#bloc-2")).toContainText("Champ à remplir : Nom");
   await page.keyboard.press("Enter");
   await expect.poll(() => kept(2).name).toBe("Nom complet");
   // Renommer, puis corriger aussitôt un texte qui cite l'ancien nom.

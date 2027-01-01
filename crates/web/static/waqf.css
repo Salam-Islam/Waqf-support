@@ -272,9 +272,10 @@ bdi { overflow-wrap: anywhere; }
 .rail-lien[aria-current] { font-weight: var(--gras-titre); }
 .rail-lien .count { position: absolute; inset-block-start: 4px; inset-inline-start: calc(50% + 8px); min-inline-size: 17px; box-sizing: border-box; margin: 0; padding: 0 var(--u1); border-radius: var(--angle-signe); background: var(--sur-nuit-2); color: var(--nuit); font-size: var(--t-11); font-weight: var(--gras-titre); line-height: 16px; }
 .rail-pied { display: flex; flex-direction: column; gap: var(--u1); margin-block-start: auto; }
-.rail-clavier { display: flex; justify-content: center; gap: var(--u1); }
-.rail-clavier > .icon-button { inline-size: 32px; block-size: 28px; color: inherit; }
-.rail-clavier > .icon-button:hover, .rail .profile-menu > summary:hover, .rail .profile-menu:is([open], :has(> [aria-current])) > summary { background: var(--nuit-2); color: var(--sur-nuit); }
+/* Les outils du clavier, avec leur nom et leur touche (P1-T29) : sous le profil, pas en icônes à deviner. Rien sur un écran tactile étroit. */
+.profile-clavier { margin-block-start: var(--u1); border-block-start: 1px solid var(--trait-doux); padding-block-start: var(--u1); }
+.profile-clavier button { justify-content: space-between; gap: var(--u4); }
+.rail .profile-menu > summary:hover, .rail .profile-menu:is([open], :has(> [aria-current])) > summary { background: var(--nuit-2); color: var(--sur-nuit); }
 .profile-lien a[aria-current] { font-weight: var(--gras-titre); }
 .rail .profile-choices :is(a, button):focus-visible { outline-color: var(--action); }
 .profile-choices .profile-lien { margin-block: var(--u1) 0; padding: var(--u1) 0 0; border-block-start: 1px solid var(--trait-doux); font-size: inherit; }
@@ -365,7 +366,6 @@ bdi { overflow-wrap: anywhere; }
 @media (max-height: 28rem) {
   .rail-lien { min-block-size: 28px; gap: 0; padding-block: 0; }
   .rail-lien .icon { inline-size: 16px; block-size: 16px; }
-  .rail-clavier { display: none; }
 }
 /* Trop bas pour une ligne de plus : « Demander » partage celle du volet, son nom reste lu. */
 @media (max-height: 43rem) and (min-width: 48rem) {
@@ -408,12 +408,10 @@ bdi { overflow-wrap: anywhere; }
   .rail-autres > ul { position: static; padding: 0; border: 0; box-shadow: none; font-size: inherit; }
   .rail-autres > ul .rail-lien .icon { color: inherit; }
   #rail-plus .rail-pied { gap: 2px; margin: var(--u1) 0 0; border-block-start: 1px solid var(--trait-doux); padding-block-start: var(--u1); }
-  #rail-plus :is(.rail-lien, .rail-clavier > .icon-button, .profile-menu > summary) { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--u3); box-sizing: border-box; inline-size: 100%; min-block-size: 44px; padding: 0 var(--u2); border-radius: var(--angle); color: var(--encre); font-size: inherit; font-weight: var(--gras-texte); text-align: start; }
+  #rail-plus :is(.rail-lien, .profile-menu > summary) { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--u3); box-sizing: border-box; inline-size: 100%; min-block-size: 44px; padding: 0 var(--u2); border-radius: var(--angle); color: var(--encre); font-size: inherit; font-weight: var(--gras-texte); text-align: start; }
   #rail-plus .icon { margin: 0; inline-size: 20px; block-size: 20px; stroke-width: 1.3; }
-  #rail-plus :is(.rail-lien, .icon-button, .profile-menu > summary):hover, #rail-plus .profile-menu[open] > summary { background: var(--lettre); }
+  #rail-plus :is(.rail-lien, .profile-menu > summary):hover, #rail-plus .profile-menu[open] > summary { background: var(--lettre); }
   #rail-plus :is(.rail-lien, summary)[aria-current] { background: var(--action-fond); color: var(--action-fort); font-weight: var(--gras-titre); }
-  .rail-clavier { display: flex; flex-direction: column; gap: 2px; }
-  .rail-clavier > .icon-button::after { content: attr(title); }
   #rail-plus .profile-menu > summary .visually-hidden { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; white-space: normal; }
   /* Le nom est déjà sur la ligne au-dessus. */
   #rail-plus .profile-nom { display: none; }
@@ -422,6 +420,7 @@ bdi { overflow-wrap: anywhere; }
   .screen:not(.demande, .ouverte, .seule) .volet { min-block-size: 100dvh; }
   .volet-js:not(.plie) .volet { position: fixed; inset: 0; z-index: var(--z-flotte); overflow-y: auto; }
 }
+@media (max-width: 47.9375rem) and (pointer: coarse) { .profile-clavier { display: none; } }
 /* Jusqu'à sept entrées sur un téléphone : le volet et « Demander » ne montrent que leur icône, leur nom reste lu. */
 @media (max-width: 27rem) {
   .rail { gap: 0; padding-inline: 2px; }
@@ -477,6 +476,10 @@ bdi { overflow-wrap: anywhere; }
 .badge-alerte { display: inline-flex; padding: 2px var(--u2); border-radius: var(--angle-signe); background: var(--alerte-fond); color: var(--alerte); font-size: var(--t-12); font-weight: var(--gras-nom); }
 /* À vérifier, sans danger immédiat : le rouge reste à l'urgent, au refus et au danger. */
 .badge-alerte.prudence { background: var(--prudence-fond); color: var(--prudence); }
+/* Un mot qui s'explique quand on l'ouvre (P1-T29). */
+.mot-dit > summary { min-block-size: 24px; padding: 0; border-radius: var(--angle-signe); }
+.mot-dit .badge-alerte { text-decoration: underline dotted; text-underline-offset: 3px; }
+.mot-dit > .menu-choix { inset-inline: 0 auto; inline-size: min(20rem, 80vw); margin: 0; padding: var(--u3) var(--u4); font-size: var(--t-13); line-height: 1.5; }
 .statut { color: var(--encre-2); }
 .statut .pri { color: var(--alerte); font-weight: var(--gras-nom); }
 .conv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-inline-start: auto; }
@@ -484,6 +487,8 @@ bdi { overflow-wrap: anywhere; }
 .conv-actions .btn-2 { margin-inline-start: var(--u1); }
 .conv-actions .btn-3 { padding-inline: var(--u2); }
 .conv-actions .btn-2 .icon { color: var(--fait); }
+/* Seulement au téléphone : les deux menus ouverts depuis « … », et le chemin direct vers la réponse. */
+.conv-actions :is(.vide, .d-ici), .aller-repondre { display: none; }
 #triage-status { margin: var(--u1) 0 0; font-size: var(--t-13); }
 #triage-status:empty { display: none; }
 .fil { flex: 1 1 0; min-block-size: 6rem; overflow-y: auto; padding-block: var(--u5) var(--u4); padding-inline: var(--marge); }
@@ -833,6 +838,15 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
   .conv-actions { position: relative; }
   .conv-actions .menu { position: static; }
   .conv-actions .menu-choix { inset-inline: var(--u2) 0; }
+  .conv-actions .range > summary { display: none; }
+  .conv-actions .vide { display: block; }
+  .conv-actions .d-ici { display: flex; }
+  .conv-actions :is(.btn-2, .btn-3, .icon-button, .menu-choix button) { min-block-size: 44px; }
+  .conv-actions .icon-button { min-inline-size: 44px; }
+  .conv-qui { position: relative; }
+  .mot-dit { position: static; }
+  .mot-dit > .menu-choix { inline-size: auto; inset-inline: 0; }
+  .aller-repondre:not([hidden]) { position: sticky; inset-block-end: var(--u3); z-index: 1; display: flex; align-self: center; min-block-size: 44px; }
   /* Panneau ouvert par-dessus tout : « Enregistré » ou le refus se lisent au bas de l'écran. */
   .flux:has(+ .fiche[open]) #triage-status:not(:empty) { position: fixed; inset-block-end: 0; inset-inline: 0; z-index: calc(var(--z-flotte) + 1); padding: var(--u3) var(--u4); border-block-start: 1px solid var(--trait); background: var(--papier); }
 }
@@ -1812,7 +1826,10 @@ main > .droits-revue { max-inline-size: var(--texte); }
 .reglage-bloc { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); gap: var(--u2) var(--u12); padding-block-start: var(--u5); border-block-start: 1px solid var(--trait-doux); }
 .seule > main > .reglage-bloc + .reglage-bloc { margin-block-start: var(--u6); }
 .reglage-bloc > div > :first-child { margin-block-start: 0; }
-.reglage-bloc .hint { font-size: var(--t-13); }
+/* L'aide d'un champ reste près de lui ; le champ suivant est plus loin. */
+.reglage-bloc .hint + label { margin-block-start: var(--u4); }
+/* Ce qui vient de changer et attend d'être enregistré : son bouton passe au plein. */
+.reglages-form[data-modifie] .button-neutral:not([type="button"]) { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .reglage-bloc .usages > label, .reglage-bloc :is(.reglages-form, .reglages-form > .plus) > label:has(> input[type="number"]) { display: flex; align-items: center; justify-content: space-between; gap: var(--u4); }
 .reglage-bloc :is(.reglages-form, .reglages-form > .plus) > label > input[type="number"] { flex: none; inline-size: 6.5rem; margin: 0; }
 .reglage-bloc :is(.reglages-form, .champs) > label > select { display: block; margin-block-start: var(--u1); }

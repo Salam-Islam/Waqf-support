@@ -90,7 +90,8 @@ impl Faults {
                 GraphPlace::Block(id) => faults.blocks.entry(id).or_default(),
             };
             let said = tr.msg(key(finding.code));
-            let said = if locales.is_empty() { said } else { format!("{said} : {}", languages(&locales, tr)) };
+            let said =
+                if locales.is_empty() { said } else { format!("{said}{}{}", tr.colon(), languages(&locales, tr)) };
             match finding.level {
                 Level::Error => place.errors.push(said),
                 Level::Advice => place.advice.push(said),

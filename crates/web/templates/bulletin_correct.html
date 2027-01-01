@@ -17,7 +17,7 @@
 {%- endif %}
 {%- if let Some(r) = current %}
 <section aria-labelledby="current"><h2 id="current">{{ tr.msg("kb-bulletin-current") }}</h2>
-<p class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}{% if let Some(key) = r.lasts %} · {{ tr.msg("kb-bulletin-duration") }} : {{ tr.msg(key) }}{% endif %}</p>
+<p class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}{% if let Some(key) = r.lasts %} · {{ tr.msg("kb-bulletin-duration") }}{{ tr.colon() }}{{ tr.msg(key) }}{% endif %}</p>
 {%- let shown = r.products %}
 {%- include "bulletin_products.html" %}
 {%- if shown.names.is_empty() && !form.products.is_empty() %}

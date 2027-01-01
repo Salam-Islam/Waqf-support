@@ -27,7 +27,7 @@ use store::service_settings::{
 use store::sessions::ReauthPurpose;
 use store::{anonymise, retention};
 
-use crate::admin_home::spoken;
+use crate::admin_home::{SELDOM, spoken};
 use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
@@ -132,6 +132,8 @@ struct SettingsPage<'a> {
     /// Objectifs par priorité, la plus pressée d'abord : libellé, première réponse, résolution.
     targets: Vec<(&'static str, Input, Input)>,
     lasting: Vec<Input>,
+    /// Durées qui servent rarement, sous un repli (P1-T29).
+    seldom: Vec<Input>,
     /// Rendre anonymes les vieilles demandes (P2-T8b5) : la case, et ses mois.
     anonymise_on: bool,
     anonymise: Option<Input>,
@@ -151,7 +153,7 @@ struct SettingsPage<'a> {
     /// La personne peut changer les réglages sensibles (D20) : fermeture, suppression, protections du bot.
     owner: bool,
     /// Rappels, pauses, signature : ce qui est en place, dit sur le repli (P1-T27).
-    folded: [String; 3],
+    folded: [String; 4],
     /// Une saisie refusée se lit : les replis restent ouverts.
     unfolded: bool,
 }
@@ -319,6 +321,7 @@ pub(crate) async fn show(
     if let Some(months) = anonymise.as_mut().filter(|months| !anonymise_on && months.value.is_empty()) {
         months.value = limits::ANONYMISE_USUAL_MONTHS.to_string();
     }
+    let (seldom, lasting) = lasting.into_iter().partition(|f: &Input| SELDOM.contains(&f.field.name));
     let (reminders_version, reminders) =
         draft.reminders.unwrap_or_else(|| (loaded.reminders_version, shown(REMINDERS, set.reminders.values())));
     let reminders = REMINDERS.iter().zip(reminders).map(input).collect();
@@ -350,6 +353,7 @@ pub(crate) async fn show(
             tr.with("settings-reminders-now", soon),
             offered.join(" · "),
             tr.with("hub-languages", u32::try_from(signed_in).unwrap_or_default()),
+            spoken(&tr, &BOT_REVIEW, every.days()),
         ];
         render(&SettingsPage {
             tr,
@@ -362,6 +366,7 @@ pub(crate) async fn show(
             everyday,
             targets,
             lasting,
+            seldom,
             anonymise_on,
             anonymise,
             anonymise_usual: limits::ANONYMISE_USUAL_MONTHS,
