@@ -355,6 +355,25 @@ async fn ac_p1_t26_rare_gestures_are_folded_and_in_the_palette() -> R<()> {
 }
 
 #[tokio::test]
+async fn ac_p1_t26_ctrl_enter_is_listed_where_a_text_can_leave() -> R<()> {
+    // Aide des touches : Ctrl Entrée tant qu'un texte peut partir, même une note seule (demande close) ; jamais pour un lecteur.
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let contact = new_contact(&pool, "Omar", "omar@example.org", true).await?;
+    let number = conv(&pool, &contact, "Écran éteint", "closed", 60).await?;
+    let (_, agent) = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (_, viewer) = signed_in(&pool, "viewer@example.org", "viewer").await?;
+    let key = "Envoyer la réponse, ou ajouter la note";
+    let (status, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("id=\"note-body\"") && html.contains(key), "{html}");
+    assert!(!html.contains("id=\"palette-action-reply\""), "{html}");
+    let (_, html) = get(&app, &format!("/c/WS-{number}"), &viewer).await?;
+    assert!(!html.contains(key), "{html}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn ac_p1_t26_rare_pages_are_under_more_and_in_the_palette() -> R<()> {
     // Les pages rares sont sous « Plus » et dans la palette ; ouverte, une page garde sa marque. Peu de pages : pas de menu.
     let (pool, _db) = testkit::db::fresh().await?;
@@ -374,5 +393,11 @@ async fn ac_p1_t26_rare_pages_are_under_more_and_in_the_palette() -> R<()> {
     let (_, html) = get(&app, "/inbox?view=mine", &viewer).await?;
     let pages = html.split("class=\"rail-pages\"").nth(1).and_then(|s| s.split("</nav>").next()).unwrap_or_default();
     assert!(!pages.contains("<details class=\"rail-autres\"") || pages.matches("rail-lien").count() > 4);
+    // Un agent a trois pages (réponses types, bot, chiffres) : trois tiennent en vue, sans menu.
+    let (_, agent) = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (_, html) = get(&app, "/inbox?view=mine", &agent).await?;
+    let pages = html.split("class=\"rail-pages\"").nth(1).and_then(|s| s.split("</nav>").next()).ok_or("pages")?;
+    assert_eq!(pages.matches("rail-lien").count(), 3, "{pages}");
+    assert!(!pages.contains("rail-autres"), "{pages}");
     Ok(())
 }
