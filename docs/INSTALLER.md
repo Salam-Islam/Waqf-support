@@ -8,10 +8,6 @@ Guide court pour une première installation. Il suffit de savoir ouvrir une conn
 
 ![Installer en cinq étapes : la machine, le nom de domaine, install.sh, le premier compte, la boîte mail ; puis le détail de ce que fait install.sh](schemas/installation.svg)
 
-> **La version numérotée 0.9.0 est plus ancienne que ce guide.** Tant que c'est la dernière, les commandes ci-dessous l'installent sur
-> Debian 13 seulement, sans la commande `waqf`, sans l'écran « Boîtes mail », sans le modèle AWS ni le chart Kubernetes. Pour une
-> vraie installation, attendez la version suivante : ce qu'apporte chacune est dans [`VERSIONS.md`](VERSIONS.md).
-
 ## Ce qu'il faut
 
 | Quoi | Détail |
@@ -141,8 +137,8 @@ sudo bash waqf-support/deploy/install.sh           # reprend là où il s'était
 
 ### Depuis votre propre copie
 
-Facultatif : vous publiez et signez vous-même l'image, et ne dépendez plus de notre dépôt. **À choisir avant d'installer**, avec une version
-plus récente que la 0.9.0, qui ne le permet pas encore.
+Facultatif : vous publiez et signez vous-même l'image, et ne dépendez plus de notre dépôt. **À choisir avant d'installer**, avec la version
+0.10.0 ou une plus récente.
 
 1. Créez sur GitHub un dépôt **vide et public** (pas un « fork », qui arrive avec nos étiquettes et sa publication éteinte).
 2. Envoyez-y la version voulue, depuis votre ordinateur (remplacez `Mon-Asso/support`) :

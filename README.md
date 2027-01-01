@@ -67,7 +67,6 @@ L'interface existe en français, en anglais et en arabe (de droite à gauche), e
 
 **Avant la mise en production**
 
-- [ ] Publier une version numérotée qui contient ce que décrivent les guides (la 0.9.0 est plus ancienne)
 - [ ] Une copie des sauvegardes hors du serveur réglée et relue en vrai (la fonction existe, éteinte tant qu'aucun stockage n'est donné)
 - [ ] Alerte automatique depuis une autre machine quand une tâche s'arrête ou qu'un email se perd (la sonde existe, personne n'est encore prévenu)
 - [ ] Test d'intrusion, et exercice de restauration sur une machine neuve
@@ -124,7 +123,7 @@ secrets et l'analyse de l'image. Méthode : [`docs/TESTING.md`](docs/TESTING.md)
 
 ## Installer et développer
 
-Tant que la dernière version numérotée est la 0.9.0, lire d'abord l'avertissement en tête du guide. Il faut une machine virtuelle Debian 13 ou Ubuntu LTS (chez AWS, OVHcloud, Hetzner ou un autre hébergeur), un nom de domaine et une boîte mail.
+Il faut une machine virtuelle Debian 13 ou Ubuntu LTS (chez AWS, OVHcloud, Hetzner ou un autre hébergeur), un nom de domaine et une boîte mail.
 Une commande contrôle la machine, la prépare, vérifie la signature de l'image et démarre l'application. L'image est encore privée :
 un accès se demande au responsable du projet.
 
