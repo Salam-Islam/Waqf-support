@@ -723,7 +723,9 @@ fn ac_p2_t22m_mutation_without_baseline_keeps_a_witness() -> TestResult {
     let witness =
         "      - if: steps.part.outputs.count != '0'\n        run: just mutants-witness \"origin/$BASE_REF\" $SHARD\n";
     assert!(mutants.find(witness).ok_or("essai témoin absent")? < run, "essai témoin avant les mutants");
-    assert!(job(&ci, "check").ok_or("job check absent")?.contains("- run: just test\n"), "`check` joue tous les tests");
+    // En deux parts qui couvrent toute la liste (P2-T22o).
+    let parts = "- run: just test ${{ matrix.part }}/${{ strategy.job-total }}\n";
+    assert!(job(&ci, "check").ok_or("job check absent")?.contains(parts), "`check` joue tous les tests");
     let justfile = fs::read_to_string(root.join("justfile"))?;
     let recipe =
         justfile.split("\nmutants-witness BASE").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or_default();
@@ -753,11 +755,14 @@ fn ac_p2_t22n_check_survives_a_lost_tools_cache() -> TestResult {
     );
     assert!(check.contains("key: ${{ steps.tools-cache.outputs.cache-primary-key }}"), "même clé à l'écriture");
 
-    let changed = "if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'\n";
+    let emptied = "if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'\n";
+    // Écrit par la part qui lance clippy (P2-T22o) : son `target` a les dépendances de clippy et celles des tests.
+    let changed =
+        "if: github.ref == 'refs/heads/main' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true'\n";
     let clean = at(&format!("{changed}        run: |\n          cargo clean --workspace\n"))?;
     let saved = at(&format!("- {changed}        uses: actions/cache/save@"))?;
     assert!(clean < saved, "nos crates retirées avant l'écriture");
-    at(&format!("{changed}        run: rm -rf target\n"))?;
+    at(&format!("{emptied}        run: rm -rf target\n"))?;
 
     // La clé suit les dépendances, jamais le commit, et `mutants` relit la même.
     let key = |job: &str| job.lines().find_map(|l| l.trim().strip_prefix("key: cargo-").map(str::to_owned));
@@ -770,13 +775,51 @@ fn ac_p2_t22n_check_survives_a_lost_tools_cache() -> TestResult {
     );
 
     let runs: Vec<&str> = check.lines().filter_map(|l| l.trim().strip_prefix("- run: ")).collect();
-    let expected = ["rustup toolchain install", "just actions-origin", "just fmt-check", "just clippy", "just db-fast"];
-    let last = ["just test", "just deny", "just sqlx-check"];
+    let expected = ["rustup toolchain install", "just actions-origin", "just fmt-check", "just db-fast"];
+    let last = ["just test ${{ matrix.part }}/${{ strategy.job-total }}", "just deny", "just sqlx-check"];
     assert_eq!(runs, [expected.as_slice(), last.as_slice()].concat(), "aucun contrôle retiré");
     // Une clé sous l'étape (`if:`…) la rendrait facultative : la ligne d'après commence une autre étape ou un commentaire.
     for (line, next) in check.lines().zip(check.lines().skip(1)) {
         let alone = next.starts_with("      - ") || next.starts_with("      #");
         assert!(!line.starts_with("      - run: ") || alone, "contrôle sous condition : {line} / {next}");
+    }
+    Ok(())
+}
+
+/// P2-T22o : `check` et `e2e` tournent en deux parts, sans qu'aucun test ne soit perdu : nextest partage toute la liste,
+/// et Playwright donne à la part 1 exactement ce que la part 2 ne prend pas. Clippy, seul contrôle hors des deux parts, tourne
+/// dans la première. `publish` attend les deux parts (`needs` sur une matrice), et l'une rouge n'arrête pas l'autre.
+#[test]
+fn ac_p2_t22o_tests_split_without_losing_any() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    for name in ["check", "e2e"] {
+        let job = job(&ci, name).ok_or(format!("job {name} absent"))?;
+        let matrix = "\n    strategy:\n      fail-fast: false\n      matrix:\n        part: [1, 2]\n";
+        assert!(job.contains(matrix), "{name} : deux parts, chacune va au bout");
+        assert!(!job.contains("exclude:") && !job.contains("include:"), "{name} : aucune part retirée");
+        assert!(!job.contains("continue-on-error"), "{name} : aucun échec toléré");
+    }
+    let publish = job(&ci, "publish").ok_or("job publish absent")?;
+    assert!(publish.contains("\n    needs: [check, gitleaks, kani, e2e, image]\n"), "publish attend toutes les parts");
+    let check = job(&ci, "check").ok_or("job check absent")?;
+    assert!(check.contains("\n      - if: matrix.part == 1\n        run: just clippy\n"), "clippy dans la part 1");
+
+    let justfile = fs::read_to_string(root.join("justfile"))?;
+    let recipe = justfile.split("\ntest PART=\"\": ").nth(1).and_then(|s| s.split("\n\n").next());
+    let run = r#"cargo nextest run --workspace --locked --cargo-quiet {{ if PART == "" { "" } else { "--partition slice:" + PART } }}"#;
+    assert!(recipe.ok_or("recette test absente")?.contains(run), "sans part, tous les tests");
+
+    let e2e = job(&ci, "e2e").ok_or("job e2e absent")?;
+    let step = "      - run: npx playwright test --trace off\n        working-directory: e2e\n        env:\n          WAQF_E2E_PART: ${{ matrix.part }}\n";
+    assert!(e2e.contains(step), "chaque runner lance sa part");
+    let config = fs::read_to_string(root.join("e2e/playwright.config.ts"))?;
+    for line in [
+        "if (part === \"\") return projects;",
+        "firstPart.includes(p.name ?? \"\") === (part === \"1\")",
+        "part === \"1\" ? { grepInvert: second } : { grep: [second, /\\bac_p0_/] }",
+    ] {
+        assert!(config.contains(line), "partage de playwright.config.ts : {line}");
     }
     Ok(())
 }

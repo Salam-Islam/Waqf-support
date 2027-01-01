@@ -20,8 +20,9 @@ clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
 
 # Les tests de `store` utilisent une base jetable par test sur le PostgreSQL de dev, démarré au besoin.
-test: db-up db-roles
-    cargo nextest run --workspace --locked --cargo-quiet
+# PART (CI) : « 1/2 » ne lance que la première moitié, « 2/2 » l'autre ; chaque test est dans une moitié et une seule.
+test PART="": db-up db-roles
+    cargo nextest run --workspace --locked --cargo-quiet {{ if PART == "" { "" } else { "--partition slice:" + PART } }}
 
 # Rôles du cluster (0001, 0003) créés une fois, en série, par les vraies migrations sur une base jetable, avant les tests
 # parallèles : sur un PostgreSQL neuf (CI), deux tests qui créent le même rôle en même temps échouaient au hasard
