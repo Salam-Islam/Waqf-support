@@ -1832,11 +1832,11 @@ main > .droits-revue { max-inline-size: var(--texte); }
 .usages > #manque p { margin-block: 0 var(--u1); }
 .usages > #manque.a-regarder { margin-block: var(--u2) var(--u4); }
 #choix-service fieldset { margin-block-start: var(--u4); }
-.reglage-bloc > div > ul { padding-inline-start: var(--u5); }
+.reglage-bloc > div > ul:not([class]) { padding-inline-start: var(--u5); }
 /* Une boîte mail : ce qui est passé par elle, une ligne chacun. */
-.passages { margin: 0 0 var(--u3); }
-.passages div { display: flex; flex-wrap: wrap; gap: 0 var(--u1); }
-.passages dd { margin: 0; }
+.courriers { margin: 0 0 var(--u3); }
+.courriers div { display: flex; flex-wrap: wrap; gap: 0 var(--u1); }
+.courriers dd { margin: 0; }
 .boite .plus, #service .plus { max-inline-size: 34rem; }
 .service-gestes .btn-2 { box-sizing: border-box; }
 /* Un repli d'un seul tableau : son titre est le nom du repli (P1-T27). */

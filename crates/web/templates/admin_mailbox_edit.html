@@ -28,7 +28,8 @@
 {%- when Notice::Said(key) %}{{ tr.msg(key) }}
 {%- endmatch %}</p>
 {%- endif %}
-<form class="reglages-form" action="/admin/mailboxes/confirm" method="get">
+{#- `novalidate` : le navigateur bloquerait sans rien dire sur un champ rangé sous un repli fermé ; le serveur nomme le champ et ouvre le repli. #}
+<form class="reglages-form" action="/admin/mailboxes/confirm" method="get" novalidate>
 <input type="hidden" name="box" value="{{ id }}">
 <input type="hidden" name="version" value="{{ version }}">
 <section class="reglage-bloc">

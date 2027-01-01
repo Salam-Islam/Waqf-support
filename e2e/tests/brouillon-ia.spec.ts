@@ -185,6 +185,16 @@ async function settings(page: Page, context: BrowserContext, info: TestInfo, lan
     await look(page, info, `reglages-${lang}-${width}-${colorScheme}`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  // Une limite hors bornes, son repli refermé : la page le dit et rouvre le repli, au lieu d'un bouton qui ne fait rien (P1-T27d).
+  const fold = page.locator("#limites > summary");
+  await fold.press("Enter");
+  await page.locator('input[name="ai_calls_a_day"]').fill("5000");
+  await fold.press("Enter");
+  await page.locator("form[action='/admin/ai/confirm'] button").press("Enter");
+  await expect(page.locator("#reglage-erreur")).toBeFocused();
+  await expect(page.locator('input[name="ai_calls_a_day"]')).toBeVisible();
+  await expect(page.locator('input[name="ai_calls_a_day"]')).toHaveAttribute("aria-invalid", "true");
+  await page.goto("/admin/ai");
   const stored = () => sql("SELECT ai_on::text || ' ' || ai_calls_a_day FROM service_settings");
   for (const [press, state, calls] of [["Space", t.off, "40"], ["Space", t.back, "60"]] as const) {
     await on.press(press);
@@ -206,7 +216,7 @@ async function settings(page: Page, context: BrowserContext, info: TestInfo, lan
     await expect(page.locator(".fait")).toContainText(t.saved);
     expect(stored()).toBe(`${state === t.back} ${calls}`);
   }
-  expect(problems).toEqual([]);
+  expect(problems.filter((text) => !/422 \(Unprocessable|^info: Autofocus/.test(text))).toEqual([]);
 }
 
 test("ac_p6_t5_settings_fr_e2e", ({ page, context }, info) => settings(page, context, info, "fr"));

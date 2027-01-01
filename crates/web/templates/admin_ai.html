@@ -24,10 +24,13 @@
 <section class="reglage-bloc">
 <div>
 <h2>{{ tr.msg("ai-team") }}</h2>
+{%- if model %}
 <p class="hint" id="aide-usages">{{ tr.msg("ai-uses-help") }}</p>
+{%- endif %}
 </div>
 <div>
-<form class="reglages-form" action="/admin/ai/confirm" method="get">
+{#- `novalidate` : le navigateur bloquerait sans rien dire sur un champ rangé sous un repli fermé ; le serveur nomme le champ et ouvre le repli. #}
+<form class="reglages-form" action="/admin/ai/confirm" method="get" novalidate>
 <label><input type="checkbox" name="ai_on" value="1"{% if on %} checked{% endif %}{% if !owner || !model && !on %} disabled{% endif %} aria-describedby="aide-ai_on{% if !model %} sans-modele{% endif %}"> {{ tr.msg("setting-ai_on") }}</label>
 <p class="hint" id="aide-ai_on">{{ tr.msg("ai-on-help") }}{% if !owner %} {{ tr.msg("ai-owner-only") }}{% endif %}</p>
 {%- if model %}

@@ -31,7 +31,7 @@
 {%- if !ready %}
 {% include "mailbox_secret.html" %}
 {%- endif %}
-<dl class="passages">
+<dl class="courriers">
 {%- for (label, when) in line.passed() %}
 <div><dt>{{ tr.msg(label) }}</dt> <dd>{% if let Some(at) = when %}<time dir="ltr" data-local{% if let Some(iso) = at.iso %} datetime="{{ iso }}"{% endif %}>{{ at.at }} UTC</time>{% else %}{{ tr.msg("mailbox-never") }}{% endif %}</dd></div>
 {%- endfor %}
