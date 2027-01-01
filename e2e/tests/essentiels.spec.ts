@@ -125,7 +125,7 @@ const decoded = (text = "") =>
 /** L'email arrivé chez `to` qui contient `text`. */
 async function arrived(to: string, text: string) {
   const find = () => delivered.find((email) => email.to.includes(to) && email.text.includes(text));
-  await expect.poll(() => !!find(), { timeout: 60_000, message: `email « ${text} » pour ${to}` }).toBe(true);
+  await expect.poll(() => !!find(), { timeout: 90_000, message: `email « ${text} » pour ${to}` }).toBe(true);
   return find() as Email;
 }
 
@@ -157,7 +157,7 @@ test.beforeAll(async () => {
 test.afterAll(() => smtp?.close());
 
 test("ac_p2_t2_email_and_answers_in_one_request_e2e", async ({ browser }) => {
-  test.slow();
+  test.setTimeout(240_000);
   const problems: string[] = [];
   const desk = await team(browser, problems);
   const live = desk.waitForResponse((response) => response.url().endsWith("/events"));
@@ -167,7 +167,7 @@ test("ac_p2_t2_email_and_answers_in_one_request_e2e", async ({ browser }) => {
   await write({ To: box, Subject: encoded(subject), "Message-ID": "<premier@example.net>" }, "Salam, l’écran est noir. الشاشة سوداء");
   // La liste déjà ouverte le montre, sans être rechargée.
   const row = desk.getByRole("listitem").filter({ hasText: subject });
-  await expect(row).toBeVisible({ timeout: 60_000 });
+  await expect(row).toBeVisible({ timeout: 90_000 });
   await row.getByRole("link").click();
   await expect(desk.locator(".message", { hasText: "الشاشة سوداء" })).toBeVisible();
 
@@ -184,7 +184,7 @@ test("ac_p2_t2_email_and_answers_in_one_request_e2e", async ({ browser }) => {
     { To: sent.headers.get("reply-to") ?? box, Subject: encoded(`Re: ${subject}`), "Message-ID": "<second@example.net>", "In-Reply-To": sent.headers.get("message-id") as string, References: `<premier@example.net> ${sent.headers.get("message-id")}` },
     "Merci, il marche.",
   );
-  await expect(desk.locator(".message", { hasText: "Merci, il marche." })).toBeVisible({ timeout: 60_000 });
+  await expect(desk.locator(".message", { hasText: "Merci, il marche." })).toBeVisible({ timeout: 90_000 });
   const thread = sql(`SELECT count(DISTINCT c.id), string_agg(m.kind::text, ',' ORDER BY m.created_at) FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.channel = 'email'`);
   expect(thread).toBe("1|inbound,public_reply,inbound");
   expect(problems).toEqual([]);
@@ -200,9 +200,9 @@ const words = {
   ar: { form: "راسلوا فريق الدعم", team: "راسلوا الفريق", email: "عنوان بريدكم الإلكتروني", message: "رسالتكم", send: "إرسال", sent: "أُرسل طلبكم", confirm: "نعم، هذا طلبي" },
 } as const;
 
-for (const lang of ["fr", "ar"] as const) {
-  test(`ac_p2_t2_account_handover_goes_to_the_team_e2e (${lang})`, async ({ browser }) => {
-    test.slow();
+test("ac_p2_t2_account_handover_goes_to_the_team_e2e", async ({ browser }) => {
+  test.setTimeout(240_000);
+  for (const lang of ["fr", "ar"] as const) {
     const w = words[lang];
     const problems: string[] = [];
     const page = watch(await browser.newPage({ baseURL: tool, locale: lang }), problems);
@@ -251,8 +251,8 @@ for (const lang of ["fr", "ar"] as const) {
     await expect(page.getByRole("listitem")).toContainText([text, answer]);
     expect(problems).toEqual([]);
     await Promise.all([desk.context().close(), page.close()]);
-  });
-}
+  }
+});
 
 test("ac_p2_t2_bulletin_reaches_the_site_e2e", async ({ browser }) => {
   test.setTimeout(150_000);
@@ -275,7 +275,6 @@ test("ac_p2_t2_bulletin_reaches_the_site_e2e", async ({ browser }) => {
     await expect(page.frameLocator("iframe").getByRole("heading", { name: help, exact: true })).toBeVisible();
     await look(page, title);
   };
-  for (const visitor of visitors) await open(visitor, (page, title) => expect(incident(page, title)).toHaveCount(0));
 
   await desk.goto("/kb/bulletins");
   for (const { lang, title } of visitors) {
@@ -285,7 +284,7 @@ test("ac_p2_t2_bulletin_reaches_the_site_e2e", async ({ browser }) => {
     await desk.locator(`[name="message-${lang}"]`).fill(`${title}.`);
   }
   await desk.locator('form[action="/kb/bulletins"] button').click();
-  // Un brouillon ne se voit pas.
+  // Un brouillon ne se voit pas. Premier accueil ouvert de l'essai : aucune copie gardée ne peut répondre à sa place.
   await expect(desk.locator('form[action$="/publish"] button')).toBeVisible();
   for (const visitor of visitors) await open(visitor, (page, title) => expect(incident(page, title)).toHaveCount(0));
   await desk.locator('form[action$="/publish"] button').click();

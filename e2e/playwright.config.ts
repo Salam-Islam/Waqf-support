@@ -78,12 +78,12 @@ export default defineConfig({
     env: { CREDENTIALS_DIRECTORY: FORM_SECRETS },
     reuseExistingServer: false,
     timeout: 300_000,
-  }, {
+  }, ...(part === "1" ? [] : [{ // La part 1 n'a pas « essentiels ».
     command: `bash e2e/prepare-essentiels.sh ${MAIL_SECRETS} && SSL_CERT_FILE="$PWD/target/dev-mail/tls/ca.crt" cargo run --locked -q -p app -- e2e/essentiels.toml`,
     cwd: "..",
     url: "http://localhost:8082/readyz",
     env: { CREDENTIALS_DIRECTORY: MAIL_SECRETS },
     reuseExistingServer: false,
     timeout: 300_000,
-  }],
+  }])],
 });
