@@ -46,6 +46,65 @@ pub fn has_direction(lines: &[Line], linked: bool) -> bool {
     })
 }
 
+/// Découpe un texte en morceaux `(numéro, texte)`, sans rien ajouter ni perdre : un numéro de téléphone écrit avec des
+/// espaces (« +33 6 12 34 56 78 ») se lit à l'envers dans un texte arabe, et l'affichage l'isole de gauche à droite
+/// (P1-T22x). Un numéro commence par `+` ou `0`, hors d'un mot ou d'une adresse, et compte 8 à 18 chiffres ; deux signes au plus séparent ses groupes.
+#[must_use]
+pub fn phones(text: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let (mut done, mut previous) = (0, None);
+    for (start, c) in text.char_indices() {
+        let free = previous.is_none_or(|p: char| !p.is_alphanumeric() && !"+/.-_=#".contains(p));
+        previous = Some(c);
+        if start < done || !free || !matches!(c, '+' | '0') {
+            continue;
+        }
+        // Un seul chiffre de trop arrête la lecture : chaque départ lit un nombre borné de caractères.
+        let (mut end, mut digits) = (start, usize::from(c == '0'));
+        let (mut group, mut gap, mut spaced) = ((start, 0), 0_usize, false);
+        for (at, next) in text.get(start..).unwrap_or_default().char_indices().skip(1) {
+            if next.is_ascii_digit() {
+                // Un numéro complet suivi d'un « 0 » après une espace : c'est le numéro suivant.
+                if spaced && next == '0' && digits >= limits::PHONE_FULL_DIGITS {
+                    break;
+                }
+                if gap > 0 {
+                    group = (end, digits);
+                }
+                (end, digits, gap, spaced) = (start + at + 1, digits + 1, 0, false);
+                if digits > limits::PHONE_MAX_DIGITS {
+                    break;
+                }
+            } else if " .-()\u{a0}\u{202f}".contains(next) && gap < limits::PHONE_MAX_GAP {
+                gap += 1;
+                spaced |= next.is_whitespace();
+            } else {
+                // « 09:00 » ou « 24/7 » après un numéro : ce dernier groupe n'en fait pas partie.
+                if gap == 0 && ":/".contains(next) {
+                    (end, digits) = group;
+                }
+                break;
+            }
+        }
+        if !(limits::PHONE_MIN_DIGITS..=limits::PHONE_MAX_DIGITS).contains(&digits) {
+            continue;
+        }
+        // « (06) 12 » : la parenthèse ouvrante reste avec sa fermante.
+        let piece = text.get(start..end).unwrap_or_default();
+        let opened = text.get(done..start).unwrap_or_default().ends_with('(');
+        let start = if opened && piece.matches(')').count() > piece.matches('(').count() { start - 1 } else { start };
+        if start > done {
+            out.push((false, text.get(done..start).unwrap_or_default()));
+        }
+        out.push((true, text.get(start..end).unwrap_or_default()));
+        done = end;
+    }
+    if done < text.len() {
+        out.push((false, text.get(done..).unwrap_or_default()));
+    }
+    out
+}
+
 /// Découpe un texte en blocs. Une ligne vide sépare deux paragraphes ; aucun caractère visible n'est perdu, sauf les
 /// marques de liste (une liste numérotée s'affiche avec les numéros écrits : 1, 2, 3…).
 #[must_use]

@@ -13,6 +13,7 @@ use domain::inbox::{
     AgeFilter, AssigneeFilter, ChannelFilter, CodeFilter, InboxSort, InboxView, LanguageFilter, RelativeTime,
     ReplyFilter, neutralize_bidi, relative_time,
 };
+use domain::limits;
 use domain::routing::Availability;
 use domain::tag::TagSlug;
 use domain::{AgentId, ConversationNumber, ConversationPrefix, Timestamp, Version};
@@ -72,6 +73,17 @@ pub(crate) fn when(updated_us: i64, now: i64) -> (Option<u32>, Option<&'static s
     }
 }
 
+/// L'aperçu d'une réponse de l'équipe : son gras sans les étoiles, comme à la lecture. Coupé à la limite, un gras resté
+/// ouvert perd aussi les siennes. Jamais pour un texte reçu, où `**` est ce que la personne a écrit.
+fn reply_preview(text: &str) -> Option<String> {
+    let cut = text.chars().count() >= usize::from(limits::INBOX_PREVIEW_CHARS);
+    let mut plain = domain::richtext::authored_plain(text);
+    if cut && plain.matches("**").count() % 2 == 1 {
+        plain = plain.replacen("**", "", 1);
+    }
+    preview_text(&plain)
+}
+
 /// Aperçu affiché : nom des images au lieu de leur marque, sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
 pub(crate) fn preview_text(text: &str) -> Option<String> {
     let line = neutralize_bidi(&domain::quote::name_images(text)).split_whitespace().collect::<Vec<_>>().join(" ");
@@ -93,6 +105,7 @@ impl Row {
             (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
             row.from_junk.then_some(("warn", "mark-from-junk")),
             row.mention_unseen.then_some(("mention", "mark-mention-unseen")),
+            row.send_failed.then_some(("late", "mark-send-failed")),
             match row.sla {
                 SlaMark::Late => Some(("late", "mark-sla-late")),
                 SlaMark::Soon => Some(("soon", "mark-sla-soon")),
@@ -120,7 +133,7 @@ impl Row {
             marks: marks.into_iter().flatten().collect(),
             priority,
             ready: row.reply_ready,
-            preview: row.preview.as_deref().and_then(preview_text),
+            preview: row.preview.as_deref().and_then(if row.preview_ours { reply_preview } else { preview_text }),
             awaiting_reply: row.awaiting_reply,
             current: false,
         })

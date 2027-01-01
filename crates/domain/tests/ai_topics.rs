@@ -33,7 +33,7 @@ fn ac_p6_t10_topic_refused_with_its_line() {
     for (text, refused) in [
         ("don\nxx".to_owned(), TopicsError::TooShort(2)),
         ("don\n\nDons :".to_owned(), TopicsError::TooShort(3)),
-        (" : don".to_owned(), TopicsError::TooShort(1)),
+        (" : don".to_owned(), TopicsError::NoName(1)),
         ("Dons : don, …".to_owned(), TopicsError::TooShort(1)),
         ("don\nLes".to_owned(), TopicsError::TooCommon(2)),
         // Une voyelle écrite n'est pas une lettre.

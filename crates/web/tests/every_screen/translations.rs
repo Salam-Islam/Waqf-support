@@ -25,10 +25,6 @@ const NOT_WORDS: [&str; 9] = [
     "roles-colon",
 ];
 
-/// Déjà réécrits par P1-T22x, dans une branche à part : à retirer d'ici quand elle est fusionnée.
-const REWRITTEN_BY_T22X: [&str; 5] =
-    ["responses-body-help", "kb-body-help", "gesture-address", "bot-import-help", "mailbox-h-secret"];
-
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -231,7 +227,7 @@ fn ac_p1_t21_latin_pieces_to_copy_keep_their_order_in_arabic() -> R {
             let edge =
                 piece.ends_with(signs) || piece.starts_with(signs) || (piece.starts_with('.') && piece.len() > 1);
             let copied = reference.split(|c: char| c.is_whitespace() || "()\"[],;«»".contains(c)).any(|p| p == piece);
-            if latin && edge && copied && !REWRITTEN_BY_T22X.contains(&id.as_str()) {
+            if latin && edge && copied {
                 wrong.push(format!("{id} : {piece}"));
             }
         }

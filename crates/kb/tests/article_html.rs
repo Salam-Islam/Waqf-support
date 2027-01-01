@@ -589,3 +589,12 @@ fn ac_p2_t3_link_the_cleaner_refuses_is_reported() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn ac_p1_t22_phone_number_isolated_in_an_article() {
+    let body = ArticleBody::parse("اتصل على +33 6 12 34 56 78 أو `0612345678`").unwrap();
+    let html = render(&body, Locale::parse("ar").unwrap()).unwrap().html;
+    let html = html.as_str();
+    assert!(html.contains("<span dir=\"ltr\">+33 6 12 34 56 78</span>"), "{html}");
+    assert!(html.contains("<code dir=\"ltr\"><span dir=\"ltr\">0612345678</span></code>"), "{html}");
+}

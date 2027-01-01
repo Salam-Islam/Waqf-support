@@ -43,6 +43,9 @@ pub enum TopicsError {
     /// Un mot d'une lettre écarterait presque toutes les demandes.
     #[error("ligne {0} : mot trop court ou absent")]
     TooShort(usize),
+    /// `: don` : il manque le nom du sujet.
+    #[error("ligne {0} : nom du sujet manquant")]
+    NoName(usize),
     /// « Les », « the » : presque toutes les demandes le contiennent.
     #[error("ligne {0} : mot trop courant")]
     TooCommon(usize),
@@ -56,7 +59,11 @@ impl TopicsError {
     pub fn line(self) -> Option<usize> {
         match self {
             Self::TooMany => None,
-            Self::TooLong(line) | Self::TooShort(line) | Self::TooCommon(line) | Self::Sign(line) => Some(line),
+            Self::TooLong(line)
+            | Self::TooShort(line)
+            | Self::NoName(line)
+            | Self::TooCommon(line)
+            | Self::Sign(line) => Some(line),
         }
     }
 }
@@ -119,7 +126,10 @@ fn topic(line: &str, n: usize) -> Result<Topic, TopicsError> {
     {
         return Err(TopicsError::TooLong(n));
     }
-    if name.is_empty() || words.is_empty() {
+    if name.is_empty() {
+        return Err(TopicsError::NoName(n));
+    }
+    if words.is_empty() {
         return Err(TopicsError::TooShort(n));
     }
     Ok(Topic { name, words })
