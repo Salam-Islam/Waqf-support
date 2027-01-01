@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 # Rendu d'un article (P4-T1d) : seconde barrière, même version que `mail` (ADR 0015).
-ammonia = "=4.2.7"
+ammonia = "=4.2.9"
 # Plan du bot, textes et réponses : types validants du domaine.
 domain = { path = "../domain", version = "0.0.0" }
 # Lecture du Markdown d'un article (ADR 0015 §9) : le lecteur seul, le HTML est écrit par `article_html`.
