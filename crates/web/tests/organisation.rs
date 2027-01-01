@@ -1144,7 +1144,7 @@ async fn ac_p2_t32_hours_saved_shown_or_explained() -> R {
         post_form(&app, HOURS, who, &form).await
     };
     let part = |html: &str| -> R<String> {
-        let part = html.split_once(r#"<section id="horaires">"#).and_then(|(_, rest)| rest.split_once("</section>"));
+        let part = html.split_once(r#"<section id="horaires""#).and_then(|(_, rest)| rest.split_once("</section>"));
         Ok(part.ok_or("partie")?.0.to_owned())
     };
     let agent = account(&pool, "agent", 1).await?;
