@@ -148,8 +148,8 @@ test("ac_p6_t5_draft_ar_e2e", ({ page, context }, info) => journey(page, context
 // P6-T5b2d : une propriétaire éteint l'IA puis la rallume, avec sa clé (invitation, puis confirmation), dans sa langue.
 async function settings(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
   const t = {
-    fr: { on: "L’IA propose des réponses aux agents", off: "Éteint", back: "Allumé", saved: "Réglages enregistrés.", policy: "politique de confidentialité, publiée sur votre site" },
-    ar: { on: "يقترح الذكاء الاصطناعي ردودًا على الموظفين", off: "متوقف", back: "مفعّل", saved: "حُفظت الإعدادات.", policy: "سياسة خصوصية أخرى" },
+    fr: { on: "Allumer l’IA pour l’équipe", off: "Éteint", back: "Allumé", saved: "Réglages enregistrés.", policy: "politique de confidentialité, publiée sur votre site" },
+    ar: { on: "تشغيل الذكاء الاصطناعي للفريق", off: "متوقف", back: "مفعّل", saved: "حُفظت الإعدادات.", policy: "سياسة خصوصية أخرى" },
   }[lang];
   const problems: string[] = [];
   page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
