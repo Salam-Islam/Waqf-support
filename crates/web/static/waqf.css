@@ -802,7 +802,7 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 #parole-ouvrir { flex: none; border: 0; background: none; color: inherit; font: inherit; }
 #parole-ouvrir[aria-expanded="true"] { background: var(--nuit-2); color: var(--sur-nuit); }
 @media (max-width: 47.9375rem) { .parole { inset-block-start: 60px; inset-inline: var(--u2); inline-size: auto; max-block-size: calc(100dvh - 60px - var(--u2)); } }
-.parole[hidden], .parole-gestes[hidden] { display: none; }
+.parole[hidden], .parole-gestes[hidden], #parole-valider[hidden] { display: none; }
 .parole-champ { border: 1px solid var(--trait); border-radius: var(--angle-bloc); }
 .parole-champ:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
 .parole .parole-champ input { display: block; inline-size: 100%; box-sizing: border-box; min-block-size: 44px; margin: 0; padding: var(--u2) var(--u5); border: 0; border-radius: inherit; background: none; color: var(--encre); font: inherit; }

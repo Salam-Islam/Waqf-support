@@ -594,8 +594,8 @@ Hors de cette tâche : la voix elle-même (transcription branchable, locale au d
 
 **[~] P1-T25 — Dire à l'outil quoi faire, depuis chaque écran** (ajoutée le 31 déc. 2026, demande du propriétaire : un bouton pour parler à l'IA dans les différentes interfaces, et lui dire quoi faire). Une personne tape, l'outil montre ce qu'il a compris, la personne déclenche ; aucun outil n'est donné à un modèle. Lots :
 **[x] a** : « Demander » dans la navigation de chaque écran, sans IA : vues, pages, réglages, demande par numéro, recherche, gestes de la demande, passage à un collègue. Tests : AC-INBOX-7, AC-INBOX-20.
-**[ ] b** : une phrase libre que les tables ne reconnaissent pas est lue par le modèle de la fonction « ordres » (P6-T11, éteinte au départ). Il ne rend qu'un numéro d'une liste fermée de gestes ; tout ce qu'il comprend attend Valider, même ouvrir une page.
-**[ ] c** : dire ce qu'il faut répondre (« dis-lui que c'est réparé ») : l'IA écrit une proposition dans la langue de la demande, à relire et envoyer par la personne.
+**[x] b** : une phrase libre que les tables ne reconnaissent pas est lue par le modèle local des brouillons (éteint tant que l'IA l'est ; allumée, chaque fonction marche sauf si on l'éteint, celle-ci par `AiUse::Orders` ; même budget du jour). Il ne rend qu'un numéro d'une liste fermée ; tout ce qu'il comprend attend Valider, même ouvrir une page. Migration 0216. Tests : AC-INBOX-21. Jamais essayé avec un vrai modèle : à faire avant de l'allumer (`/admin/ai/sandbox` ne juge que les brouillons).
+**[x] c** : « dis-lui que c'est réparé » : le modèle local écrit une courte réponse avec les seuls mots dictés, dans la langue de la demande ; proposée dans le champ, relue et envoyée par la personne. Sans migration. Tests : AC-INBOX-23. Jamais essayé avec un vrai modèle.
 **[ ] d** : la voix, une fois l'ADR 0021 accepté.
 
 ---

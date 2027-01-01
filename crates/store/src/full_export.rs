@@ -78,6 +78,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "ai_texts",
         "éphémère : traductions faites par l'IA, oubliées en trente jours ; l'original est gardé avec son message",
     ),
+    ("ai_orders", "éphémère : dépense des phrases lues par l'IA, sans leur texte, oubliée en deux jours"),
     ("ai_sandbox", "éphémère : essais de l'IA sur des questions inventées, oubliés en deux jours"),
     ("ai_service", "secret : clé d'API d'un service payant, chiffrée pour ce serveur ; à saisir de nouveau ailleurs"),
     ("audit_anchors", "propre au journal d'audit de ce serveur, qui a son export signé : ailleurs, fausse alerte"),

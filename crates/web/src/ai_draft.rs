@@ -65,7 +65,7 @@ pub(crate) async fn panel(
     state.ai.as_ref()?;
     let read = async {
         let (settings, _) = service_settings::ai_drafts(conn).await?;
-        if !AiUse::ALL.into_iter().any(|of| settings.runs(of)) {
+        if ![AiUse::Drafts, AiUse::Translate, AiUse::Summary].into_iter().any(|of| settings.runs(of)) {
             return Ok(None);
         }
         let (drafts, summary) = (settings.runs(AiUse::Drafts), settings.runs(AiUse::Summary));

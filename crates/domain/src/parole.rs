@@ -101,6 +101,8 @@ pub enum Order {
     Pass(String),
     /// Rendre la demande ouverte à l'équipe.
     PassToTeam,
+    /// Écrire au contact ce que ces mots disent, tels que tapés : une proposition dans le champ de réponse (P1-T25c).
+    Tell(String),
     /// Envoyer ou publier : refusé à la parole.
     Refused,
 }
@@ -141,6 +143,38 @@ const NEGATIONS: &[&str] = &[
     "don", "isnt", "cant", "wont", "لا", "ليس", "ليست", "لم", "لن", "غير", "بدون",
 ];
 
+fn negates(words: &[&str]) -> bool {
+    words.iter().any(|word| NEGATIONS.contains(word))
+}
+
+/// Vrai si la phrase porte une négation : « ce n'est pas un spam ».
+pub fn negated(text: &str) -> bool {
+    negates(&fold(text).split_whitespace().collect::<Vec<_>>())
+}
+
+/// Formules de politesse qui portent une négation sans rien nier, entre deux espaces.
+const COURTESIES: &[&str] = &[
+    " n hesitez pas ",
+    " n hesite pas ",
+    " ne vous inquietez pas ",
+    " do not hesitate ",
+    " don t hesitate ",
+    " do not worry ",
+    " don t worry ",
+    " لا تتردد ",
+    " لا تترددي ",
+    " لا تترددوا ",
+    " لا تقلق ",
+    " لا تقلقوا ",
+];
+
+/// Vrai si un texte écrit nie quelque chose, formules de politesse mises à part : « N'hésitez pas à nous écrire » ne nie rien.
+pub fn denies(text: &str) -> bool {
+    let words = fold(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain = COURTESIES.iter().fold(format!(" {words} "), |text, polite| text.replace(polite, " "));
+    negated(&plain)
+}
+
 /// Petits mots retirés du titre d'une réponse cherchée : « insérer la réponse pour l'heure » cherche « heure ».
 const STOP_WORDS: &[&str] = &[
     "la", "le", "les", "l", "un", "une", "de", "du", "des", "d", "pour", "sur", "the", "a", "an", "for", "about", "of",
@@ -152,12 +186,15 @@ const TRIGGERS: &[&str] = &[
     "envoie",
     "envoyez",
     "expedier",
+    "expedie",
     "publier",
     "publie",
     "mettre en ligne",
     "send",
     "publish",
     "ارسل",
+    "ارسلها",
+    "ارسله",
     "ابعث",
     "انشر",
 ];
@@ -228,6 +265,26 @@ const GESTURES: &[(Gesture, &[&str])] = &[
     (Gesture::Language, &["langue", "language", "لغة"]),
     (Gesture::Tag, &["etiquette", "etiqueter", "tag", "label", "وسم"]),
     (Gesture::Spam, &["spam", "classer en spam", "indesirable", "مزعج"]),
+];
+
+/// Débuts qui dictent ce qu'il faut répondre au contact.
+const TELL: &[&str] = &[
+    "dis lui",
+    "dites lui",
+    "reponds lui",
+    "repondez lui",
+    "ecris lui",
+    "explique lui",
+    "tell him",
+    "tell her",
+    "tell them",
+    "let them know",
+    "قل له",
+    "قل لها",
+    "اخبره",
+    "اخبرها",
+    "اكتب له",
+    "اكتب لها",
 ];
 
 /// Débuts qui cherchent des demandes ; les mots qui suivent sont ceux de la recherche.
@@ -337,8 +394,22 @@ const AND: &[&str] = &["et", "puis", "ou", "and", "then", "or", "ثم", "او"];
 pub fn table_phrases() -> impl Iterator<Item = &'static str> {
     let views = VIEWS.iter().flat_map(|(_, p)| p.iter());
     let pages = PAGES.iter().flat_map(|(_, p)| p.iter());
-    let words =
-        [FIND, OPENERS, LINKS, REQUEST_WORDS, SETTINGS, PASS, PASS_BETWEEN, PUT, ASIDE, PASS_TO, MYSELF, TEAM, AND];
+    let words = [
+        FIND,
+        OPENERS,
+        LINKS,
+        REQUEST_WORDS,
+        SETTINGS,
+        PASS,
+        PASS_BETWEEN,
+        TELL,
+        PUT,
+        ASIDE,
+        PASS_TO,
+        MYSELF,
+        TEAM,
+        AND,
+    ];
     let words = words.into_iter().flatten().chain(pages);
     TRIGGERS.iter().chain(PREPARE).chain(views).chain(GESTURES.iter().flat_map(|(_, p)| p.iter())).chain(words).copied()
 }
@@ -475,6 +546,30 @@ fn find(text: &str, words: &[&str]) -> Option<Order> {
     Some(if sought.is_empty() { Order::Open(Page::Search) } else { Order::Find(sought.join(" ")) })
 }
 
+/// « dis-lui que c'est réparé » : « c'est réparé », tel que tapé. `None` : la phrase ne commence pas ainsi, ou rien n'est dicté
+/// (« réponds-lui » place le curseur dans la réponse).
+fn tell(text: &str, words: &[&str]) -> Option<Order> {
+    let start = TELL.iter().map(|p| p.split(' ').collect::<Vec<_>>()).find(|p| words.starts_with(p))?;
+    let mut left = start.len();
+    let mut rest = text.trim_start();
+    // Un mot tapé peut en faire deux une fois replié (« dis-lui »).
+    for _ in 0..start.len() {
+        if left == 0 {
+            break;
+        }
+        let (token, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        left = left.checked_sub(fold(token).split_whitespace().count())?;
+        rest = after.trim_start();
+    }
+    let (first, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let said = match fold(first).as_str() {
+        "que" | "that" => after,
+        _ => ["qu'", "qu’"].iter().find_map(|that| rest.strip_prefix(that)).unwrap_or(rest),
+    };
+    let said = said.trim();
+    (!fold(said).trim().is_empty()).then(|| Order::Tell(said.to_owned()))
+}
+
 /// Interprète la phrase de l'agent. Ordre de lecture : un numéro de demande ; une réponse type nommée en tête de phrase ; puis un mot qui
 /// déclenche, n'importe où (refus) ; une page, un réglage, un collègue ; puis les vues et les gestes, où la plus longue phrase reconnue l'emporte sur
 /// celles qu'elle recouvre (« assigner à moi » n'est pas la vue « à moi ») ; deux ordres différents restent un doute.
@@ -484,8 +579,14 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
     }
     let folded = fold(text);
     let words: Vec<&str> = folded.split_whitespace().collect();
+    // Avant tout le reste : « dis-lui que je l'envoie demain » n'envoie rien, c'est ce qu'il faut écrire.
+    if let Some(order) = tell(text, &words) {
+        return Ok(order);
+    }
+    let triggers = || TRIGGERS.iter().any(|t| !spans(&words, t).is_empty());
+    // Trop longue pour les tables, mais « envoie » y reste refusé : le modèle ne la lira pas (`parole_menu`).
     if words.is_empty() || words.len() > PAROLE_MAX_WORDS {
-        return Err(NotUnderstood);
+        return if triggers() { Ok(Order::Refused) } else { Err(NotUnderstood) };
     }
     if let Some(order) = request_number(text) {
         return Ok(order);
@@ -504,10 +605,10 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
         }
         return if title.is_empty() { Err(NotUnderstood) } else { Ok(Order::Prepare(title.join(" "))) };
     }
-    if TRIGGERS.iter().any(|t| !spans(&words, t).is_empty()) {
+    if triggers() {
         return Ok(Order::Refused);
     }
-    if !words.iter().any(|word| NEGATIONS.contains(word)) {
+    if !negates(&words) {
         if let Some(order) = page(&words) {
             return Ok(order);
         }
