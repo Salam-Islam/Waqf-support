@@ -219,6 +219,12 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
   }
+  // « Mettre en ligne » exige « modifier » (SPEC, D11 et D14) : la case qui manque se coche, ou se décoche, avec l'autre.
+  document.querySelector("#team-extras")?.addEventListener("change", ({ target }) => {
+    const boxes = [...target.form.querySelectorAll('input[name="extra"]')];
+    const linked = boxes.filter((box) => (target.checked ? box.value === target.dataset.needs : box.dataset.needs === target.value));
+    for (const box of linked) if (!box.disabled) box.checked = target.checked;
+  });
   gesture("team-extras", "extras", (f) => {
     const boxes = [...f.querySelectorAll('input[name="extra"]')];
     return {

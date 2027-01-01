@@ -1217,3 +1217,33 @@ async fn ac_p5_t7_sub_flow_exits_are_named() -> R {
     assert!(status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("trop d’endroits"), "{status} {said}");
     Ok(())
 }
+
+/// Une sortie qui menait à une réponse enregistrée porte son titre ; un nom déjà pris est refusé.
+#[tokio::test]
+async fn ac_p5_t18_exit_named_by_the_answer() -> R {
+    let bench = Bench::new("admin").await?;
+    let answer = "0190a8f0-0000-7000-8000-000000000001";
+    let sql = "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+        SELECT $1::uuid, 'Retrouver son accès', 'public', min(id::text)::uuid, now(), now() FROM agents";
+    sqlx::query(sql).bind(answer).execute(&bench.pool).await?;
+    let ways = json!([{"label": {"fr": "Accès"}, "next": 4}, {"label": {"fr": "Autre"}, "next": 5}]);
+    let plan = json!({"format": 3, "responses": [], "flows": [
+        {"id": 1, "name": "Accueil", "kind": "default", "blocks": [
+            {"id": 1, "type": "start", "next": 2},
+            {"id": 2, "type": "message", "text": {"fr": "Bonjour"}, "next": 3},
+            {"id": 3, "type": "buttons", "text": {"fr": "Quel souci ?"}, "buttons": ways},
+            {"id": 4, "type": "answer", "response": answer},
+            {"id": 5, "type": "team"}]},
+        {"id": 2, "name": "Souci", "kind": "sub", "exits": ["Fini"], "blocks": [
+            {"id": 6, "type": "start", "next": 7}, {"id": 7, "type": "sub_end", "exit": 0}]}]});
+    let sql = "UPDATE bot_draft SET plan = $1, next_id = 30, next_flow = 3";
+    sqlx::query(sql).bind(plan.to_string()).execute(&bench.pool).await?;
+    let into = |name| [("gesture", "into"), ("was", "4 5"), ("value", name)];
+    let (status, said) = bench.shape(1, "3", &into("souci")).await?;
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && said.contains("porte déjà ce nom"), "{status} {said}");
+    let (status, html) = bench.shape(2, "3", &into("Tri")).await?;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let names = json!(["Retrouver son accès", "Écrire à l’équipe"]);
+    assert_eq!(bench.kept().await?.pointer("/flows/2/exits"), Some(&names));
+    Ok(())
+}

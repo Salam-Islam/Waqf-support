@@ -17,7 +17,7 @@ use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::session::new_session_token;
-use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+use web::{ContactForm, CsrfKey, IpHashKey, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -27,7 +27,15 @@ fn app(pool: &PgPool) -> R<Router> {
     app_serving(pool, web::BotSource::Off, None)
 }
 
+/// Avec le formulaire ouvert, comme un site en service.
 fn app_serving(pool: &PgPool, bot: web::BotSource, reports: Option<PgPool>) -> R<Router> {
+    let from = domain::EmailAddress::parse("aide@example.org")?;
+    let (origins, level) = (ContactForm::origins(&[])?, domain::proof_of_work::Difficulty::default());
+    let form = ContactForm::new(origins, domain::contact_form::DisposableDomains::default(), level, from, None);
+    app_with(pool, Some(form), bot, reports)
+}
+
+fn app_with(pool: &PgPool, form: Option<ContactForm>, bot: web::BotSource, reports: Option<PgPool>) -> R<Router> {
     let origin = PublicOrigin::parse("https://support.example.org")?;
     let settings = Settings {
         client_ip: ClientIpSource::parse("proxy", &origin)?,
@@ -41,7 +49,7 @@ fn app_serving(pool: &PgPool, bot: web::BotSource, reports: Option<PgPool>) -> R
         sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router_with_bot(settings, pool.clone(), clock, None, (bot, reports))?)
+    Ok(web::router_with_bot(settings, pool.clone(), clock, form, (bot, reports))?)
 }
 
 async fn signed_in(pool: &PgPool, role: &str) -> R<(AgentId, String)> {
@@ -697,6 +705,23 @@ async fn ac_p5_t18_pending_page_tells_what_visitors_see() -> R {
     assert!(html.contains("Le bot n’est pas ouvert sur le site : les visiteurs voient le formulaire."), "{html}");
     let (_, html) = get(&public, "/bot", &cookie, "fr").await?;
     assert!(html.contains("Les visiteurs voient la version en ligne."), "{html}");
+    // Le bot d'exemple passe devant ; sans page publique, personne ne voit rien, même en ligne.
+    let example = app_serving(&pool, web::BotSource::Example, Some(pool.clone()))?;
+    let closed = app_with(&pool, None, web::BotSource::Live, Some(pool.clone()))?;
+    for (site, said) in [
+        (&example, "Le site montre le bot d’exemple aux visiteurs."),
+        (&closed, "La page publique est fermée : les visiteurs ne voient ni le bot ni le formulaire."),
+    ] {
+        for state in ["running", "stopped"] {
+            sqlx::query("UPDATE bot_live SET state = $1").bind(state).execute(&pool).await?;
+            let (_, html) = get(site, "/bot", &cookie, "fr").await?;
+            assert!(html.contains(said), "{state} : {html}");
+            let (_, live) = get(site, "/bot?version=live", &cookie, "fr").await?;
+            assert!(live.contains("Les visiteurs ne la voient pas encore"), "{state} : {live}");
+        }
+    }
+    let (_, live) = get(&app, "/bot?version=live", &cookie, "fr").await?;
+    assert!(live.contains("Le bot est arrêté : les visiteurs voient le formulaire."), "{live}");
     Ok(())
 }
 
@@ -914,6 +939,11 @@ async fn ac_p5_t12_changes_seen_from_the_version_online() -> R {
     assert!(panel.contains("Ouvrez") && !panel.contains("Texte du jour"), "le texte d'alors : {panel}");
     assert!(before.contains(r#"<a href="/bot?layer=changes&#38;flow=1">Après</a>"#), "{before}");
     assert!(before.contains("La dernière version mise en ligne, avant les changements"), "{before}");
+    // P5-T18 : un parcours né depuis n'existe pas « Avant ». La page le dit, et « Après » y ramène.
+    let (_, newer) = get(&app, "/bot?layer=changes&side=before&flow=7", &cookie, "fr").await?;
+    assert!(newer.contains("Le parcours demandé n’existe pas de ce côté : voici"), "{newer}");
+    assert!(newer.contains(r#"<a href="/bot?layer=changes&#38;flow=7">Après</a>"#), "{newer}");
+    assert!(!before.contains("n’existe pas de ce côté"), "{before}");
     for never in ["data-deplace", "waqf-gestes", "waqf-collegues", r#"name="apercu""#, r#"id="a-corriger""#] {
         assert!(!before.contains(never), "{never} : {before}");
     }

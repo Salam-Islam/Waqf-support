@@ -27,7 +27,7 @@ use store::bot_review::{self, ContentDigest, Publish, Review, Rules};
 
 use crate::bot_canvas::{Names, Reader};
 use crate::bot_changes::{Change, Target, changes, separators, show_drawn};
-use crate::bot_discarded::{Aside, Undo, asides, refusal_said};
+use crate::bot_discarded::{Aside, Undo, asides, place, refusal_said};
 use crate::bot_due::{Answer, Titles, late};
 use crate::bot_faults::{Faults, Told, languages};
 use crate::bot_history::{content, not_found};
@@ -407,6 +407,7 @@ pub(crate) fn sheet(state: &AppState, read: Read, principal: &Principal, tr: &Tr
     };
     if let Some(old) = old {
         show_drawn(&mut sheet.changes, "/bot?layer=changes", Some(&old.graph), graph);
+        place(&mut sheet.aside, &sheet.changes, &old.graph, graph, tr);
     }
     if let (Some(old), Some(version), Ok(_)) = (old, p.version, can_edit_bot(principal)) {
         bot_take_back::offer(&mut sheet, version, (&old.graph, graph));

@@ -127,7 +127,7 @@
 {%- if let Some(sides) = sides %}
 <nav class="bascule" aria-label="{{ tr.msg("drawn-sides") }}">
 {%- for (key, other) in sides.links() %}
-{% if other.is_none() %}<span class="ici" aria-current="page">{{ tr.msg(key) }}</span>{% else if let Some(other) = other %}<a href="{{ other }}{% for flow in flows %}{% if flow.here %}&#38;flow={{ flow.id }}{% endif %}{% endfor %}">{{ tr.msg(key) }}</a>{% endif %}
+{% if other.is_none() %}<span class="ici" aria-current="page">{{ tr.msg(key) }}</span>{% else if let Some(other) = other %}<a href="{{ other }}{% if let Some(flow) = across %}&#38;flow={{ flow }}{% endif %}">{{ tr.msg(key) }}</a>{% endif %}
 {%- endfor %}
 </nav>
 {%- endif %}
@@ -135,7 +135,7 @@
 {%- if edits %}
 {%- let [undo, redo] = steps %}
 {#- Après l'état : son texte change au moment du clic, et pousserait les boutons sous la souris. #}
-<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}" data-elsewhere="{{ tr.msg("save-elsewhere") }}" data-later="{{ tr.msg("save-later") }}"></p>
+<p id="etat" class="etat" role="status" data-saving="{{ tr.msg("save-saving") }}" data-saved="{{ tr.msg("save-saved") }}" data-undo="{{ tr.msg("save-undone") }}" data-redo="{{ tr.msg("save-redone") }}" data-refused="{{ tr.msg("save-refused") }}" data-offline="{{ tr.msg("save-offline") }}" data-session="{{ tr.msg("save-session") }}" data-closed="{{ tr.msg("save-closed") }}" data-elsewhere="{{ tr.msg("save-elsewhere") }}" data-later="{{ tr.msg("save-later") }}" data-barred="{{ tr.msg("save-barred") }}" data-ended="{{ tr.msg("save-ended") }}"></p>
 <button type="button" id="etat-voir" class="button-link" hidden>{{ tr.msg("save-see") }}</button>
 <button type="button" id="etat-encore" class="button-link" hidden>{{ tr.msg("save-retry") }}</button>
 <div class="reculer">
@@ -343,15 +343,6 @@
 {%- if !way.inputs.is_empty() %}
 <div class="bouton-tete">
 <p class="champ-titre"><span class="visually-hidden">{{ button }} </span>{{ rank }}</p>
-{%- if let Some((state, _, fewer)) = &sheet.buttons %}
-<div role="group" aria-label="{{ label }}" data-boutons="{{ state }}" data-de="{{ sheet.id }}" data-rang="{{ way.rank }}">
-<button type="button" id="monte-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="up"{% if loop.first %} disabled{% endif %} aria-label="{{ tr.msg("button-up") }}" title="{{ tr.msg("button-up") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#up"/></svg></button>
-<button type="button" id="descend-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="down"{% if loop.last %} disabled{% endif %} aria-label="{{ tr.msg("button-down") }}" title="{{ tr.msg("button-down") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#down"/></svg></button>
-{%- if *fewer %}
-<button type="button" id="ote-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="remove" aria-label="{{ tr.msg("button-remove") }}" title="{{ tr.msg("button-remove") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
-{%- endif %}
-</div>
-{%- endif %}
 </div>
 {%- endif %}
 {%- for input in way.inputs %}
@@ -378,6 +369,20 @@
 <button type="button" class="button-link" data-vers="{{ to.id }}"><bdi>{{ to.title }}</bdi></button>
 {%- else %}
 <p class="reglage-vide">{{ tr.msg("canvas-unlinked") }}</p>
+{%- endif %}
+{#- Après le texte et sa suite : la touche Tab va d'abord à ce que l'on écrit. #}
+{%- if !way.inputs.is_empty() %}
+<div class="bouton-tete">
+{%- if let Some((state, _, fewer)) = &sheet.buttons %}
+<div role="group" aria-label="{{ label }}" data-boutons="{{ state }}" data-de="{{ sheet.id }}" data-rang="{{ way.rank }}">
+<button type="button" id="monte-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="up"{% if loop.first %} disabled{% endif %} aria-label="{{ tr.msg("button-up") }}" title="{{ tr.msg("button-up") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#up"/></svg></button>
+<button type="button" id="descend-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="down"{% if loop.last %} disabled{% endif %} aria-label="{{ tr.msg("button-down") }}" title="{{ tr.msg("button-down") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#down"/></svg></button>
+{%- if *fewer %}
+<button type="button" id="ote-{{ sheet.id }}-{{ way.rank }}" class="icon-button" data-change="remove" aria-label="{{ tr.msg("button-remove") }}" title="{{ tr.msg("button-remove") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#close"/></svg></button>
+{%- endif %}
+</div>
+{%- endif %}
+</div>
 {%- endif %}
 </li>
 {%- endfor %}

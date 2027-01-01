@@ -59,14 +59,40 @@ pub(crate) enum Visitors {
     Closed,
     /// Le formulaire : rien n'a encore été mis en ligne.
     Nothing,
+    /// Le bot d'exemple, quoi que l'équipe ait mis en ligne.
+    Example,
+    /// Ni bot ni formulaire : la page publique n'existe pas.
+    Nowhere,
+}
+
+/// Ce que le site public ouvre, d'après ses réglages.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Site {
+    Bot,
+    Example,
+    Form,
+    Closed,
+}
+
+impl Site {
+    fn of(state: &AppState) -> Self {
+        match (state.desk(), state.bot()) {
+            (None, _) => Self::Closed,
+            (Some(_), Some(Source::Live(_))) => Self::Bot,
+            (Some(_), Some(Source::Example(_))) => Self::Example,
+            (Some(_), None) => Self::Form,
+        }
+    }
 }
 
 impl Visitors {
-    fn of(live: Live, served: bool) -> Self {
+    fn of(live: Live, site: Site) -> Self {
         match live {
+            _ if site == Site::Example => Self::Example,
+            _ if site == Site::Closed => Self::Nowhere,
             Live::Stopped { version: None } => Self::Nothing,
             Live::Stopped { version: Some(_) } => Self::Stopped,
-            Live::Running { .. } if served => Self::Online,
+            Live::Running { .. } if site == Site::Bot => Self::Online,
             Live::Running { .. } => Self::Closed,
         }
     }
@@ -106,6 +132,8 @@ impl Shown {
             Self::Pending(Visitors::Stopped) => "canvas-draft-stopped",
             Self::Pending(Visitors::Closed) => "canvas-draft-closed",
             Self::Pending(Visitors::Nothing) => "canvas-draft-first",
+            Self::Pending(Visitors::Example) => "canvas-draft-example",
+            Self::Pending(Visitors::Nowhere) => "canvas-draft-nowhere",
             Self::Running => "canvas-running",
             Self::Closed => "canvas-closed",
             Self::Stopped => "canvas-stopped",
@@ -199,7 +227,7 @@ impl Drawn {
 /// Ce qui est à corriger avant la mise en ligne (P5-T11d) : dit pour les changements en attente seulement.
 enum Check {
     No,
-    /// Un texte cité ne se lit plus : on ne sait pas.
+    /// Un texte cité, ou la version en ligne, ne se lit plus : on ne sait pas.
     Failed,
     /// Le total de tout le bot ; les phrases du bot entier et du parcours montré, celles d'un bloc étant dans le bloc.
     Done {
@@ -319,6 +347,8 @@ struct Page<'a> {
     /// Une version de l'historique.
     held: Option<u64>,
     sides: Option<Sides>,
+    /// Le parcours à montrer de l'autre côté.
+    across: Option<u32>,
     /// Bot vide : l'exemple est offert.
     vacant: bool,
     follows: bool,
@@ -445,11 +475,11 @@ pub(crate) async fn pending(
     Ok(Some((graph, cited, found)))
 }
 
-fn version(exchange: &GraphExchange, running: bool, served: bool) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
-    let shown = match (running, served) {
-        (true, true) => Shown::Running,
-        (true, false) => Shown::Closed,
-        (false, _) => Shown::Stopped,
+fn version(exchange: &GraphExchange, running: bool, site: Site) -> (Shown, Option<Graph>, Vec<CitedResponse>) {
+    let shown = match (running, site) {
+        (true, Site::Bot) => Shown::Running,
+        (false, Site::Bot | Site::Form) => Shown::Stopped,
+        _ => Shown::Closed,
     };
     (shown, Some(exchange.draft().graph().clone()), exchange.responses().to_vec())
 }
@@ -511,7 +541,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         _ => String::new(),
     };
     let back = matches!(wanted, Wanted::Pending(_, _, true) | Wanted::Held(_, _, true));
-    let served = matches!(state.bot(), Some(Source::Live(_)));
+    let site = Site::of(state);
     let (shown, mut graph, responses) = match wanted {
         Wanted::Held(follows, number, _) => match held(&mut conn, &follows, number).await? {
             (shown, Some((graph, responses, comparison))) => {
@@ -524,7 +554,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
             Some((graph, responses, findings)) => {
                 found = Some(findings);
                 let live = bot_live::status(&mut conn, &follows).await?.live;
-                (Shown::Pending(Visitors::of(live, served)), Some(graph), responses)
+                (Shown::Pending(Visitors::of(live, site)), Some(graph), responses)
             }
             None => (Shown::Empty, None, Vec::new()),
         },
@@ -535,7 +565,7 @@ async fn read(state: &AppState, wanted: Wanted) -> Result<Read, ReadError> {
         Wanted::Live(sees) => match online(&mut conn, reader.as_deref_mut(), &sees, allowed).await? {
             Online::NoVersion => (Shown::NoVersion, None, Vec::new()),
             Online::Refused => (Shown::Refused, None, Vec::new()),
-            Online::Version { running, exchange } => version(&exchange, running, served),
+            Online::Version { running, exchange } => version(&exchange, running, site),
         },
     };
     let old = found.as_ref().and_then(Found::old);
@@ -654,6 +684,9 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
     let listed = graph.as_ref().map_or(&[][..], Graph::flows);
     let chosen = listed.iter().find(|f| Some(f.id.get()) == wanted).or_else(|| listed.first());
     let flow = chosen.map(|f| f.id);
+    // Un parcours que ce côté n'a pas : le dire, et y revenir par l'autre côté.
+    let lacking = wanted.filter(|wanted| sides.is_some() && flow.is_some_and(|flow| flow.get() != *wanted));
+    let across = wanted.filter(|_| sides.is_some()).or(flow.map(|flow| flow.get()));
     let edits = found.is_some() && !past && can_edit_bot(principal).is_ok();
     let review = reminder(state, principal).await;
     with_nav(state, headers, principal, "/bot", |tr, csrf_token, nav| {
@@ -680,6 +713,10 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
         let news = New::ALL.into_iter().filter(fits).collect();
         let steps = found.as_ref().map(|found| found.steps).unwrap_or_default();
         let says = sides.as_ref().and_then(|sides| sides.says(&tr)).unwrap_or_else(|| tr.msg(shown.says()));
+        let says = match (lacking, chosen) {
+            (Some(_), Some(flow)) => format!("{says} {}", tr.with("drawn-flow-lacking", flow.name.as_str())),
+            _ => says,
+        };
         let flows = flows.collect();
         let held = number.map(|number| number.to_string());
         let version = live.then_some("live").or(example.then_some("example")).or(held.as_deref());
@@ -695,6 +732,7 @@ pub(crate) async fn show(state: &AppState, principal: &Principal, headers: &Head
             example,
             held: number,
             sides,
+            across,
             vacant: shown == Shown::Empty,
             follows,
             review,

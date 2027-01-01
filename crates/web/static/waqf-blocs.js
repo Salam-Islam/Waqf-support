@@ -130,7 +130,47 @@
     if (form !== "ajouter-choix") byId("ajouter-fins").hidden = true;
     for (const id of ["ajouter-choix", "ajouter-lien", "ajouter-parmi", "ajouter-image"]) byId(id).hidden = id !== form;
     byId("ajouter-titre").textContent = palette.dataset[other ? "autreTitre" : "titre"];
+    if (palette.open) settle();
   };
+  // La palette s'ouvre à côté du « + », ou du bloc pour qui vient du clavier : le dessin reste sous les yeux. `near` : cet endroit ; `null` : au milieu.
+  let near = null;
+  const settle = () => {
+    palette.classList.toggle("ajouter-pres", Boolean(near));
+    for (const side of ["top", "left"]) palette.style[side] = "";
+    if (!near) return;
+    const [wide, tall] = [palette.offsetWidth, palette.offsetHeight];
+    const rtl = document.documentElement.dir === "rtl";
+    const [after, before] = [near.right + 8, near.left - wide - 8];
+    const fits = (left) => left >= 8 && left + wide <= window.innerWidth - 8;
+    const left = (rtl ? [before, after] : [after, before]).find(fits) ?? Math.max(8, window.innerWidth - wide - 8);
+    palette.style.left = `${left}px`;
+    palette.style.top = `${Math.max(8, Math.min(near.top - 8, window.innerHeight - tall - 8))}px`;
+  };
+  // Une liste qui arrive ou un refus l'agrandissent : elle reste entière à l'écran.
+  new ResizeObserver(() => {
+    if (palette.open) settle();
+  }).observe(palette);
+  const aim = (plus, real) => {
+    const at = real || plus.closest("#toile") ? plus : byId(`bloc-${plus.dataset.de}`);
+    const seen = at?.getBoundingClientRect();
+    near = window.matchMedia("(min-width: 60rem)").matches && seen?.width && seen.bottom > 0 && seen.top < window.innerHeight ? seen : null;
+  };
+  // Quelques lettres mènent à la sorte ; les flèches vont de l'une à l'autre.
+  let [letters, last] = ["", 0];
+  palette.addEventListener("keydown", (event) => {
+    if (!event.target.closest("#ajouter-choix") || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const rows = [...palette.querySelectorAll("#ajouter-choix li:not([hidden]) button")];
+    const now = rows.indexOf(event.target);
+    let to = { ArrowDown: rows[(now + 1) % rows.length], ArrowUp: rows.at(now - 1), Home: rows[0], End: rows.at(-1) }[event.key];
+    if (!to && [...event.key].length === 1 && event.key !== " ") {
+      letters = event.timeStamp - last > 800 ? event.key : letters + event.key;
+      last = event.timeStamp;
+      to = rows.find((row) => fold(row.querySelector("b").textContent).startsWith(fold(letters))) ?? rows.find((row) => fold(row.textContent).includes(fold(letters)));
+    }
+    if (!to) return;
+    event.preventDefault();
+    to.focus();
+  });
   // Une image part d'abord seule, puis le serveur en prépare la copie : le bloc n'est demandé qu'ensuite. Fenêtre fermée ou autre fichier
   // choisi entre-temps : l'envoi s'arrête, et une image que rien ne montre s'efface d'elle-même. Copie très lente : le bloc arrive, la
   // vérification le dit.
@@ -424,11 +464,26 @@
   });
   renewCopy();
 
+  // Ce que l'on tape en attendant le bouton demandé par Entrée : gardé pour lui, jamais mêlé au texte d'avant.
+  let ahead = null;
+  main.addEventListener("keydown", (event) => {
+    if (ahead === null || event.ctrlKey || event.metaKey || !event.target.matches('[data-change="add"]')) return;
+    const letter = [...event.key].length === 1;
+    if (!letter && !["Enter", "Backspace"].includes(event.key)) return;
+    event.preventDefault();
+    if (letter) ahead += event.key;
+    else if (event.key === "Backspace") ahead = ahead.slice(0, -1);
+  });
   // Un bouton du bloc : ajouté, on l'écrit ; déplacé, le clavier le suit ; retiré, on reste dans le bloc.
   const rework = ({ id, dataset: { change }, parentElement: { dataset: { de, rang } } }) => {
-    ask(id, { gesture: "buttons", block: de, change, rank: rang ?? "", was: byId(id).closest("[data-boutons]").dataset.boutons }, { then: (calm) => {
+    ask(id, { gesture: "buttons", block: de, change, rank: rang ?? "", was: byId(id).closest("[data-boutons]").dataset.boutons }, { wait: () => { ahead = null; }, refused: () => {
+      ahead = null;
+      return id;
+    }, then: (calm) => {
       const sheet = byId(`fiche-${de}`);
-      if (!calm || !sheet) return;
+      const typed = document.activeElement?.id === id ? ahead : null;
+      ahead = null;
+      if (!sheet || !(calm || typed !== null)) return;
       const labels = [...sheet.querySelectorAll('[data-change="up"]')];
       const to = {
         add: () => labels.at(-1)?.closest("li").querySelector(".champ:not([data-tue]) > [data-champ]"),
@@ -438,8 +493,29 @@
       }[change]();
       // Arrivé en haut ou en bas, son bouton ne sert plus : l'autre sens.
       if (to) (to.disabled ? [...to.parentElement.children].find((other) => !other.disabled) : to).focus();
+      if (!to || !typed) return;
+      to.value = typed;
+      to.dispatchEvent(new Event("input", { bubbles: true }));
     } });
   };
+
+  // Entrée dans le texte d'un bouton : au suivant, ou à un de plus après le dernier ; encore Entrée sans rien écrire, et ce dernier s'en
+  // va, comme dans une liste, s'il est vide dans toutes les langues et ne mène nulle part. `waqf-gestes.js` enregistre d'abord.
+  main.addEventListener("keydown", (event) => {
+    const { target: field, key } = event;
+    if (key !== "Enter" || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || !field.matches("li.suite > .champ > input[data-champ]")) return;
+    const lang = field.closest("[data-langue]").dataset.langue;
+    const labels = [...field.closest("ul").querySelectorAll(`[data-langue="${lang}"] > input[data-champ]`)];
+    const next = labels[labels.indexOf(field) + 1];
+    const row = field.closest("li");
+    const more = field.closest("section").querySelector('[data-change="add"]');
+    if (next) next.focus();
+    else if (field.value.trim() && more) {
+      ahead = "";
+      more.focus();
+      more.click();
+    } else if (![...row.querySelectorAll("input[data-champ]")].some(({ value }) => value.trim()) && !row.querySelector("[data-suite]")?.dataset.etait) row.querySelector('[data-change="remove"]')?.click();
+  });
 
   const ready = (kind) => {
     show(kind, "ajouter-image");
@@ -458,7 +534,7 @@
     });
   };
 
-  document.addEventListener("click", ({ target }) => {
+  document.addEventListener("click", ({ target, detail }) => {
     const plus = target.closest("[data-ajoute]");
     if (plus) {
       const { etait, nom } = wayOf(plus.dataset).dataset;
@@ -474,7 +550,9 @@
       other = null;
       show(null, "ajouter-choix");
       [visit, sending] = [visit + 1, false];
+      aim(plus, detail > 0);
       palette.showModal();
+      settle();
       return;
     }
     const kind = target.closest("[data-sorte]");
@@ -502,8 +580,9 @@
     const swap = target.closest("[data-autre]");
     if (swap) {
       other = { ...swap.dataset, id: swap.id };
-      [visit, sending] = [visit + 1, false];
+      [visit, sending, near] = [visit + 1, false, null];
       palette.showModal();
+      settle();
       if (other.autre === "image") {
         ready(other.autre);
         return;
