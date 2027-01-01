@@ -42,6 +42,11 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
 | La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
 
+**Choix par fonction** (`domain::ai_use`, P6-T12a) : proposer une réponse, traduire et résumer ont chacun leur réglage, « le modèle du serveur » (départ) ou « aucun ».
+Une fonction éteinte ne prend plus rien, arrête l'appel en cours et retire ses boutons ; un choix enregistré que le code ne connaît pas éteint la fonction. Traduire et
+résumer lisent le message : ils n'auront jamais de choix extérieur (ADR 0026). Le bot et la voix n'appellent aucun modèle : la page le dit, sans choix à faire.
+Une fonction de plus : une valeur de `AiUse`, sans migration ; `AiDrafts::runs` dit si elle a le droit d'appeler.
+
 **Lieu dit aux personnes** (`web::AiPlace`, P6-T11d) : l'aide du bouton, la page de l'IA et la politique de confidentialité disent « nos serveurs », ou nomment le service
 extérieur des réponses proposées et ce qu'il reçoit (la fiche à choix fermés, jamais le message). Traduire et résumer se disent toujours chez nous (ADR 0026).
 

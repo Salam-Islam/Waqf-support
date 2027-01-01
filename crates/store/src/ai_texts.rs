@@ -360,7 +360,9 @@ pub async fn finish(
 /// Toujours voulu ? Non si l'IA vient d'être éteinte, ou la personne effacée.
 pub async fn wanted(conn: &mut PgConnection, id: AiTextId) -> Result<bool, RepoError> {
     let wanted = sqlx::query_scalar(
-        "SELECT ai_on AND EXISTS (SELECT 1 FROM ai_texts WHERE id = $1::uuid AND finished_at IS NULL) FROM service_settings",
+        "SELECT ai_on AND EXISTS (
+           SELECT 1 FROM ai_texts WHERE id = $1::uuid AND finished_at IS NULL
+             AND NOT CASE kind WHEN 'summary' THEN 'summary:off' ELSE 'translate:off' END = ANY (ai_uses)) FROM service_settings",
     );
     Ok(wanted.bind(id.as_uuid().to_string()).fetch_one(conn).await?)
 }

@@ -1,14 +1,3 @@
-<h2>{{ tr.msg("ai-uses") }}</h2>
-<div class="tableau" role="region" aria-label='{{ tr.msg("ai-uses") }}' tabindex="0">
-<table class="tags" id="usages">
-<thead><tr><th scope="col">{{ tr.msg("ai-use") }}</th><th scope="col">{{ tr.msg("ai-service-model") }}</th></tr></thead>
-<tbody>
-<tr><th scope="row">{{ tr.msg("ai-use-drafts") }}</th><td>{% if model %}{{ place.say(tr, "ai-use-local") }}{% else %}{{ tr.msg("ai-use-no-model") }}{% endif %}</td></tr>
-<tr><th scope="row">{{ tr.msg("ai-use-translate") }}</th><td>{% if model %}{{ tr.msg("ai-use-local") }}{% else %}{{ tr.msg("ai-use-no-model") }}{% endif %}</td></tr>
-<tr><th scope="row">{{ tr.msg("ai-use-voice") }}</th><td>{{ tr.msg("ai-use-later") }}</td></tr>
-</tbody>
-</table>
-</div>
 <section id="service">
 <h2>{{ tr.msg("ai-service-title") }}</h2>
 <p>{{ place.say(tr, "ai-service-intro") }}</p>
