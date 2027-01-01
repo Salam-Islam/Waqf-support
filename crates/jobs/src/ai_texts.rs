@@ -28,7 +28,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
         now: Timestamp,
     ) -> Result<bool, RepoError> {
         let profile = &self.profile;
-        let barred = if !settings.on() || profile.hosting() == Hosting::External {
+        let barred = if profile.hosting() == Hosting::External {
             Some(Reason::Unavailable)
         } else {
             (left.calls == 0).then_some(Reason::Budget)
@@ -40,6 +40,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
             Work::Summary { .. } => AiUse::Summary,
             Work::Message(_) | Work::Reply(_) => AiUse::Translate,
         };
+        // Éteinte, toute l'IA ou cette fonction : rien n'est lu.
         let barred = if settings.runs(of) { barred } else { Some(Reason::Unavailable) };
         let ledger = Ledger::new(left, now, Usage::default());
         let trail = Trail::default();
