@@ -154,5 +154,5 @@ test("ac_p5_t7_copy_key_leaves_selected_text_alone_e2e", async ({ page }) => {
   await expect(said).toBeEmpty();
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await page.keyboard.press("Control+c");
-  await expect(said).toContainText("Bloc copié");
+  await expect(said).toContainText("Copié :");
 });
