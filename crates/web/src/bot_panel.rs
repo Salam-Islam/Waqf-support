@@ -225,7 +225,7 @@ impl Reader<'_> {
     /// Quand le parcours s'ouvre : chaque critère sur sa ligne.
     fn trigger(&self) -> Vec<Said> {
         let list = |key: &str, values: Vec<String>| {
-            (!values.is_empty()).then(|| value(format!("{} : {}", self.tr.msg(key), values.join(", "))))
+            (!values.is_empty()).then(|| value(format!("{}{}{}", self.tr.msg(key), self.tr.colon(), values.join(", "))))
         };
         match &self.flow.kind {
             FlowKind::Default => value(self.tr.msg("panel-trigger-default")),

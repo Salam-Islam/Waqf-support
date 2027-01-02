@@ -27,6 +27,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const place = target.id && document.querySelector(`[data-pour="${target.id}"]`);
     if (place) say(place);
   });
+  // Un nombre refusé par le navigateur sous un repli fermé : le repli s'ouvre, sinon l'envoi serait bloqué sans rien dire (P1-T29).
+  document.addEventListener("invalid", ({ target }) => { if (target.closest("details")) target.closest("details").open = true; }, true);
+  // Plusieurs formulaires sur une page : le bouton plein est celui de ce qui vient de changer, pas encore enregistré (P1-T29).
+  for (const name of ["input", "change"]) {
+    document.addEventListener(name, ({ target }) => target.closest?.(".reglages-form")?.setAttribute("data-modifie", ""));
+  }
   // Le nom du fichier choisi, que le bouton du navigateur ne montre plus.
   document.addEventListener("change", ({ target }) => {
     const name = target.type === "file" && target.closest(".fichier")?.querySelector("bdi");

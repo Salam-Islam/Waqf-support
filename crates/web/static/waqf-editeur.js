@@ -172,12 +172,15 @@
     bench.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !event.isComposing && !panel.hidden) close();
     });
+    // « Aperçu » n'est allumé que si l'aperçu se voit : pas derrière le panneau d'un bloc (P1-T29).
+    const told = () => byId("apercu-montre")?.setAttribute("aria-pressed", beside && panel.hidden);
+    new MutationObserver(told).observe(panel, { attributeFilter: ["hidden"] });
     // L'aperçu à côté du dessin : à la place du panneau, puis caché, pour laisser toute la largeur au dessin.
     const flank = (shown) => {
       beside = shown;
       store(SIDE, shown ? "ouvert" : "ferme");
       bench.toggleAttribute("data-seul", !shown);
-      byId("apercu-montre")?.setAttribute("aria-pressed", shown);
+      told();
     };
     if (byId("apercu-montre")) {
       flank(beside);

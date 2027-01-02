@@ -7,7 +7,7 @@
 <p>{{ tr.msg("gaps-caption") }} <bdi>{{ days }}</bdi> (UTC)</p>
 </div>
 </header>
-<h2 id="gaps-held">{{ tr.msg("gaps-held") }} : <bdi>{{ board.held_total }}</bdi></h2>
+<h2 id="gaps-held">{{ tr.msg("gaps-held") }}{{ tr.colon() }}<bdi>{{ board.held_total }}</bdi></h2>
 {%- if !board.held.is_empty() %}
 <div class="tableau" role="region" aria-labelledby="gaps-held" tabindex="0">
 <table class="tags">

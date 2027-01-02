@@ -27,10 +27,10 @@
 <ul>
 {%- for gap in gaps %}
 {%- if gap.no_acks %}
-<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-acks") }}</li>
+<li><bdi dir="ltr">{{ gap.address }}</bdi>{{ tr.colon() }}{{ tr.msg("sending-gap-acks") }}</li>
 {%- endif %}
 {%- if gap.no_check %}
-<li><bdi dir="ltr">{{ gap.address }}</bdi> : {{ tr.msg("sending-gap-check") }}</li>
+<li><bdi dir="ltr">{{ gap.address }}</bdi>{{ tr.colon() }}{{ tr.msg("sending-gap-check") }}</li>
 {%- endif %}
 {%- endfor %}
 </ul>

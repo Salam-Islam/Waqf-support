@@ -26,9 +26,9 @@
 <header class="conv-header">
 <h1><bdi>{{ tr.subject(subject) }}</bdi></h1>
 <div class="conv-ligne">
-<p class="conv-qui"><bdi class="conv-contact">{{ tr.person(contact) }}</bdi>{% if !email_verified && (!email.is_empty() || bouncing.is_empty()) %} <span class="badge-alerte prudence" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}{% if !bouncing.is_empty() %} <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% endif %} {#- Ce que la liste dit déjà (ouverte, à moi dans « À moi ») reste lu, sans prendre de place (P1-T26). -#}
+<div class="conv-qui"><bdi class="conv-contact">{{ tr.person(contact) }}</bdi>{% if !email_verified && (!email.is_empty() || bouncing.is_empty()) %} <details class="menu mot-dit" data-menu><summary aria-describedby="address-why"><span class="badge-alerte prudence" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span></summary><p class="menu-choix" id="address-why">{{ tr.msg("contact-unknown-why") }}{% if reply_version.is_some() && reply_closed.is_none() %} {{ tr.msg("contact-unknown-reply") }}{% endif %}</p></details>{% endif %}{% if !bouncing.is_empty() %} <span class="badge-alerte">{{ tr.msg("address-bouncing") }}</span>{% endif %} {#- Ce que la liste dit déjà (ouverte, à moi dans « À moi ») reste lu, sans prendre de place (P1-T26). -#}
  {%- let plain = status == "status-open" -%}
- {%- let known = mine && screen.view == "mine" %} <span class="statut">{% if plain %}<span class="visually-hidden">{{ tr.msg(status) }} · </span>{% else %}{{ tr.msg(status) }}{% endif %}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %}{% if !plain %} · {% endif %}<span class="pri">{{ tr.msg(priority) }}</span>{% endif %}<span{% if known %} class="visually-hidden"{% endif %}>{% if urgent || !plain || known %} · {% endif %}{% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% if assignee_absent %} <span class="absent">({{ tr.msg("absent-away") }})</span>{% endif %}{% endif %}</span></span></p>
+ {%- let known = mine && screen.view == "mine" %} <span class="statut">{% if plain %}<span class="visually-hidden">{{ tr.msg(status) }} · </span>{% else %}{{ tr.msg(status) }}{% endif %}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %}{% if !plain %} · {% endif %}<span class="pri">{{ tr.msg(priority) }}</span>{% endif %}<span{% if known %} class="visually-hidden"{% endif %}>{% if urgent || !plain || known %} · {% endif %}{% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% if assignee_absent %} <span class="absent">({{ tr.msg("absent-away") }})</span>{% endif %}{% endif %}</span></span></div>
 {%- if let Some(t) = triage %}
 <div class="conv-actions">
 {%- if t.assignee.is_none() %}
@@ -39,7 +39,7 @@
 </form>
 {%- endif %}
 {#- « Passer à » : un collègue par ligne ; la touche A l'ouvre et y place le focus. #}
-<details class="menu" data-menu>
+<details class="menu range" id="menu-passer" data-menu>
 <summary id="triage-assignee" class="btn-3"{% if t.assignee.is_some() %} data-holder="{{ assignee_name }}"{% endif %}>{{ tr.msg("pass-to") }}</summary>
 <div class="menu-choix" role="group" aria-labelledby="triage-assignee">
 {%- if t.colleagues.is_empty() %}
@@ -65,8 +65,8 @@
 </details>
 {%- for (value, key) in t.head %}
 {%- if *value == "snooze" %}
-<details class="menu snooze-menu" data-menu>
-<summary class="btn-3" aria-keyshortcuts="z" title="Z : {{ tr.msg("snooze-for") }} {{ t.usual_pause }}">{{ tr.msg(key) }}</summary>
+<details class="menu range snooze-menu" id="menu-pause" data-menu>
+<summary class="btn-3" aria-keyshortcuts="z" title="Z{{ tr.colon() }}{{ tr.msg("snooze-for") }} {{ t.usual_pause }}">{{ tr.msg(key) }}</summary>
 <div class="menu-choix" role="group" aria-labelledby="snooze-for">
 <p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
 {%- for (value, label) in t.pauses %}
@@ -81,10 +81,14 @@
 </details>
 {%- endif %}
 {%- endfor %}
-{%- if !t.more.is_empty() %}
-<details class="menu" data-menu>
+{#- Au téléphone (P1-T29), « Passer à » et « Mettre en pause » s'ouvrent d'ici : l'en-tête laisse la place aux messages. #}
+<details class="menu autres{% if t.more.is_empty() %} vide{% endif %}" id="menu-autres" data-menu>
 <summary class="icon-button" aria-label="{{ tr.msg("details-more-actions") }}" title="{{ tr.msg("details-more-actions") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg></summary>
 <div class="menu-choix" role="group" aria-label="{{ tr.msg("details-more-actions") }}">
+<button type="button" class="d-ici" data-menu-ouvre="menu-passer">{{ tr.msg("pass-to") }}</button>
+{%- for (value, key) in t.head %}{% if *value == "snooze" %}
+<button type="button" class="d-ici" data-menu-ouvre="menu-pause">{{ tr.msg(key) }}</button>
+{%- endif %}{% endfor %}
 {%- for (value, key) in t.more %}
 <form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
@@ -95,14 +99,13 @@
 {%- endfor %}
 </div>
 </details>
-{%- endif %}
 {%- for (value, key) in t.head %}
 {%- if *value != "snooze" %}
 <form{% if undone == *value %} class="hors-fait"{% endif %} hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
 {%- if *value == "resolve" %}{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
-<button id="status-{{ value }}" class="btn-2"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "unsnooze" %} data-shortcut="z"{% endif %}>{% if *value == "resolve" %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{% endif %}{{ tr.msg(key) }}</button>
+<button id="status-{{ value }}" class="btn-2"{% if *value == "resolve" %} data-shortcut="e" title="{{ tr.msg("action-resolve-help") }}"{% else if *value == "unsnooze" %} data-shortcut="z"{% endif %}>{% if *value == "resolve" %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#check"/></svg>{% endif %}{{ tr.msg(key) }}</button>
 </form>
 {%- endif %}
 {%- endfor %}
@@ -193,6 +196,10 @@
 {%- endif %}
 </div>
 </div>
+{%- if reply_version.is_some() && reply_closed.is_none() && done.is_none() %}
+{#- Au téléphone (P1-T29) : répondre sans dérouler toute la conversation. `waqf-compose.js` le montre tant que le champ est hors de l'écran. #}
+<button type="button" class="btn aller-repondre" id="aller-repondre" data-morph-keep="hidden" hidden>{{ tr.msg("reply-go") }}</button>
+{%- endif %}
 <div class="saisie">
 {#- Présence (P1-T11c) : battement à l'ouverture, toutes les 10 s, et dès que le champ de réponse se remplit ou se vide
 (`waqf-compose.js` change `kind`, lance `presencechange` et retient les battements d’un onglet caché). Un refus ou une panne ne change rien au bandeau. #}

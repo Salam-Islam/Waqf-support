@@ -150,6 +150,8 @@
 <p class="hint">{{ tr.msg("bot-review-setting-help") }}</p>
 </div>
 <div>
+<details class="plus"{% if unfolded %} open{% endif %}>
+<summary>{{ folded[3] }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 <form class="reglages-form" hx-post="/admin/settings/bot-review" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 {%- for f in review %}
 <label>{{ tr.msg(f.label) }}
@@ -158,6 +160,7 @@
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save-review") }}</button></p>
 </form>
+</details>
 </div>
 </section>
 <section class="reglage-bloc">
@@ -172,6 +175,14 @@
 {% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
+<details class="plus"{% if unfolded %} open{% endif %}>
+<summary>{{ tr.msg("hub-data-more") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+{%- for f in seldom %}
+<label>{{ tr.msg(f.label) }}
+{% call fields::number(f, "aide-" ~ f.field.name) %}{% endcall %}{% if !owner %} disabled{% endif %}></label>
+{% call fields::hint(f) %}{% endcall %}
+{%- endfor %}
+</details>
 {%- if let Some(f) = anonymise %}
 <label><input type="checkbox" name="anonymise_on" value="on"{% if anonymise_on %} checked{% endif %} aria-describedby="aide-anonymise_on"{% if !owner %} disabled{% endif %}> {{ tr.msg("settings-anonymise-on") }}</label>
 <p class="hint" id="aide-anonymise_on">{{ tr.msg("settings-anonymise-help") }}</p>

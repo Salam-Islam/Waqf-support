@@ -285,7 +285,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
     for (form, source, state) in [
         (None, BotSource::Example, "Éteint"),
         (None, BotSource::Live, "Éteint"),
-        (Some(form()?), BotSource::Live, "Arrêté ou indisponible"),
+        (Some(form()?), BotSource::Live, "Jamais mis en ligne"),
         (Some(form()?), BotSource::Off, "Éteint"),
     ] {
         let app = web::router_with_bot(settings()?, pool.clone(), clock()?, form, (source, Some(pool.clone())))?;
@@ -533,11 +533,16 @@ async fn ac_p1_t27_seldom_sections_say_their_value_when_folded() -> R {
         .filter_map(|f| f.split_once("</details>"))
         .map(|f| f.0)
         .collect();
-    let [reminders, pauses, signature] = folds.as_slice() else { return Err(format!("{} replis", folds.len()).into()) };
+    let [reminders, pauses, signature, review, archives] = folds.as_slice() else {
+        return Err(format!("{} replis", folds.len()).into());
+    };
     for (fold, said, field) in [
         (reminders, "4 heures avant", "article_review_days"),
         (pauses, "1 heure · 4 heures · 1 jour", "pause_5_hours"),
         (signature, "Aucune", "signature_fr"),
+        // P1-T29.
+        (review, "30 jours", "bot_review_days"),
+        (archives, "archives de la boîte mail", "mailbox_archive_months"),
     ] {
         let (summary, inside) = fold.split_once("</summary>").ok_or("repli")?;
         assert!(summary.contains(said) && inside.contains(field), "{said} : {summary}");

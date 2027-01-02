@@ -680,9 +680,22 @@ async fn ac_p2_t36_bot_state_is_what_the_public_gets() -> R {
     };
     let page = shown().await?;
     assert!(page.contains("<bdi>Allumé</bdi>"), "{page}");
+    // En marche, il n'est pas dans « À regarder » : la page ne le cite qu'une fois, à sa place (P1-T29).
+    assert_eq!(page.matches(r##"href="/admin/public#bot""##).count(), 1, "{page}");
     state(&pool, "stopped").await?;
     let page = shown().await?;
-    assert!(page.contains("<bdi>Arrêté ou indisponible</bdi>"), "{page}");
+    assert!(page.contains("<bdi>Arrêté</bdi>"), "{page}");
+    // P1-T29 : illisible, l'outil l'arrête lui-même : ce n'est pas un arrêt voulu ; et c'est redit dans « À regarder ».
+    sqlx::query("ALTER TABLE bot_versions DISABLE TRIGGER USER").execute(&pool).await?;
+    sqlx::query("UPDATE bot_versions SET texts = ''").execute(&pool).await?;
+    state(&pool, "running").await?;
+    let page = shown().await?;
+    let first = page.split_once(r#"class="a-regarder""#).and_then(|(_, rest)| rest.split("</section>").next());
+    assert!(first.is_some_and(|first| first.contains("<bdi>En panne</bdi>")), "{page}");
+    // Rien n'a encore été mis en ligne.
+    sqlx::query("UPDATE bot_live SET version = NULL, state = 'stopped'").execute(&pool).await?;
+    let page = shown().await?;
+    assert!(page.contains("<bdi>Jamais mis en ligne</bdi>"), "{page}");
     Ok(())
 }
 

@@ -120,6 +120,13 @@ pub async fn status(conn: &mut PgConnection, _: &CanFollowBot) -> Result<Status,
     })
 }
 
+/// Arrêté parce qu'il ne marche pas : par l'outil, qui a refusé sa version, ou par l'équipe avec ce motif (P1-T29). Rien d'autre
+/// n'en sort : la page « Réglages » s'ouvre aussi à qui ne suit pas le bot.
+pub async fn stopped_broken(conn: &mut PgConnection) -> Result<bool, BotStoreError> {
+    let broken = "SELECT stop_reason IS NOT DISTINCT FROM $1 FROM bot_live WHERE id = 1";
+    Ok(sqlx::query_scalar(broken).bind(StopReason::Broken.code()).fetch_one(conn).await?)
+}
+
 /// Le prochain arrêt par ce compte demandera-t-il sa clé d'accès ? Seulement pour l'écran : [`stop`] le revérifie.
 pub async fn stop_needs_key(
     conn: &mut PgConnection,

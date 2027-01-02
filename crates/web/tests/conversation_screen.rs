@@ -331,7 +331,7 @@ async fn ac_p1_t8d_details_panel() -> R<()> {
     assert!(head.contains(one_day) && head.contains("data-shortcut=\"e\""), "{head}");
     assert_eq!(head.matches("/status\"").count(), 7, "Résoudre, spam et les cinq délais de pause");
     let (_, html) = get(&app, &format!("/c/WS-{done}?view=open"), &agent).await?;
-    assert!(html.contains(">Rouvrir</button>") && !html.contains("Autres actions"), "{html}");
+    assert!(html.contains(">Rouvrir</button>") && html.contains("class=\"menu autres vide\""), "{html}");
     // Un viewer : rien à modifier.
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &viewer).await?;
     // Le menu du profil (langue, déconnexion : P1-T20d) concerne l'agent, pas la conversation : hors du contrôle.

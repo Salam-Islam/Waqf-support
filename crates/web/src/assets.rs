@@ -31,7 +31,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-keys.js",
-        integrity: "sha384-qfwbhJNAlTIypNkZOkEUoSb5kFdQU86Tba2Rw8Y7kYkNaorlpc5JnAL/AxHwjjtw",
+        integrity: "sha384-Hp7Aja3NdMRJv3oOUjtjFpdaFsK3Qj+JJc/8jJPRhULrs0v+mT69WllGjy1LosIT",
         body: include_bytes!("../static/waqf-keys.js"),
     },
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
@@ -42,7 +42,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-3d7WDi4rtXDopE+mFq+miCdSLE+Qecfv7i49eWSS3xabZi8rFjjXzPOA/87LdirX",
+        integrity: "sha384-zBVpavxCOsa6qDW9qJ4jG/L+mDx6+VtlYV2eeqTbV1tR5v05Ij3+zC5JxBwchhS2",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -98,7 +98,7 @@ pub(crate) const CANVAS_SCRIPT: Asset = Asset {
 /// Bloc choisi et son panneau, vue Plan et recherche dans l'éditeur (P5-T5a), seul sur `/bot`.
 pub(crate) const EDITOR_SCRIPT: Asset = Asset {
     name: "waqf-editeur.js",
-    integrity: "sha384-rBRslmJbklg5Uh2rkvwYIH8TWAiimgcnqWUwy6HxsuDcHAQ2K9GjzVGryZ6VR4Zm",
+    integrity: "sha384-hfRDZfoT7AvZRiV/amqT4skrkZz7pXIfKFnPPACQxM63l4ru3FZpn1K9p7wrMs58",
     body: include_bytes!("../static/waqf-editeur.js"),
 };
 
@@ -154,7 +154,7 @@ pub(crate) const LOGO_SCRIPT: Asset = Asset {
 /// Petites aides des pages de réglages (P1-T27e) : des heures dites en jours, nom du fichier choisi, repli ouvert par un lien direct.
 pub(crate) const SETTINGS_SCRIPT: Asset = Asset {
     name: "waqf-reglages.js",
-    integrity: "sha384-2Ok+o8FIpEwb/7kXn2Tm27I9OAyPNJSakC5NgNY5WKgEZcGrnWMeQ8KY5d20ined",
+    integrity: "sha384-LQ0sm7A94o/7XR5ldSG6/UJwcEAMSLJmIisS2O9IL+d4ITBjZ6xaQ69DEZeC9PFv",
     body: include_bytes!("../static/waqf-reglages.js"),
 };
 
@@ -169,7 +169,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-xUdlC0xfKtG9vIDmN/DvqJdfHRYbYiVJZQVrv7FDU2+VJsXMnFpoaBvPhG4wVtEX",
+    integrity: "sha384-LsK+bKwJRSahUHTO3c3uqBeJvoVO6FcvsfnTQqa5FmycNgB0j6t0M9A8IKcpx4uk",
     body: include_bytes!("../static/waqf.css"),
 };
 

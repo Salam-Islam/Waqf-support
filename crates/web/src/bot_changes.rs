@@ -679,10 +679,10 @@ mod tests {
         assert_eq!(
             flat(&said(&before, &after)?),
             [
-                "Question « Quel jour ? » / bot-log-changed / Nom : Jour > Date",
-                "Question « Quel jour ? » / bot-log-changed / Réponse attendue : Texte court > Date",
-                "Question « Quel jour ? » / bot-log-changed / Mot de remplacement (fr) : ce jour > ce jour-là",
-                "Question « Quel jour ? » / bot-log-changed / « Passé » mène à : Lien « Voir » > -",
+                "Champ à remplir « Quel jour ? » / bot-log-changed / Nom : Jour > Date",
+                "Champ à remplir « Quel jour ? » / bot-log-changed / Réponse attendue : Texte court > Date",
+                "Champ à remplir « Quel jour ? » / bot-log-changed / Mot de remplacement (fr) : ce jour > ce jour-là",
+                "Champ à remplir « Quel jour ? » / bot-log-changed / « Passé » mène à : Lien « Voir » > -",
                 "Lien « Voir » / bot-log-changed / Adresse : https://aide.example.org/a > https://aide.example.org/b",
                 "Image « Écran » / bot-log-changed / Numéro de l’image : 0190a8f0-0000-7000-8000-0000000000d1 > 0190a8f0-0000-7000-8000-0000000000d2",
                 "Écrire à l’équipe / bot-log-changed / Sorte de bloc : Message > Écrire à l’équipe",

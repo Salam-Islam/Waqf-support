@@ -11,7 +11,7 @@
 <h2><bdi dir="ltr">{{ address }}</bdi></h2>
 <ul id="changements">
 {%- for c in changes %}
-<li>{{ c.label }} : {% if let Some(before) = c.before %}<bdi>{{ before }}</bdi> → {% endif %}<strong><bdi>{{ c.after }}</bdi></strong></li>
+<li>{{ c.label }}{{ tr.colon() }}{% if let Some(before) = c.before %}<bdi>{{ before }}</bdi> → {% endif %}<strong><bdi>{{ c.after }}</bdi></strong></li>
 {%- endfor %}
 </ul>
 {%- if starts && missing.is_none() %}

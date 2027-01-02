@@ -291,7 +291,7 @@ async fn ac_p1_t8d_shortcut_help_present() -> R<()> {
     // `data-shortcut="e"` : seulement sur « Résoudre », donc seulement quand il est proposé.
     let (_, open) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
     assert_eq!(open.matches("data-shortcut=\"e\"").count(), 1);
-    let button = open.split("data-shortcut=\"e\">").nth(1).and_then(|rest| rest.split("</button>").next());
+    let button = open.split("data-shortcut=\"e\" title=\"").nth(1).and_then(|rest| rest.split("</button>").next());
     assert!(button.is_some_and(|label| label.ends_with("Résoudre")), "{button:?}");
     let (_, closed) = get(&app, &format!("/c/WS-{resolved}"), &agent).await?;
     assert!(!closed.contains("data-shortcut"), "rien à résoudre sur une conversation résolue");

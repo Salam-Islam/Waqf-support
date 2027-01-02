@@ -14,6 +14,18 @@
     }
     area.setSelectionRange(from, to);
   };
+  // Au téléphone, la page défile en entier : ce bouton reste en bas de l'écran tant que le champ n'y est pas (P1-T29).
+  document.addEventListener("DOMContentLoaded", () => {
+    const go = document.getElementById("aller-repondre");
+    const area = document.querySelector(".saisie");
+    if (!go || !area) return;
+    new IntersectionObserver(([seen]) => (go.hidden = seen.isIntersecting), { rootMargin: "0px 0px -64px" }).observe(area);
+    go.addEventListener("click", () => {
+      document.getElementById("onglet-reponse")?.click();
+      field()?.focus({ preventScroll: true });
+      area.scrollIntoView({ block: "end" });
+    });
+  });
   const actions = {
     // Chaque ligne choisie est encadrée d'étoiles (le gras ne passe pas d'une ligne à l'autre), après sa marque de
     // liste ; une ligne déjà en gras, ou un texte choisi entre ses étoiles, les perd.

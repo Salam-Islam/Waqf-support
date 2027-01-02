@@ -21,10 +21,10 @@
 <li class="entree"><span class="article-nom"><span id="name-{{ r.id }}" lang="{{ r.name.lang }}" dir="{{ r.name.dir }}"><bdi>{{ r.name.title }}</bdi></span> <span class="mark mark-status">{{ tr.msg(r.state) }}</span> <span class="hint">{{ tr.with("kb-bulletin-level", r.severity) }}{% if !r.symptoms.is_empty() %} · <bdi>{{ r.symptoms }}</bdi>{% endif %}</span></span>
 <p class="bulletin-message" lang="{{ r.name.lang }}" dir="{{ r.name.dir }}">{{ r.name.message }}</p>
 {%- if !r.name.workaround.is_empty() %}
-<p class="hint">{{ tr.msg("kb-bulletin-workaround") }} : <bdi lang="{{ r.name.lang }}">{{ r.name.workaround }}</bdi></p>
+<p class="hint">{{ tr.msg("kb-bulletin-workaround") }}{{ tr.colon() }}<bdi lang="{{ r.name.lang }}">{{ r.name.workaround }}</bdi></p>
 {%- endif %}
 {%- if let Some(key) = r.lasts %}
-<p class="hint">{{ tr.msg("kb-bulletin-duration") }} : {{ tr.msg(key) }}</p>
+<p class="hint">{{ tr.msg("kb-bulletin-duration") }}{{ tr.colon() }}{{ tr.msg(key) }}</p>
 {%- endif %}
 {%- let shown = r.products %}
 {%- include "bulletin_products.html" %}

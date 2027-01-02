@@ -160,7 +160,7 @@
       // Une fenêtre ouverte par-dessus (palette, aide) se ferme d'abord.
       if (!menu || document.querySelector("dialog[open]")) return;
       menu.open = false;
-      menu.querySelector("summary")?.focus();
+      grip(menu)?.focus();
       event.preventDefault();
     });
     document.addEventListener("click", (event) => {
@@ -170,18 +170,42 @@
         if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
       }
     });
+    // Le bouton qui ouvre un menu ; au téléphone, « Passer à » et « Mettre en pause » s'ouvrent depuis « … » (P1-T29).
+    const grip = (menu) => {
+      const own = menu.querySelector("summary");
+      return own.checkVisibility() ? own : document.querySelector("#menu-autres > summary");
+    };
+    document.addEventListener("click", ({ target }) => {
+      const wanted = target instanceof Element && document.getElementById(target.closest("[data-menu-ouvre]")?.dataset.menuOuvre ?? "");
+      if (!wanted) return;
+      // L'autre se ferme d'abord : son ouverture, encore en file, refermerait celui-ci.
+      target.closest("details").open = false;
+      wanted.open = true;
+    });
+    // Un outil du clavier, rangé sous le profil, s'ouvre par-dessus la page : le menu se ferme, et garde le clavier pour le retour.
+    document.addEventListener("click", ({ target }) => {
+      const menu = target instanceof Element && target.closest(".profile-clavier button")?.closest("details");
+      if (!menu) return;
+      menu.querySelector("summary").focus();
+      menu.open = false;
+    }, true);
     // Un seul menu ouvert à la fois, quelle que soit la façon de l'ouvrir (clic, touche, palette).
     const onToggle = (event) => {
       const opened = event.target instanceof HTMLDetailsElement && event.target.open ? event.target : null;
       if (!opened?.matches("[data-menu]")) return;
       for (const menu of document.querySelectorAll("details[data-menu][open]")) if (menu !== opened) menu.open = false;
+      // Son propre bouton est caché (téléphone) : le clavier va au premier choix, ou à la phrase qui dit qu'il n'y en a pas.
+      if (!opened.matches(".range") || opened.querySelector("summary").checkVisibility()) return;
+      const choices = opened.querySelector(".menu-choix");
+      choices.tabIndex = -1;
+      (choices.querySelector("button") ?? choices).focus();
     };
     document.addEventListener("toggle", onToggle, true);
     // Après un choix refusé (version périmée), le menu ne reste pas ouvert par-dessus le message.
     document.addEventListener("htmx:after:request", (event) => {
       const menu = event.target instanceof Element ? event.target.closest("details[data-menu]") : null;
       if (!menu) return;
-      if (menu.contains(document.activeElement)) menu.querySelector("summary")?.focus();
+      if (menu.contains(document.activeElement)) grip(menu)?.focus();
       menu.open = false;
     });
 

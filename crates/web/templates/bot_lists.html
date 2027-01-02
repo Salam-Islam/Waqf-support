@@ -22,9 +22,9 @@
 {%- endif %}{% endfor %}
 </nav>
 {%- for l in lines %}{% if let Some(entries) = l.nearly_full %}
-<div class="warnings"><p><bdi>{{ l.name }}</bdi> : {{ tr.with("lists-nearly-full", *entries) }}</p></div>
+<div class="warnings"><p><bdi>{{ l.name }}</bdi>{{ tr.colon() }}{{ tr.with("lists-nearly-full", *entries) }}</p></div>
 {%- endif %}{% if l.online && l.archived %}
-<div class="warnings"><p><bdi>{{ l.name }}</bdi> : {{ tr.msg("lists-online-archived") }}</p></div>
+<div class="warnings"><p><bdi>{{ l.name }}</bdi>{{ tr.colon() }}{{ tr.msg("lists-online-archived") }}</p></div>
 {%- endif %}{% endfor %}
 <form class="entrees-cherche" role="search" method="get" action="/bot/lists">
 {%- if let Some(id) = here %}
