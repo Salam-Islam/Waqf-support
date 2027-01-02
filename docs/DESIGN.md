@@ -90,6 +90,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   « À vous de continuer : … », même choisi par le modèle puis validé (sous 62 rem, le panneau se retire : le curseur seul le montre) ; un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en
   proposition, sur sa propre ligne ; envoyer est refusé en mots.
   Phrase lue par le modèle (P1-T25b) : « L'IA lit votre phrase… », puis « L'IA propose : <geste> » avec les mêmes boutons ; aucun autre signe.
+  « Parler » (P1-T25d) : bouton de 44 px au bout du champ, micro turquoise ; plein, avec un halo qui bat, pendant l'écoute (sans battement si l'appareil demande moins de mouvement), et son nom devient
+  « Terminer ». La ligne d'état dit l'écoute, où va la voix, puis le résultat. Absent si la voix est éteinte, ou si le navigateur n'a pas de micro à offrir.
 - Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
   période, et « Échap retour à ma file » ; le champ à trait avec la loupe ; « Regrouper par » en segments (le choisi
   souligné de lapis, `aria-current`) et, au bout, l'élargissement à toute la période. À gauche les groupes (titre, nombre,

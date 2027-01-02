@@ -20,3 +20,7 @@ widget_origins = ["http://localhost:8099", "http://localhost:8097", "http://loca
 [ai]
 url = "http://127.0.0.1:1"
 model = "essai"
+# La voix de « Demander » (P1-T25d) : voix.spec.ts écoute à cette adresse, avec le format standard.
+[voice]
+url = "http://127.0.0.1:8098/v1"
+model = "essai-voix"

@@ -92,6 +92,7 @@ pub mod tool_name;
 pub mod tracking;
 pub mod updates;
 pub mod version;
+pub mod voice;
 pub mod youtube;
 
 pub use conversation_number::{

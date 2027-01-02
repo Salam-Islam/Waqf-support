@@ -47,6 +47,7 @@
 <symbol id="left" viewBox="0 0 16 16"><path d="M13 8H3M7.500 3.500L3 8l4.500 4.500"/></symbol>
 <symbol id="right" viewBox="0 0 16 16"><path d="M3 8h10M8.500 3.500L13 8l-4.500 4.500"/></symbol>
 <symbol id="down" viewBox="0 0 16 16"><path d="M8 3v10M3.500 8.500L8 13l4.500-4.500"/></symbol>
+<symbol id="mic" viewBox="0 0 16 16"><path d="M6 4a2 2 0 0 1 4 0v4a2 2 0 0 1-4 0z M3.500 7.500a4.500 4.500 0 0 0 9 0 M8 12v2.500 M5.500 14.500h5"/></symbol>
 <symbol id="close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
 <symbol id="undo" viewBox="0 0 16 16"><path d="M6 3.5L2.500 7L6 10.500M2.500 7H10a3.500 3.500 0 010 7H7"/></symbol>
 <symbol id="redo" viewBox="0 0 16 16"><path d="M10 3.5L13.500 7L10 10.500M13.500 7H6a3.500 3.500 0 000 7h3"/></symbol>
