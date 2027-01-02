@@ -140,8 +140,10 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - **Délai de sécurité, en option** (éteint par défaut : rien n'attend ; décision du propriétaire du 30 déc. 2026, voir « Réglages des protections »). Coché : aucun geste à clé d'accès du bot, ni accord, pendant ce délai écoulé après l'ajout d'une clé d'accès, l'usage
   d'un code de récupération, la création du compte, un changement de rôle ou un droit en plus coché. Coché ou non, chacun de ces événements alerte le
   titulaire, les administrateurs et les propriétaires (G5, G6 au §4, qui étend ce délai à tous les gestes à clé).
-- **Deuxième personne** (décision du propriétaire V1) : `changements à risque` par défaut, `toujours`, `changements à risque sauf si un
-  administrateur ou un propriétaire publie`, ou `jamais` (réglable, voir « Réglages des protections »). Changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont
+- **Deuxième personne, en option** (décision du propriétaire du 2 janv. 2027, P5-T17c, qui remplace la valeur de départ de V1) : `jamais` par défaut ;
+  au choix `changements à risque sauf si un administrateur ou un propriétaire publie`, `changements à risque` ou `toujours` (voir « Réglages des
+  protections »). Un choix déjà enregistré à l'écran, ou écrit dans `config.toml`, reste. **Risque accepté** : qui tient un compte qui a le droit de
+  publier, et sa clé d'accès, met seul en ligne un lien trompeur ; restent la clé, la relecture, l'email à l'administration, le journal, le retour arrière et l'arrêt d'urgence. Changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont
   la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. L'accord vient d'un autre rédacteur ou
   administrateur, hors blocage, que le demandeur n'a ni créé ni promu ; il vaut pour une empreinte précise et toute modification l'annule. Les
   chemins courts (correction seule, retrait d'un sujet) y sont soumis.
@@ -155,7 +157,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
     annule sans clé un assouplissement en attente : annuler ne fait que protéger.
   - **Délai décoché (valeur de départ, installations existantes comprises, migration 0181)** : tout changement de ces réglages vaut tout de
     suite. Restent la clé d'accès redemandée à chaque geste, l'email à l'administration, le journal, la relecture, l'accord d'une deuxième
-    personne et l'arrêt d'urgence. **Risque accepté par le propriétaire** (30 déc. 2026) : qui tient le compte et la clé d'accès d'un
+    personne s'il est choisi, et l'arrêt d'urgence. **Risque accepté par le propriétaire** (30 déc. 2026) : qui tient le compte et la clé d'accès d'un
     propriétaire baisse l'accord et publie aussitôt ; l'alerte et l'arrêt du bot viennent après, pas avant.
   - **Délai coché (de 1 à 168 heures)** : un compte volé ne baisse pas une protection pour publier aussitôt. Resserrer vaut tout de suite ;
     assouplir, raccourcir le délai ou le décocher attend le délai en vigueur. Redemander la même chose n'avance pas la date.
