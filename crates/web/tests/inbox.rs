@@ -613,3 +613,25 @@ async fn ac_p1_t22_preview_shows_no_bold_marks() -> R<()> {
     assert!(body.contains("Salam aaaa") && !body.contains("Salam **"), "{body}");
     Ok(())
 }
+
+/// P1-T30 : l'aperçu d'une ligne commence par la demande, pas par la salutation ; le message, lui, garde tout.
+#[tokio::test]
+async fn ac_p1_t30_list_skips_the_greeting() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "salut", "open", None).await?;
+    for (kind, delivery, body, kept, age) in [
+        ("inbound", "none", "Salam aleykoum,\n\nEcran noir", "Ecran noir", 2),
+        ("public_reply", "sent", "Bonjour,\n\nVoici **la** marche", "Voici la marche", 1),
+    ] {
+        message(&pool, n, kind, delivery, body, age).await?;
+        let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
+        let preview =
+            html.split("class=\"preview\"").nth(1).and_then(|rest| rest.split("</p>").next()).ok_or("aperçu absent")?;
+        assert!(preview.contains(kept) && !preview.contains("Salam") && !preview.contains("Bonjour"), "{preview}");
+        let (_, html) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+        assert!(html.contains(body.split(',').next().unwrap_or_default()), "{html}");
+    }
+    Ok(())
+}

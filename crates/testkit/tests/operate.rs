@@ -181,9 +181,21 @@ fn ac_p2_t54_status_names_every_problem() -> TestResult {
         assert_eq!(said.code, Some(1), "{expected} : {}", said.text);
         assert!(said.text.contains(expected) && said.text.contains("1 point(s) à voir"), "{expected} : {}", said.text);
     }
+    let last = fs::File::options().write(true).open(server.root().join("backups/restore-check.last"))?;
+    last.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(17 * 24 * 3600))?;
+    let said = server.run(&["status"], "", &[])?;
+    assert!(said.code == Some(1) && said.text.contains("plus essayée"), "{}", said.text);
     fs::write(server.root().join("backups/restore-check.last"), "ECHEC 2027-01-03T05:00:00Z chaîne rompue\n")?;
     let said = server.run(&["status"], "", &[])?;
     assert!(said.code == Some(1) && said.text.contains("chaîne rompue"), "{}", said.text);
+    // Jamais essayée : normal la première semaine, plus au bout de deux.
+    fs::remove_file(server.root().join("backups/restore-check.last"))?;
+    let said = server.run(&["status"], "", &[])?;
+    assert!(said.code == Some(0) && said.text.contains("pas encore essayée"), "{}", said.text);
+    let installed = fs::File::options().append(true).open(server.root().join("stack/waqf.env"))?;
+    installed.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(17 * 24 * 3600))?;
+    let said = server.run(&["status"], "", &[])?;
+    assert!(said.code == Some(1) && said.text.contains("jamais essayée"), "{}", said.text);
     Ok(())
 }
 
@@ -384,6 +396,12 @@ fn ac_p2_t54_resume_sends_again_only_when_asked() -> TestResult {
             && said.text.contains("d@example.org : cette boîte n'existe plus")
     );
     assert_eq!(server.read("state/send-held")?, "");
+    // Machine d'exercice (P2-T7e) : dite par l'état, et rien n'y rallume l'envoi.
+    fs::write(server.root().join("state/send-held"), "a@example.org\n")?;
+    fs::write(server.root().join("state/exercise"), "")?;
+    let said = server.run(&["resume"], "oui\n", &[])?;
+    assert!(said.code == Some(1) && said.calls.is_empty() && said.text.contains("exercice"), "{}", said.text);
+    assert!(server.run(&["status"], "", &[])?.text.contains("machine d'exercice"));
     Ok(())
 }
 

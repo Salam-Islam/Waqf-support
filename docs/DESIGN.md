@@ -90,6 +90,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   « À vous de continuer : … », même choisi par le modèle puis validé (sous 62 rem, le panneau se retire : le curseur seul le montre) ; un geste validé dit « Demandé : … » (la page dit s'il est fait) ; une réponse type nommée arrive en
   proposition, sur sa propre ligne ; envoyer est refusé en mots.
   Phrase lue par le modèle (P1-T25b) : « L'IA lit votre phrase… », puis « L'IA propose : <geste> » avec les mêmes boutons ; aucun autre signe.
+  « Parler » (P1-T25d) : bouton de 44 px au bout du champ, micro turquoise ; plein, avec un halo qui bat, pendant l'écoute (sans battement si l'appareil demande moins de mouvement), et son nom devient
+  « Terminer ». La ligne d'état dit l'écoute, où va la voix, puis le résultat. Absent si la voix est éteinte, ou si le navigateur n'a pas de micro à offrir.
 - Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
   période, et « Échap retour à ma file » ; le champ à trait avec la loupe ; « Regrouper par » en segments (le choisi
   souligné de lapis, `aria-current`) et, au bout, l'élargissement à toute la période. À gauche les groupes (titre, nombre,
@@ -109,6 +111,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   deux icônes sans mot ne se devinaient pas. Sur un écran tactile étroit, elles n'y sont pas.
 - Une demande au téléphone (P1-T29) : trois gestes sur une ligne, les autres derrière « … » ; `.aller-repondre`, seul bouton plein
   tant que le champ est hors de l'écran. Un mot court qui inquiète s'explique quand on l'ouvre (`.mot-dit`), souligné de points.
+- Une ligne de liste (P1-T30) : ce qui distingue une demande d'une autre. Pas de salutation ; marques et aperçu sur une ligne
+  (`.conv-bas`) ; rien sur ce qui va bien. Un repli de page (`.repli`, `.plus`) est un trait et un chevron, jamais un cadre, et deux
+  traits ne se suivent jamais. Une page a une seule ligne de retour (`.back`), au-dessus de son titre. Une liste qui se filtre tient sur
+  une ligne (`.filtres`), son bouton discret. Un code se propose d'après le libellé (`data-code-de`).
 - Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
   (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
   invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page

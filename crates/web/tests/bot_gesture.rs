@@ -246,8 +246,8 @@ async fn ac_p5_t7_refusals_are_explained() -> R {
     let cases = [
         ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Écrivez à aide@example.org", "Pas d’adresse email"),
         ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Voyez https://exemple.example", "ajoutez un bloc « Lien »"),
-        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci {{Surnom}}.", "Aucune question du bot"),
-        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci {{Prénom.", "Aucune question du bot"),
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci {{Surnom}}.", "Aucun champ du bot"),
+        ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci {{Prénom.", "Aucun champ du bot"),
         ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "{{Prénom}}", "Il manque un texte"),
         ("3", "text-fr", "Merci {{Prénom}}.\nBienvenue.", "Merci\u{202E}.", "Un caractère"),
         ("3", "text-ar", "", "Привет", "écriture de cette langue"),

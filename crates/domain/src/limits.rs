@@ -192,6 +192,10 @@ pub const ERASURE_RELIST_ALERT_PASSES: u32 = 60;
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).
 pub const AUDIT_ANCHOR_POLL_INTERVAL: Duration = Duration::from_hours(1);
+/// Rapprochement et empreinte de l'audit : premier nouvel essai d'un passage que la base a empêché, puis le double à chaque échec, jusqu'à
+/// la pause normale (un passage peut échouer après son envoi : sans cela, un email partirait chaque minute). Au redémarrage du serveur, l'application
+/// part avant la base : attendre une heure laisserait `/tasksz`, donc l'alerte extérieure (P2-T7c), en panne tout ce temps.
+pub const DATABASE_RETRY_INTERVAL: Duration = Duration::from_mins(1);
 /// Empreinte de l'audit : le contrôle relit les dernières empreintes parties (400 : plus d'un an d'envois quotidiens).
 pub const AUDIT_ANCHORS_CHECKED: u32 = 400;
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
@@ -1389,6 +1393,18 @@ pub const AI_TELL_MAX_CHARS: usize = 600;
 /// Dépense de ces lectures : gardée plus d'un jour, le budget est celui du jour.
 pub const AI_ORDERS_KEEP: Duration = Duration::from_hours(48);
 const _: () = assert!(AI_ORDERS_KEEP.as_secs() > 24 * 3_600);
+/// Voix (P1-T25d, ADR 0021) : un enregistrement WAV, 16 bits, un canal, 16 kHz, de 0,3 à 15 secondes, en-tête de 44 octets compris.
+pub const VOICE_SAMPLES_PER_SEC: u32 = 16_000;
+pub const VOICE_CLIP_SECS: u32 = 15;
+pub const VOICE_HEADER_BYTES: usize = 44;
+pub const VOICE_CLIP_MIN_BYTES: usize = VOICE_HEADER_BYTES + 9_600;
+pub const VOICE_CLIP_MAX_BYTES: usize = VOICE_HEADER_BYTES + (VOICE_SAMPLES_PER_SEC * VOICE_CLIP_SECS * 2) as usize;
+const _: () = assert!(VOICE_CLIP_MAX_BYTES < HTTP_BODY_MAX_BYTES);
+/// Voix : en dessous de ce niveau (sur 32 767), le micro est coupé. Un modèle invente des mots sur un silence.
+pub const VOICE_SILENCE_PEAK: u16 = 300;
+/// Voix : attente au plus du texte ; nos mots et les noms de l'équipe donnés au modèle, au plus.
+pub const VOICE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const VOICE_HINTS_MAX_CHARS: usize = 400;
 /// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
 pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;
 
@@ -1643,3 +1659,8 @@ pub const PHONE_MIN_DIGITS: usize = 8;
 pub const PHONE_MAX_DIGITS: usize = 18;
 pub const PHONE_MAX_GAP: usize = 2;
 pub const PHONE_FULL_DIGITS: usize = 10;
+
+/// Salutation d'ouverture sautée dans un aperçu (`greeting`, P1-T30) : morceaux au plus (« Salam aleykoum, bonjour à tous, »),
+/// et mots au plus dans chacun.
+pub const GREETING_MAX_PARTS: usize = 3;
+pub const GREETING_MAX_WORDS: usize = 8;

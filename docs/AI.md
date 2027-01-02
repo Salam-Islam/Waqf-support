@@ -40,12 +40,12 @@ refus d'un message vers un tiers. Écarts, à traiter en P6-T11 (rien n'est cass
 | La pile ne laisse sortir l'application que vers le courrier. Une API se joint par le relais, option éteinte d'office (P6-T11c2 et c3) ; un serveur dédié, pas encore | `deploy/stack/compose.relay.yaml`, `waqf-egress.sh`, chart `aiRelay` ; OPERATIONS §2 |
 | Serveur dédié : accepté par le code s'il a un nom sans point qui donne une adresse privée ; jamais essayé, pas documenté. Il faudra ouvrir le filtre vers lui, et décider des adresses 100.64.0.0/10 (Tailscale), refusées (P6-T11f) | `ai::openai`, `targets` |
 | Le détecteur (`Detector`) n'a pas d'adaptateur réseau | `ai::detector`, mis de côté (ADR 0026) |
-| La voix n'a ni port ni adaptateur | rien n'existe ; à faire selon l'ADR 0021 |
+| La voix n'a de choix à l'écran que « modèle du serveur » ou « aucun » ; l'adaptateur accepte aussi un serveur dédié ou une API (testé avec un faux serveur), sans écran ni relais (P1-T25d2, conditions de l'ADR 0021) | `app` (`voice`), `ai::speech` |
 
-**Choix par fonction** (`domain::ai_use`, P6-T12a) : proposer une réponse, traduire, résumer et lire un ordre de « Demander » ont chacun leur réglage, « le modèle du serveur » (départ) ou « aucun » ;
+**Choix par fonction** (`domain::ai_use`, P6-T12a) : proposer une réponse, traduire, résumer, lire un ordre de « Demander » et mettre par écrit un ordre dit à voix haute ont chacun leur réglage, « le modèle du serveur » (départ) ou « aucun » ;
 écrire les réponses a un choix de plus, le service extérieur (« Réponse écrite par un service extérieur », ci-dessous).
 Une fonction éteinte ne prend plus rien, arrête l'appel en cours et retire ses boutons ; un choix enregistré que le code ne connaît pas éteint la fonction. Traduire et
-résumer lisent le message : ils n'auront jamais de choix extérieur (ADR 0026). Le bot et la voix n'appellent aucun modèle : la page le dit, sans choix à faire.
+résumer lisent le message : ils n'auront jamais de choix extérieur (ADR 0026). Le bot n'appelle aucun modèle : la page le dit, sans choix à faire ; de même pour la voix tant que `[voice]` manque.
 Une fonction de plus : une valeur de `AiUse`, sans migration ; `AiDrafts::runs` dit si elle a le droit d'appeler.
 
 **Lieu dit aux personnes** (`web::AiPlace`, P6-T11d) : l'aide du bouton, la page de l'IA et la politique de confidentialité disent « nos serveurs », ou nomment le service
@@ -320,6 +320,12 @@ d'autre, et rend un texte que `ai::tell` vérifie avec les gardes des brouillons
 « Demande-lui le modèle de son téléphone » (P6-T13) : le modèle reçoit la phrase entière et écrit la question.
 À savoir avant de l'allumer : llama.cpp garde en mémoire le début de la dernière conversation. Avec une seule place, lire un ordre chasse le sommaire des fiches, et le
 brouillon suivant le relit (environ 5 minutes sur un petit serveur). Donner deux places au serveur du modèle (`--parallel 2`, contexte doublé), ou accepter ce délai.
+
+**Voix en texte : existe (P1-T25d, ADR 0021)** (`ai::speech`, `jobs::ai_voice`, `POST /parole/voix`, `waqf-voix.js`). Le navigateur enregistre à l'appui, convertit en WAV
+16 kHz mono et l'envoie ; `domain::voice::Clip` refuse une autre forme, plus de 15 s ou un silence (un modèle y invente des mots). Le modèle déclaré dans `[voice]` rend un texte, rien d'autre : il
+est lu ensuite comme un ordre tapé, et tout attend Valider. Un modèle à part, petit (whisper small, environ 0,4 Go) : la voix marche sans `[ai]`. Une voix à la fois, 30 s au plus (`VOICE_TIMEOUT`), hors des
+appels du jour. Avec le son partent la langue de la page et des mots attendus : les noms affichés de l'équipe et nos ordres, jamais un contact. Ni le son ni le texte ne sont écrits ou journalisés.
+Mesuré en conteneur (4 cœurs, voix de synthèse) : 2 à 3 s par phrase avec `-ac 768` ; les mots attendus corrigent plusieurs erreurs, pas toutes (« 1010 » entendu « 110 »).
 
 **Essai avec un vrai modèle (2 janv. 2027, P6-T13)** : Gemma 4 E4B (Q4_K_M) dans llama.cpp, sur quatre cœurs sans carte graphique, phrases inventées de `crates/ai/tests/reel`. À refaire après
 tout changement de consigne, de menu ou de modèle : `cargo run -p ai --example vrai_modele` (la marche à suivre est en tête du fichier) ; le brouillon par `/admin/ai/sandbox`.

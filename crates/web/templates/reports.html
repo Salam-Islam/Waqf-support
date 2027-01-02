@@ -15,9 +15,6 @@
 {%- if let Some(reason) = refused %}
 <div class="warnings"><p>{{ tr.msg(reason) }}</p></div>
 {%- endif %}
-{%- if !groups.is_empty() %}
-<p class="hint">{{ tr.msg("reports-legend") }}</p>
-{%- endif %}
 {#- Un repli d'un seul tableau porte son titre ; un repli de plusieurs, un nom qui dit lesquels. #}
 {%- for g in groups %}
 {%- if let Some(fold) = g.fold %}
@@ -45,6 +42,7 @@
 </table>
 </div>
 {%- if v.name == "weeks" %}
+<p class="hint">{{ tr.msg("reports-legend") }}</p>
 <p class="hint">{{ moving }}</p>
 {%- endif %}
 {%- if v.name != "weeks-detail" %}

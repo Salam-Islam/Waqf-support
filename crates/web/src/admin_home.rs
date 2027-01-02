@@ -173,7 +173,10 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
     let profile = admin_profiles::current(state).await?;
     let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
     let review = store::bot_reviews::every(&mut conn).await?.days();
-    let ai = match (store::service_settings::ai_drafts(&mut conn).await?.0.on(), state.ai.is_some()) {
+    let ai = match (
+        store::service_settings::ai_drafts(&mut conn).await?.0.on(),
+        state.ai.is_some() || state.voice.is_some(),
+    ) {
         (true, true) => "hub-on",
         (true, false) => "hub-ai-no-model",
         (false, _) => "hub-off",

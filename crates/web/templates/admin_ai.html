@@ -1,13 +1,18 @@
 {% extends "page.html" %}
 {% import "settings_fields.html" as fields %}
 {% block title %}{{ tr.msg("ai-title") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::SETTINGS_SCRIPT.name }}" integrity="{{ assets::SETTINGS_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% block main %}
 <header class="page-tete">
 <div>
 <h1>{{ tr.msg("ai-title") }}</h1>
+{%- if reads || !model %}
 <p>{{ place.say(tr, "ai-intro") }}</p>
+{%- endif %}
 </div>
-{%- if model %}
+{%- if reads %}
 <a class="btn-2" href="/admin/ai/sandbox">{{ tr.msg("ai-sandbox-title") }}</a>
 {%- endif %}
 </header>
@@ -29,8 +34,7 @@
 {%- endif %}
 </div>
 <div>
-{#- `novalidate` : le navigateur bloquerait sans rien dire sur un champ rangé sous un repli fermé ; le serveur nomme le champ et ouvre le repli. #}
-<form class="reglages-form" action="/admin/ai/confirm" method="get" novalidate>
+<form class="reglages-form" action="/admin/ai/confirm" method="get">
 <label><input type="checkbox" name="ai_on" value="1"{% if on %} checked{% endif %}{% if !owner || !model && !on %} disabled{% endif %} aria-describedby="aide-ai_on{% if !model %} sans-modele{% endif %}"> {{ tr.msg("setting-ai_on") }}</label>
 <p class="hint" id="aide-ai_on">{{ tr.msg("ai-on-help") }}{% if !owner %} {{ tr.msg("ai-owner-only") }}{% endif %}</p>
 {%- if model %}
@@ -59,7 +63,7 @@
 {%- endif %}
 {%- endif %}
 {%- endfor %}
-<p class="hint">{{ tr.msg("ai-use-bot") }} {{ tr.msg("ai-use-voice") }}</p>
+<p class="hint">{{ tr.msg("ai-use-bot") }}{% if !self.voice() %} {{ tr.msg("ai-use-voice") }}{% endif %}</p>
 </fieldset>
 {%- endif %}
 {%- if let Some(least) = too_few %}

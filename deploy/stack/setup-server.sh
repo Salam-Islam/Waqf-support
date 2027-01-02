@@ -13,7 +13,8 @@
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
 #   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 7 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1), et sa copie hors du serveur
-#      (waqf-offsite*, avec `age` ; elle ne fait rien sans /srv/waqf/offsite.env, P2-T7b), et la minuterie des mises à jour (waqf-update*, P2-T52b).
+#      (waqf-offsite*, avec `age` ; elle ne fait rien sans /srv/waqf/offsite.env, P2-T7b), la minuterie des mises à jour (waqf-update*, P2-T52b), et
+#      celle de l'alerte extérieure (waqf-watch*, qui ne fait rien sans /srv/waqf/watch.env, P2-T7c).
 # Ce qu'il ne fait PAS : installer WireGuard (OPERATIONS §2 ; une fois en place, une relance le garde), jeton GHCR,
 # premier déploiement (first-deploy.sh).
 set -euo pipefail
@@ -178,13 +179,14 @@ systemctl enable --now waqf-egress.service >/dev/null
 # Après le filtre, qu'il exige. Un Docker déjà installé mais arrêté ferait échouer la suite.
 systemctl enable --now docker.service >/dev/null
 units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer
-	waqf-restore-check.service waqf-restore-check.timer waqf-offsite.service waqf-offsite.timer)
+	waqf-restore-check.service waqf-restore-check.timer waqf-offsite.service waqf-offsite.timer
+	waqf-watch.service waqf-watch.timer)
 missing=0
 for u in "${units[@]}"; do [[ -f $here/$u ]] || missing=1; done
 if ((missing == 0)); then
 	for u in "${units[@]}"; do install -m 644 -o root -g root "$here/$u" /etc/systemd/system/; done
 	systemctl daemon-reload
-	systemctl enable --now waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer waqf-offsite.timer >/dev/null
+	systemctl enable --now waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer waqf-offsite.timer waqf-watch.timer >/dev/null
 else
 	echo "unités waqf-backup* absentes à côté du script : sauvegarde non installée" >&2
 fi

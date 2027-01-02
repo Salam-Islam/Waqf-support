@@ -32,6 +32,7 @@ pub mod decide;
 pub mod display_name;
 pub mod email;
 pub mod first_setup;
+pub mod greeting;
 pub mod history;
 pub mod ids;
 pub mod import_key;
@@ -91,6 +92,7 @@ pub mod tool_name;
 pub mod tracking;
 pub mod updates;
 pub mod version;
+pub mod voice;
 pub mod youtube;
 
 pub use conversation_number::{

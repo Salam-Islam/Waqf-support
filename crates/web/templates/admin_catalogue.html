@@ -1,5 +1,8 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("catalogue-title") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::SETTINGS_SCRIPT.name }}" integrity="{{ assets::SETTINGS_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -7,7 +10,6 @@
 <p>{{ tr.msg("catalogue-intro") }}</p>
 </div>
 </header>
-<p class="back"><a href="/admin/settings">{{ tr.msg("settings-title") }}</a></p>
 {%- if let Some(key) = error %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
@@ -45,15 +47,15 @@
 <option value="{{ s.kind }}"{% if s.kind == draft.kind %} selected{% endif %}>{{ tr.msg(s.title) }}</option>
 {%- endfor %}
 </select></label>
-<label>{{ tr.msg("catalogue-code") }}
-<input name="code" required maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" dir="ltr" autocomplete="off" aria-describedby="code-help" value="{{ draft.code }}"></label>
-<p class="hint" id="code-help">{{ tr.msg("catalogue-code-help") }}</p>
 <label>{{ tr.msg("admin-tags-label-fr") }}
 <input name="fr" required maxlength="60" lang="fr" value="{{ draft.fr }}"></label>
 <label>{{ tr.msg("admin-tags-label-ar") }}
 <input name="ar" required maxlength="60" lang="ar" dir="rtl" value="{{ draft.ar }}"></label>
 <label>{{ tr.msg("admin-tags-label-en") }}
 <input name="en" required maxlength="60" lang="en" value="{{ draft.en }}"></label>
+<label>{{ tr.msg("catalogue-code") }}
+<input name="code" data-code-de="fr en" required maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" dir="ltr" autocomplete="off" aria-describedby="code-help" value="{{ draft.code }}"></label>
+<p class="hint" id="code-help">{{ tr.msg("catalogue-code-help") }}</p>
 <label>{{ tr.msg("catalogue-position") }}
 <input name="position" type="number" required min="0" max="999" inputmode="numeric" value="{{ draft.position }}"></label>
 <p><button>{{ tr.msg("catalogue-add") }}</button></p>

@@ -175,6 +175,7 @@ fn ac_p2_t10_hold_limits() {
 fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::RECONCILE_PERIOD, std::time::Duration::from_hours(24));
     assert_eq!(limits::RECONCILE_POLL_INTERVAL, std::time::Duration::from_hours(1));
+    assert_eq!(limits::DATABASE_RETRY_INTERVAL, std::time::Duration::from_mins(1));
     assert_eq!(limits::RECONCILE_MAX_UIDS, 2_000);
     assert_eq!(limits::RECONCILE_MAX_GAPS, 200);
     assert_eq!(limits::GAP_BOARD_DAYS, 14);
@@ -694,6 +695,20 @@ fn ac_p6_t3_translation_limits() {
 fn ac_p1_t22_phone_limits() {
     assert_eq!((limits::PHONE_MIN_DIGITS, limits::PHONE_MAX_DIGITS), (8, 18));
     assert_eq!((limits::PHONE_MAX_GAP, limits::PHONE_FULL_DIGITS), (2, 10));
+}
+
+/// P1-T25d, ADR 0021 : 15 secondes au plus.
+#[test]
+fn ac_p1_t25_voice_limits_match_docs() {
+    assert_eq!((limits::VOICE_SAMPLES_PER_SEC, limits::VOICE_CLIP_SECS, limits::VOICE_HEADER_BYTES), (16_000, 15, 44));
+    assert_eq!((limits::VOICE_CLIP_MIN_BYTES, limits::VOICE_CLIP_MAX_BYTES), (9_644, 480_044));
+    assert_eq!((limits::VOICE_SILENCE_PEAK, limits::VOICE_HINTS_MAX_CHARS), (300, 400));
+    assert_eq!(limits::VOICE_TIMEOUT, std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn ac_p1_t30_greeting_limits() {
+    assert_eq!((limits::GREETING_MAX_PARTS, limits::GREETING_MAX_WORDS), (3, 8));
 }
 
 /// P2-T12g : une demande n'est « nouvelle » pour le navigateur que dix minutes, et la réponse est bornée.

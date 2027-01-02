@@ -188,39 +188,37 @@ impl Dialect {
     pub const PLAIN: Self = Self { thinking: Thinking::NotSent, output_limit: OutputLimit::MaxTokens };
 }
 
-pub struct OpenAiCompatible {
+/// Un serveur au format d'OpenAI et de quoi le joindre, pour le texte comme pour la voix (`crate::speech`).
+pub(crate) struct Server {
     endpoint: Endpoint,
-    model: String,
+    pub(crate) model: String,
     api_key: Option<String>,
-    timeout: Duration,
+    pub(crate) timeout: Duration,
     hosting: Hosting,
     reach: Reach,
-    dialect: Dialect,
     tls: Option<Arc<ClientConfig>>,
 }
 
 /// La clé n'apparaît jamais.
-impl fmt::Debug for OpenAiCompatible {
+impl fmt::Debug for Server {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OpenAiCompatible")
+        f.debug_struct("Server")
             .field("endpoint", &self.endpoint)
             .field("model", &self.model)
             .field("api_key", &self.api_key.as_ref().map(|_| "***"))
             .field("reach", &self.reach)
-            .field("dialect", &self.dialect)
             .finish_non_exhaustive()
     }
 }
 
-impl OpenAiCompatible {
-    /// Le profil donne le délai. Externe : https, clé d'API et relais. Local : adresse locale, jointe directement.
-    pub fn new(
-        profile: &Profile,
+impl Server {
+    /// Externe : https, clé d'API et relais. Local : adresse locale, jointe directement.
+    pub(crate) fn new(
+        (hosting, timeout): (Hosting, Duration),
         endpoint: Endpoint,
         model: &str,
         api_key: Option<String>,
         reach: Reach,
-        dialect: Dialect,
     ) -> Result<Self, ConfigError> {
         let count = model.chars().count();
         if count == 0 || count > limits::AI_MODEL_NAME_MAX_CHARS || model.chars().any(char::is_control) {
@@ -231,7 +229,7 @@ impl OpenAiCompatible {
         }
         let through_relay = matches!(reach, Reach::Relay(_));
         let service = endpoint.port == 443 && ServiceHost::parse(&endpoint.host).is_ok();
-        match profile.hosting() {
+        match hosting {
             Hosting::External if !endpoint.tls || api_key.is_none() => {
                 return Err(ConfigError::ExternalNeedsHttpsAndKey);
             }
@@ -242,15 +240,75 @@ impl OpenAiCompatible {
             _ => {}
         }
         let tls = if endpoint.tls { Some(system_tls()?) } else { None };
-        let (model, timeout, hosting) = (model.to_owned(), profile.timeout(), profile.hosting());
-        Ok(Self { endpoint, model, api_key, timeout, hosting, reach, dialect, tls })
+        Ok(Self { endpoint, model: model.to_owned(), api_key, timeout, hosting, reach, tls })
+    }
+
+    /// `POST {base}{path}`, sans délai : l'appelant le pose.
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Result<(StatusCode, Bytes), LlmError> {
+        let Endpoint { host, port, path: base, .. } = &self.endpoint;
+        let default = if self.endpoint.tls { 443 } else { 80 };
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(format!("{base}{path}"))
+            .header(HOST, if *port == default { host.clone() } else { format!("{host}:{port}") })
+            .header(CONTENT_TYPE, content_type);
+        if let Some(key) = &self.api_key {
+            let mut value = HeaderValue::try_from(format!("Bearer {key}")).map_err(|_| LlmError::Malformed)?;
+            value.set_sensitive(true);
+            builder = builder.header(AUTHORIZATION, value);
+        }
+        let request = builder.body(Full::new(Bytes::from(body))).map_err(|_| LlmError::Malformed)?;
+        let tcp = match &self.reach {
+            Reach::Direct => connect_local(host, *port).await?,
+            Reach::Relay(relay) => relay.open(host, limits::AI_RELAY_ANSWER_TIMEOUT).await?,
+        };
+        match &self.tls {
+            Some(config) => {
+                let name = ServerName::try_from(host.clone()).map_err(|_| LlmError::Unavailable)?;
+                let stream =
+                    TlsConnector::from(config.clone()).connect(name, tcp).await.map_err(|_| LlmError::Unavailable)?;
+                send(TokioIo::new(stream), request).await
+            }
+            None => send(TokioIo::new(tcp), request).await,
+        }
+    }
+}
+
+pub struct OpenAiCompatible {
+    server: Server,
+    dialect: Dialect,
+}
+
+impl fmt::Debug for OpenAiCompatible {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenAiCompatible").field("server", &self.server).field("dialect", &self.dialect).finish()
+    }
+}
+
+impl OpenAiCompatible {
+    /// Le profil donne le délai et le lieu.
+    pub fn new(
+        profile: &Profile,
+        endpoint: Endpoint,
+        model: &str,
+        api_key: Option<String>,
+        reach: Reach,
+        dialect: Dialect,
+    ) -> Result<Self, ConfigError> {
+        let place = (profile.hosting(), profile.timeout());
+        Ok(Self { server: Server::new(place, endpoint, model, api_key, reach)?, dialect })
     }
 
     fn body(&self, request: &ChatRequest) -> Vec<u8> {
         // Les données ne peuvent ni fermer ni ouvrir une balise (AI §6), formes pleine chasse et petites comprises.
         let data: String = request.data.chars().map(neutral).collect();
         let mut body = json!({
-            "model": self.model,
+            "model": self.server.model,
             "messages": [
                 { "role": "system", "content": request.instructions },
                 { "role": "user", "content": format!("<donnees_non_fiables>\n{data}\n</donnees_non_fiables>") },
@@ -282,35 +340,6 @@ impl OpenAiCompatible {
             }
         }
         body.to_string().into_bytes()
-    }
-
-    async fn exchange(&self, body: Vec<u8>) -> Result<(StatusCode, Bytes), LlmError> {
-        let Endpoint { host, port, path, .. } = &self.endpoint;
-        let default = if self.endpoint.tls { 443 } else { 80 };
-        let mut builder = Request::builder()
-            .method(Method::POST)
-            .uri(format!("{path}/chat/completions"))
-            .header(HOST, if *port == default { host.clone() } else { format!("{host}:{port}") })
-            .header(CONTENT_TYPE, "application/json");
-        if let Some(key) = &self.api_key {
-            let mut value = HeaderValue::try_from(format!("Bearer {key}")).map_err(|_| LlmError::Malformed)?;
-            value.set_sensitive(true);
-            builder = builder.header(AUTHORIZATION, value);
-        }
-        let request = builder.body(Full::new(Bytes::from(body))).map_err(|_| LlmError::Malformed)?;
-        let tcp = match &self.reach {
-            Reach::Direct => connect_local(host, *port).await?,
-            Reach::Relay(relay) => relay.open(host, limits::AI_RELAY_ANSWER_TIMEOUT).await?,
-        };
-        match &self.tls {
-            Some(config) => {
-                let name = ServerName::try_from(host.clone()).map_err(|_| LlmError::Unavailable)?;
-                let stream =
-                    TlsConnector::from(config.clone()).connect(name, tcp).await.map_err(|_| LlmError::Unavailable)?;
-                send(TokioIo::new(stream), request).await
-            }
-            None => send(TokioIo::new(tcp), request).await,
-        }
     }
 }
 
@@ -402,15 +431,20 @@ where
     result
 }
 
+/// Ce que dit un statut autre qu'un succès.
+pub(crate) fn accepted(status: StatusCode) -> Result<(), LlmError> {
+    match status {
+        s if s.is_success() => Ok(()),
+        StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => Err(LlmError::Unavailable),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(LlmError::KeyRefused),
+        s if s.is_redirection() || s.is_client_error() => Err(LlmError::Rejected),
+        _ => Err(LlmError::Interrupted),
+    }
+}
+
 /// Lit `choices[0].message.content` ; le raisonnement (`reasoning_content`) n'est jamais repris.
 fn parse(status: StatusCode, body: &[u8], max_output_tokens: u32) -> Result<ChatReply, LlmError> {
-    match status {
-        s if s.is_success() => {}
-        StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => return Err(LlmError::Unavailable),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(LlmError::KeyRefused),
-        s if s.is_redirection() || s.is_client_error() => return Err(LlmError::Rejected),
-        _ => return Err(LlmError::Interrupted),
-    }
+    accepted(status)?;
     let json: Value = serde_json::from_slice(body).map_err(|_| LlmError::Malformed)?;
     let choice = json.get("choices").and_then(|c| c.get(0)).ok_or(LlmError::Malformed)?;
     if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
@@ -430,8 +464,9 @@ fn parse(status: StatusCode, body: &[u8], max_output_tokens: u32) -> Result<Chat
 
 impl LlmClient for OpenAiCompatible {
     async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
-        request.allowed(self.hosting)?;
-        match tokio::time::timeout(self.timeout, self.exchange(self.body(request))).await {
+        request.allowed(self.server.hosting)?;
+        let call = self.server.post("/chat/completions", "application/json", self.body(request));
+        match tokio::time::timeout(self.server.timeout, call).await {
             Ok(Ok((status, body))) => parse(status, &body, request.max_output_tokens),
             Ok(Err(error)) => Err(error),
             Err(_) => Err(LlmError::Timeout),

@@ -1,6 +1,6 @@
 # ADR 0021 — Voix : l'agent propose, la personne déclenche, la transcription se branche
 
-- Statut : **proposé** (étude du 18 décembre 2026, écrite ici le 30). Accepté dès maintenant : le point 4, par l'ADR 0030. Rien n'est codé.
+- Statut : **accepté** (2 janvier 2027 ; étude du 18 décembre 2026, écrite ici le 30). Codé par P1-T25d, éteint au départ, modèle du serveur seulement.
 - Le numéro était réservé et déjà cité (PLAN P1-T21, `docs/design/`, `domain::parole`).
 
 ## Contexte
@@ -10,7 +10,7 @@ il demande de pouvoir brancher aussi une API ou un serveur dédié.
 Mesure du 18 décembre sur le VPS d'essai (4 cœurs, sans carte graphique, voix de synthèse) : Whisper small, 0,4 Go, 1 à 2 s par phrase, 15 commandes
 sur 20 parfaites. Vraies voix, bruit et arabe parlé : non mesurés.
 
-## Décision proposée
+## Décision
 
 1. **Aucun outil.** La voix donne un texte, lu par l'interpréteur sans IA (`domain::parole`) ou mis dans le champ que la personne a choisi. Il en
    sort une proposition, jamais un effet.

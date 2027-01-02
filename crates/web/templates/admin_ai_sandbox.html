@@ -1,10 +1,11 @@
 {% extends "page.html" %}
 {% import "rich.html" as rich %}
 {% block title %}{{ tr.msg("ai-sandbox-title") }} · {% endblock %}
+{% block setup_back %}{% endblock %}
 {% block main %}
 <header class="page-tete">
 <div>
-<p><a href="/admin/ai">{{ tr.msg("ai-title") }}</a></p>
+<p class="back"><a href="/admin/ai">{{ tr.msg("ai-title") }}</a></p>
 <h1>{{ tr.msg("ai-sandbox-title") }}</h1>
 <p>{{ place.say(tr, "ai-sandbox-intro") }}</p>
 </div>

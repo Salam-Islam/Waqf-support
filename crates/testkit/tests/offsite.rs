@@ -499,8 +499,11 @@ fn ac_p2_t7_offsite_installed_and_uses_the_export_rule() -> TestResult {
     let check = fs::read_to_string(stack().join("waqf-backup-check.service"))?;
     assert!(check.contains("ExecStart=/srv/waqf/stack/offsite.sh --check"), "contrôle quotidien");
     let setup = fs::read_to_string(stack().join("setup-server.sh"))?;
-    assert!(setup.contains("waqf-offsite.service waqf-offsite.timer)") && setup.contains("openssl age >/dev/null"));
-    assert!(setup.contains("waqf-restore-check.timer waqf-offsite.timer >/dev/null"), "minuterie activée");
+    assert!(setup.contains("waqf-offsite.service waqf-offsite.timer\n") && setup.contains("openssl age >/dev/null"));
+    assert!(
+        setup.contains("waqf-restore-check.timer waqf-offsite.timer waqf-watch.timer >/dev/null"),
+        "minuterie activée"
+    );
     let kept = |name: &str| -> Result<String, Box<dyn Error>> {
         let script = fs::read_to_string(stack().join(name))?;
         Ok(script.split("readonly KEPT=\"").nth(1).and_then(|s| s.split('"').next()).ok_or("KEPT")?.to_owned())

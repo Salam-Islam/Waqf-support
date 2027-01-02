@@ -80,6 +80,11 @@ struct Choice {
     closed: bool,
 }
 
+/// Le modèle que cette fonction appelle est installé : la voix a le sien (`[voice]`), les autres partagent celui de `[ai]`.
+fn installed(state: &AppState, of: AiUse) -> bool {
+    if of == AiUse::Voice { state.voice.is_some() } else { state.ai.is_some() }
+}
+
 /// Le modèle du serveur d'abord : c'est le choix de départ. Le service extérieur ne se propose qu'enregistré, à une fonction qui l'accepte.
 fn choices(of: AiUse, chosen: UseModel, service: Option<&Section>) -> Vec<Choice> {
     let ready = service.is_some_and(|section| section.missing.is_empty());
@@ -120,7 +125,9 @@ struct Page<'a> {
     csrf_token: String,
     notice: Option<Notice>,
     owner: bool,
+    /// Un modèle au moins est installé ; `reads` : celui de `[ai]`, qui lit les demandes.
     model: bool,
+    reads: bool,
     place: AiPlace,
     /// Ce qui est coché : le réglage en vigueur, ou la saisie refusée.
     on: bool,
@@ -143,6 +150,11 @@ impl Page<'_> {
         self.too_few.is_some()
             || matches!(self.notice, Some(Notice::TooFew(_)))
             || self.inputs.iter().any(|input| input.wrong)
+    }
+
+    /// La voix a son modèle.
+    fn voice(&self) -> bool {
+        self.uses.iter().any(|row| row.of == AiUse::Voice)
     }
 
     /// Le service extérieur est le choix montré.
@@ -253,20 +265,24 @@ async fn render_page(
         uses: settings.uses(),
         texts: shown(FIELDS, settings.values()),
     });
-    let uses =
-        AiUse::ALL.into_iter().map(|of| UseRow { of, choices: choices(of, uses.get(of), service.as_ref()) }).collect();
+    let uses = AiUse::ALL
+        .into_iter()
+        .filter(|of| installed(state, *of))
+        .map(|of| UseRow { of, choices: choices(of, uses.get(of), service.as_ref()) })
+        .collect();
     let wrong = |name| matches!(notice, Some(Notice::Wrong(wrong)) if wrong == name);
     let inputs = FIELDS.iter().zip(texts);
     let inputs =
         inputs.map(|(field, value)| Input { field, label: label(field.name), value, wrong: wrong(field.name) });
     let inputs = inputs.collect();
-    let (owner, model) = (can_change_sensitive_settings(principal).is_ok(), state.ai.is_some());
+    let (owner, reads) = (can_change_sensitive_settings(principal).is_ok(), state.ai.is_some());
+    let model = reads || state.voice.is_some();
     let mut res = with_nav(state, headers, principal, "/admin/ai", |tr, csrf_token, nav| {
         let [_, days] = settings.values();
         let days = if days == 0 { tr.msg("ai-limits-any-age") } else { tr.with("ai-limits-days", days) };
         let limits = format!("{} · {days}", tr.with("ai-limits-calls", settings.calls()));
         // Sans modèle, rien n'est proposé de toute façon, et la page le dit déjà.
-        let too_few = settings.calls_wanted().filter(|_| model);
+        let too_few = settings.calls_wanted().filter(|_| reads);
         render(&Page {
             tr,
             nav,
@@ -274,6 +290,7 @@ async fn render_page(
             notice,
             owner,
             model,
+            reads,
             place,
             on,
             uses,
@@ -314,6 +331,10 @@ async fn notes(state: &AppState, old: AiDrafts, new: AiDrafts) -> Result<Vec<&'s
     }
     if old.on() == new.on() && !(moved && new.on()) {
         return Ok(notes);
+    }
+    if state.ai.is_none() && new.on() {
+        // La voix seule : aucun message n'est lu, et la politique de confidentialité ne change pas.
+        return Ok(vec!["ai-note-voice"]);
     }
     notes.insert(0, if new.on() { "ai-note-on" } else { "ai-note-off" });
     let (published, ours) = (overview(&state.pool).await?.policy, state.door.server().our_policy);
@@ -373,7 +394,7 @@ pub(crate) async fn confirm(
         }
         Err(error) => return internal(&error),
     };
-    if on && state.ai.is_none() {
+    if on && state.ai.is_none() && state.voice.is_none() {
         return refuse(Notice::NoModel, typed).await;
     }
     if let Some(least) = new.calls_wanted() {
@@ -413,6 +434,7 @@ pub(crate) async fn confirm(
             ("setting-ai_use_translate", AiUse::Translate),
             ("setting-ai_use_summary", AiUse::Summary),
             ("setting-ai_use_orders", AiUse::Orders),
+            ("setting-ai_use_voice", AiUse::Voice),
         ];
         let uses = uses.map(|(label, of)| (label, model(old, of), model(new, of)));
         let effects = [
@@ -472,7 +494,9 @@ pub(crate) async fn save(
 ) -> Response {
     let Ok(cap) = can_change_sensitive_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(token) = presented(&headers, ReauthPurpose::SensitiveSettings) else { return refused(&state, &headers) };
-    let Some(new) = req.settings().filter(|new| new.calls_wanted().is_none() && (!new.on() || state.ai.is_some()))
+    let Some(new) = req
+        .settings()
+        .filter(|new| new.calls_wanted().is_none() && (!new.on() || state.ai.is_some() || state.voice.is_some()))
     else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     };

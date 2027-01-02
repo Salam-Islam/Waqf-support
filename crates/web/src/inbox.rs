@@ -28,7 +28,7 @@ use crate::bulletins_page::{self, Incident};
 use crate::conversation_page::{LANGUAGES, known_language, label_in, priority_key, tag_label};
 use crate::first_setup;
 use crate::session::{Reread, Signed};
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, assets, i18n, render, speaking, with_csrf};
 
 pub(crate) struct Row {
     pub(crate) number: String,
@@ -81,7 +81,12 @@ fn reply_preview(text: &str) -> Option<String> {
     if cut && plain.matches("**").count() % 2 == 1 {
         plain = plain.replacen("**", "", 1);
     }
-    preview_text(&plain)
+    list_preview(&plain)
+}
+
+/// Dans la file, l'aperçu saute la salutation d'ouverture (P1-T30) : toutes les lignes se ressemblaient.
+fn list_preview(text: &str) -> Option<String> {
+    preview_text(domain::greeting::after_greeting(text))
 }
 
 /// Aperçu affiché : nom des images au lieu de leur marque, sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
@@ -133,7 +138,7 @@ impl Row {
             marks: marks.into_iter().flatten().collect(),
             priority,
             ready: row.reply_ready,
-            preview: row.preview.as_deref().and_then(if row.preview_ours { reply_preview } else { preview_text }),
+            preview: row.preview.as_deref().and_then(if row.preview_ours { reply_preview } else { list_preview }),
             awaiting_reply: row.awaiting_reply,
             current: false,
         })
@@ -391,6 +396,8 @@ pub(crate) struct Nav {
     pub(crate) agent_initial: String,
     /// Présence de l'agent (P1-T13a) ; `None` pour un lecteur, qui ne reçoit pas de demande.
     pub(crate) availability: Option<Availability>,
+    /// « Parler » dans « Demander » (P1-T25d).
+    pub(crate) speaks: bool,
 }
 
 impl Nav {
@@ -439,6 +446,7 @@ impl Nav {
             agent,
             agent_initial,
             availability,
+            speaks: false,
         }
     }
 
@@ -496,7 +504,8 @@ impl Nav {
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
         let setup = first_setup::left(state, principal).await;
-        Ok(Self { here, ..Self::of(principal, &counts, agent, None, setup) })
+        let speaks = crate::parole::speaks(state, principal).await;
+        Ok(Self { here, speaks, ..Self::of(principal, &counts, agent, None, setup) })
     }
 }
 
@@ -737,8 +746,9 @@ pub(crate) async fn load_screen(
         Vec::new()
     };
     let me = principal.agent().to_string();
+    let speaks = crate::parole::speaks(state, principal).await;
     Ok(Screen {
-        nav: Nav::of(principal, &counts, agent, Some(view), setup),
+        nav: Nav { speaks, ..Nav::of(principal, &counts, agent, Some(view), setup) },
         view: view.as_str(),
         title: format!("view-{}", view.as_str()),
         heading: format!("view-{}", heading.as_str()),
@@ -1044,11 +1054,13 @@ pub(crate) async fn page(
         ("Ctrl K", "shortcut-palette"),
         ("?", "shortcut-help"),
     ];
-    with_csrf(&state, &headers, |tr, csrf_token| {
+    let speaks = screen.nav.speaks;
+    let page = with_csrf(&state, &headers, |tr, csrf_token| {
         let mut screen = screen;
         screen.localise(&tr);
         render(&InboxPage { tr, csrf_token, screen, shortcuts })
-    })
+    });
+    speaking(speaks, page)
 }
 
 #[cfg(test)]

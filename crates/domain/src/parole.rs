@@ -1,8 +1,8 @@
-//! Barre de parole (P1-T21d2, CIBLE §9) : un ordre tapé, plus tard dicté, devient au plus UN geste déjà offert par
+//! Barre de parole (P1-T21d2, CIBLE §9) : un ordre tapé, ou dicté (P1-T25d), devient au plus UN geste déjà offert par
 //! l'écran. L'interpréteur est sans IA : des tables de mots en français, en anglais et en arabe, cherchées mot à mot.
 //! Il ne lit jamais le texte d'une demande : seule la phrase de l'agent lui parvient. Trois sortes d'ordres : aller ou
 //! montrer (fait tout de suite), agir sur la demande (après « Valider »), préparer (une réponse type insérée en
-//! pointillé). Déclencher (envoyer, mettre en ligne) est refusé : il reste au clavier ou à la souris (ADR 0021 proposé).
+//! pointillé). Déclencher (envoyer, mettre en ligne) est refusé : il reste au clavier ou à la souris (ADR 0021).
 //! Dans le doute (deux ordres différents, ou aucun), rien : l'agent reformule ou ouvre la palette.
 //! Depuis P1-T25a, le champ est sur tous les écrans : il ouvre aussi une page, un réglage ou une demande par son numéro,
 //! cherche des demandes, et prépare le passage d'une demande à un collègue. La page visée refait son contrôle des droits.
@@ -336,7 +336,7 @@ const SETTINGS: &[&str] = &[
 /// Une page se reconnaît à son nom seul, jamais à un mot perdu dans une phrase.
 const PAGES: &[(Page, &[&str])] = &[
     (Page::Responses, &["reponses", "reponses types", "canned responses", "responses", "الردود", "الردود النموذجية"]),
-    (Page::Bot, &["bot", "robot", "البوت"]),
+    (Page::Bot, &["bot", "robot", "البوت", "الروبوت"]),
     (
         Page::HelpCenter,
         &["aide", "centre aide", "articles", "help", "help center", "help centre", "مركز المساعدة", "المقالات"],
