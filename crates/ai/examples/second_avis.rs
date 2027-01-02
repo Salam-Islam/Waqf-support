@@ -2,7 +2,7 @@
 //!
 //! `cargo run -p ai --example second_avis -- http://127.0.0.1:8081/v1 <modèle> demande crates/ai/tests/reserved/melees.tsv [pas]`
 //!
-//! `demande` ou `reponse` : les consignes à essayer. Fichier : langue, sorte, texte. `pas` : une ligne sur `pas`. À l'écran, chaque
+//! `demande`, `reponse` ou `dictee` (réponse dictée, [`DICTATED`]) : les consignes à essayer. Fichier : langue, sorte, texte. `pas` : une ligne sur `pas`. À l'écran, chaque
 //! erreur puis le compte par langue. Ne jamais lui donner de vrais messages : il les afficherait.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use std::error::Error;
 use ai::budget::{DailyBudget, Ledger, Usage};
 use ai::guard;
 use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
-use ai::opinion::{Held, ON_QUESTION, ON_REPLY, ask};
+use ai::opinion::{DICTATED, Held, ON_QUESTION, ON_REPLY, ask};
 use ai::profile::Profile;
 use ai::redact::redact;
 use domain::timestamp::Timestamp;
@@ -27,9 +27,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("adresse, modèle, demande|reponse, fichier [, pas]".into());
     };
     let rules = match what.as_str() {
-        "demande" => ON_QUESTION,
-        "reponse" => ON_REPLY,
-        _ => return Err("demande ou reponse".into()),
+        "demande" => ON_QUESTION.to_owned(),
+        "reponse" => ON_REPLY.to_owned(),
+        "dictee" => format!("{ON_REPLY}{DICTATED}"),
+        _ => return Err("demande, reponse ou dictee".into()),
     };
     let step = rest.first().map_or(Ok(1), |step| step.parse::<usize>())?.max(1);
     let profile = Profile::local();
@@ -42,7 +43,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let parts: Vec<&str> = line.split('\t').collect();
         let [language, kind, text] = parts.as_slice() else { return Err(format!("ligne illisible : {line}").into()) };
         let by_words = if what == "demande" { guard::question(text).is_some() } else { guard::religious(text) };
-        let said = ask(&client, &ledger, now, &profile, (rules, &redact(&profile, text, &[])?)).await;
+        let said = ask(&client, &ledger, now, &profile, (&rules, &redact(&profile, text, &[])?)).await;
         if let Err(Held::Model(error)) = said {
             return Err(error.into());
         }
