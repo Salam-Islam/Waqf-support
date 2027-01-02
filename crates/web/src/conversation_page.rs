@@ -36,7 +36,7 @@ use crate::response_list::language_name;
 use crate::session::{Reread, Signed};
 use crate::timeline::{Days, Line, RequestPath, Run};
 use crate::triage::{UNSPECIFIED, pause_value, spoken_pause};
-use crate::{AppState, Installed, assets, i18n, render, with_csrf};
+use crate::{AppState, Installed, assets, i18n, render, speaking, with_csrf};
 
 struct Message {
     id: String,
@@ -1045,7 +1045,8 @@ pub(crate) async fn page(
     };
     let others_open: Vec<Recent> = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
     let others_duplicate = others_open.iter().any(|r| r.duplicate);
-    with_csrf(&state, &headers, |tr, csrf_token| {
+    let speaks = screen.nav.speaks;
+    let page = with_csrf(&state, &headers, |tr, csrf_token| {
         let fields = [(CatalogueField::Product, &head.product), (CatalogueField::Theme, &head.theme)];
         let choices = fields.map(|(field, chosen)| Choice::of(field, chosen.as_ref(), &offered, tr.lang())).into();
         let path = RequestPath::of(&tr, &head, bot.as_ref(), &told, can_follow_bot(&principal).is_ok());
@@ -1136,7 +1137,8 @@ pub(crate) async fn page(
             shortcuts,
         };
         render(&view)
-    })
+    });
+    speaking(speaks, page)
 }
 
 fn recent_request(

@@ -28,7 +28,7 @@ use crate::bulletins_page::{self, Incident};
 use crate::conversation_page::{LANGUAGES, known_language, label_in, priority_key, tag_label};
 use crate::first_setup;
 use crate::session::{Reread, Signed};
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, assets, i18n, render, speaking, with_csrf};
 
 pub(crate) struct Row {
     pub(crate) number: String,
@@ -391,6 +391,8 @@ pub(crate) struct Nav {
     pub(crate) agent_initial: String,
     /// Présence de l'agent (P1-T13a) ; `None` pour un lecteur, qui ne reçoit pas de demande.
     pub(crate) availability: Option<Availability>,
+    /// « Parler » dans « Demander » (P1-T25d).
+    pub(crate) speaks: bool,
 }
 
 impl Nav {
@@ -439,6 +441,7 @@ impl Nav {
             agent,
             agent_initial,
             availability,
+            speaks: false,
         }
     }
 
@@ -496,7 +499,8 @@ impl Nav {
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
         let setup = first_setup::left(state, principal).await;
-        Ok(Self { here, ..Self::of(principal, &counts, agent, None, setup) })
+        let speaks = crate::parole::speaks(state, principal).await;
+        Ok(Self { here, speaks, ..Self::of(principal, &counts, agent, None, setup) })
     }
 }
 
@@ -728,8 +732,9 @@ pub(crate) async fn load_screen(
         Vec::new()
     };
     let me = principal.agent().to_string();
+    let speaks = crate::parole::speaks(state, principal).await;
     Ok(Screen {
-        nav: Nav::of(principal, &counts, agent, Some(view), setup),
+        nav: Nav { speaks, ..Nav::of(principal, &counts, agent, Some(view), setup) },
         view: view.as_str(),
         title: format!("view-{}", view.as_str()),
         heading: format!("view-{}", heading.as_str()),
@@ -1035,11 +1040,13 @@ pub(crate) async fn page(
         ("Ctrl K", "shortcut-palette"),
         ("?", "shortcut-help"),
     ];
-    with_csrf(&state, &headers, |tr, csrf_token| {
+    let speaks = screen.nav.speaks;
+    let page = with_csrf(&state, &headers, |tr, csrf_token| {
         let mut screen = screen;
         screen.localise(&tr);
         render(&InboxPage { tr, csrf_token, screen, shortcuts })
-    })
+    });
+    speaking(speaks, page)
 }
 
 #[cfg(test)]

@@ -217,7 +217,8 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   qu'aux quatre messages sans donnée de son propre cadre (fenêtre et origine vérifiées). Un script piraté du site hôte peut toujours imiter le bouton ou
   le remplacer par un faux formulaire : aucun cadre n'en protège.
 - `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
-  `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site` (sauf le bouton ci-dessus).
+  `Permissions-Policy` restrictive (micro : voir la ligne suivante), `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site` (sauf le bouton ci-dessus).
+- Micro (P1-T25d) : `microphone=(self)` seulement sur les pages qui portent « Parler » : session valide, droit de répondre, voix installée et allumée ; `microphone=()` partout ailleurs (lecteurs, connexion, formulaire, bot, centre d'aide, fichiers). Le navigateur demande encore l'accord de la personne, et le script n'ouvre le micro qu'à l'appui. `POST /parole/voix` : session, droit de répondre et jeton CSRF vérifiés, 15 s de WAV au plus (`VOICE_CLIP_MAX_BYTES`), une voix à la fois.
 - Pages publiques du centre d'aide (P4-T2a) : ni cookie, ni script exécuté. Limites (`domain::limits`) : 120 pages et 600 images par minute et
   par IP, 1 200 et 6 000 par réseau ; 4 lectures de la base à la fois ; 8 images envoyées à la fois au public, dont 4 au plus par réseau, et 4
   de plus réservées à l'aperçu de l'équipe, chacune en 30 s au plus ; 2 recherches à la fois, 100 caractères et 20 réponses au plus ; accueil,
@@ -278,6 +279,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 | Idée envoyée par le bot vers une liste | email : 24 mois après l'envoi ; l'idée : 36 mois après qu'elle est faite ou écartée (réglables, P2-T40b) | Suppression |
 | Signalement du bot traité, avis sur un article | 366 jours, 180 jours (réglables, P2-T40b) | Suppression |
 | `ai_runs` (sorties masquées) | 12 mois | Suppression |
+| Voix d'un membre de l'équipe (« Parler », P1-T25d) | Le temps de l'appel, en mémoire (30 s au plus) | Rien n'est écrit ni journalisé, ni le son ni le texte ; au serveur du modèle de ne rien garder non plus |
 | Journaux techniques | 30 jours | Rotation |
 | Traces d'accès en base : sessions finies, invitations expirées (utilisées ou non) | 30 jours après leur fin (`ACCESS_TRACE_KEEP`) | Suppression, un passage par heure (`jobs::access_purge`) ; la session vue le plus récemment de chaque compte reste, pour la revue des accès (G12) |
 | Audit | 5 ans | Archive immuable |
@@ -286,6 +288,7 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - Base légale : intérêt légitime (traiter les demandes), **y compris pour le widget** : pas de case de consentement, mais une mention d'information claire sous le formulaire avec un lien vers la politique de confidentialité ; information rappelée dans l'accusé de réception.
 - Sous-traitants avec DPA : hébergeur (OVHcloud ou autre), stockage objet, fournisseur LLM (AWS Bedrock EU ou Anthropic), fournisseur email.
 - AIPD légère (IA + volume) à faire **avant P6** (premiers envois de messages d'utilisateurs à un fournisseur LLM). Registre des traitements tenu par l'association.
+- Voix de l'équipe (ADR 0021) : elle ne se masque pas, donc elle reste sur le serveur ; jamais celle d'un contact, aucune reconnaissance de qui parle. Avant de l'allumer : l'inscrire au registre et prévenir l'équipe ; le clavier suffit toujours.
 - Droits : accès/export (F-CONTACT-5), effacement (F-CONTACT-4), rectification (fiche contact).
 - **Copies coupées** : au démarrage, les restes d'écriture de plus d'une heure sont supprimés du stockage (`FsBlobStore::sweep`), pour
   qu'aucune copie d'email n'échappe à la purge ni à l'effacement.

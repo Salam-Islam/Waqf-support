@@ -161,6 +161,9 @@ struct Config {
     /// l'allume encore dans l'application (éteint au départ).
     #[serde(default)]
     ai: Option<AiConfig>,
+    /// Modèle local qui met par écrit un ordre dit à voix haute (P1-T25d, ADR 0021). Absente : pas de bouton « Parler », micro interdit.
+    #[serde(default)]
+    voice: Option<AiConfig>,
     /// Relais vers les services d'IA extérieurs (P6-T11, ADR 0031), `http://nom:port`. Absent : aucun n'est joignable, même pour un test.
     #[serde(default)]
     ai_relay: Option<String>,
@@ -180,7 +183,7 @@ struct ClusterConfig {
     secret: String,
 }
 
-/// La table `[ai]` : sur cette machine ou dans la pile seulement, sans clé (un modèle externe : P6-T9c2).
+/// Les tables `[ai]` et `[voice]` : sur cette machine ou dans la pile seulement, sans clé (un modèle externe : P6-T9c2).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AiConfig {
@@ -1327,6 +1330,22 @@ fn ai_orders(config: &Config, pool: &sqlx::PgPool) -> Result<(Option<web::ReadOr
     Ok((Some(read), Some(write)))
 }
 
+/// La voix de « Demander » (P1-T25d), par le modèle de `[voice]`, refusé au démarrage s'il n'est pas chez nous : une voix ne se masque
+/// pas (ADR 0021). Un service extérieur passerait par le même adaptateur, avec le relais et sa clé.
+fn voice(config: &Config) -> Result<Option<web::HearVoice>> {
+    use ai::openai::{Endpoint, Reach};
+    use ai::speech::{Fields, Transcriptions};
+    let Some(AiConfig { url, model }) = &config.voice else { return Ok(None) };
+    let endpoint = Endpoint::parse(url).context("[voice] url")?;
+    let place = (ai::profile::Hosting::Local, limits::VOICE_TIMEOUT);
+    let model = Transcriptions::new(place, endpoint, model, None, Reach::Direct, Fields::COMMON).context("[voice]")?;
+    let listener = Arc::new(jobs::ai_voice::Listener::new(model));
+    Ok(Some(Arc::new(move |clip, lang, hints: String| {
+        let listener = listener.clone();
+        Box::pin(async move { listener.hear(&clip, &lang, &hints).await })
+    })))
+}
+
 /// Enregistrer et essayer un service d'IA extérieur à l'écran ; l'essai passe par le relais, ou n'existe pas.
 fn ai_service(config: &Config) -> Result<web::AiService> {
     let relay = ai_relay(config)?;
@@ -2294,6 +2313,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         ai_service: Some(ai_service(&config)?),
         ai_orders,
         ai_told,
+        voice: voice(&config)?,
         antivirus: if antivirus.is_some() { web::Installed::Yes } else { web::Installed::No },
         version,
         mail_secrets: credentials_dir(),
@@ -4189,6 +4209,24 @@ mod tests {
         let with = format!("{dev}\n[ai]\nurl = \"http://llm:8080/v1\"\nmodel = \"modele-essai\"\n");
         let (read, write) = crate::ai_orders(&parse_config(&with)?.0, &pool)?;
         assert!(read.is_some() && write.is_some(), "lecture et écriture branchées");
+        Ok(())
+    }
+
+    /// P1-T25d : sans `[voice]`, pas de voix, même avec `[ai]` ; avec, seulement un modèle de la machine ou de la pile (ADR 0021).
+    #[test]
+    fn ac_p1_t25_only_a_local_voice() -> anyhow::Result<()> {
+        let dev = include_str!("../../../deploy/dev/config.toml");
+        let ai = "\n[ai]\nurl = \"http://llm:8080/v1\"\nmodel = \"m\"\n";
+        for shipped in [dev, include_str!("../../../deploy/stack/config.toml"), &format!("{dev}{ai}")] {
+            assert!(crate::voice(&parse_config(shipped)?.0)?.is_none(), "rien d'allumé");
+        }
+        let with = |url: &str| {
+            crate::voice(&parse_config(&format!("{dev}\n[voice]\nurl = \"{url}\"\nmodel = \"petit\"\n"))?.0)
+        };
+        assert!(with("http://voix:8080/v1")?.is_some());
+        for url in ["https://api.example.org/v1", "http://192.0.2.7:8080/v1"] {
+            assert!(with(url).is_err(), "{url}");
+        }
         Ok(())
     }
 

@@ -812,6 +812,14 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .parole-champ:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
 .parole .parole-champ input { display: block; inline-size: 100%; box-sizing: border-box; min-block-size: 44px; margin: 0; padding: var(--u2) var(--u5); border: 0; border-radius: inherit; background: none; color: var(--encre); font: inherit; }
 .parole-champ input:focus { outline: 0; }
+/* « Parler » (P1-T25d) : au bout du champ ; plein pendant l'écoute, avec un halo qui bat. */
+.parole-champ:has(#parole-parler) { display: flex; align-items: center; }
+.parole .parole-champ:has(#parole-parler) input { flex: 1; min-inline-size: 0; padding-inline-end: 0; text-overflow: ellipsis; }
+#parole-parler { display: inline-flex; align-items: center; inline-size: 44px; block-size: 44px; border-radius: var(--angle-bloc); color: var(--ia); }
+#parole-parler[hidden] { display: none; }
+#parole-parler.ecoute { background: var(--ia); color: var(--papier); }
+@media (prefers-reduced-motion: no-preference) { #parole-parler.ecoute { animation: parole-ecoute 1.2s ease-in-out infinite alternate; } }
+@keyframes parole-ecoute { to { box-shadow: 0 0 0 5px var(--ia-fond); } }
 #bot-cherche::placeholder { color: var(--encre-2); opacity: 1; }
 .composer textarea::placeholder, .parole-champ input::placeholder { color: var(--encre-3); }
 .parole-etat { margin: 0; color: var(--encre-2); font-size: var(--t-13); }

@@ -458,6 +458,7 @@ mod tests {
             agent_id: none(),
             agent: none(),
             agent_initial: none(),
+            speaks: false,
             availability: None,
         };
         let a = About { id: none(), lang: "fr".to_owned(), dir: "ltr", title: none() };

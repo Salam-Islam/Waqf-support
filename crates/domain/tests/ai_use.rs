@@ -15,14 +15,19 @@ fn ac_p6_t12_every_combination_read_back() -> Result<(), UsesError> {
     for drafts in UseModel::ALL {
         for translate in UseModel::ALL {
             for (summary, orders) in UseModel::ALL.into_iter().flat_map(|one| UseModel::ALL.map(|other| (one, other))) {
+                let voice = drafts;
                 let uses = AiUses::default()
                     .with(AiUse::Drafts, drafts)
                     .with(AiUse::Translate, translate)
                     .with(AiUse::Summary, summary)
-                    .with(AiUse::Orders, orders);
-                // Traduire, résumer et lire un ordre : jamais dehors (ADR 0026).
+                    .with(AiUse::Orders, orders)
+                    .with(AiUse::Voice, voice);
+                // Traduire, résumer, lire un ordre et écouter : jamais dehors (ADR 0021 et 0026).
                 let ours = |model| if model == UseModel::Service { UseModel::Server } else { model };
-                assert_eq!(AiUse::ALL.map(|of| uses.get(of)), [drafts, ours(translate), ours(summary), ours(orders)]);
+                assert_eq!(
+                    AiUse::ALL.map(|of| uses.get(of)),
+                    [drafts, ours(translate), ours(summary), ours(orders), ours(voice)]
+                );
                 assert_eq!(AiUses::parse(&uses.lines())?, uses);
             }
         }
@@ -38,8 +43,11 @@ fn ac_p6_t12_unknown_choice_is_off_unknown_use_skipped() -> Result<(), UsesError
     assert_eq!(uses, AiUses::default().with(AiUse::Drafts, UseModel::Off));
     assert_eq!(read(&["later:off", "drafts:cloud"])?, uses);
     assert_eq!(read(&["drafts:off", "drafts:server"])?, AiUses::default());
-    let outside = read(&["translate:service", "summary:service", "orders:service", "drafts:service"])?;
-    assert_eq!(AiUse::ALL.map(|of| outside.get(of)), [UseModel::Service, UseModel::Off, UseModel::Off, UseModel::Off]);
+    let outside = read(&["translate:service", "summary:service", "orders:service", "voice:service", "drafts:service"])?;
+    assert_eq!(
+        AiUse::ALL.map(|of| outside.get(of)),
+        [UseModel::Service, UseModel::Off, UseModel::Off, UseModel::Off, UseModel::Off]
+    );
     for line in ["drafts", ""] {
         assert_eq!(read(&[line]), Err(UsesError), "{line}");
     }
@@ -52,7 +60,7 @@ fn ac_p6_t12_use_runs_only_with_the_ai_on() -> Result<(), SettingError> {
     let uses = AiUses::default().with(AiUse::Translate, UseModel::Off);
     for on in [false, true] {
         let set = AiDrafts::new(on, [2, 30])?.with_uses(uses);
-        assert_eq!(AiUse::ALL.map(|of| set.runs(of)), [on, false, on, on]);
+        assert_eq!(AiUse::ALL.map(|of| set.runs(of)), [on, false, on, on, on]);
         assert_eq!(set.uses(), uses);
     }
     Ok(())
@@ -84,7 +92,7 @@ fn ac_p6_t12_choices_have_their_own_numbers() {
     assert_eq!(UseModel::from_number(3), None);
     assert_eq!(
         AiUse::ALL.map(AiUse::setting),
-        ["ai_use_drafts", "ai_use_translate", "ai_use_summary", "ai_use_orders"]
+        ["ai_use_drafts", "ai_use_translate", "ai_use_summary", "ai_use_orders", "ai_use_voice"]
     );
 }
 

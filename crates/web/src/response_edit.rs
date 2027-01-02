@@ -28,7 +28,7 @@ use crate::i18n::Tr;
 use crate::response_list::{self, Asked, Library, language_name, reopened};
 use crate::responses_page::{Rights, internal, permitted, translation};
 use crate::triage::spoken_pause;
-use crate::{AppState, assets, i18n, render, with_csrf};
+use crate::{AppState, assets, i18n, render, speaking, with_csrf};
 
 /// Un onglet : une langue et son état en mots (clé de traduction).
 struct Tab {
@@ -366,6 +366,7 @@ async fn show(
         name,
     };
     let (year, month, day) = utc_date(response.verified_at.as_unix_micros());
+    let speaks = lib.nav.speaks;
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
         let macro_form =
             can_edit.then(|| macro_form(&response.actions, &catalogue, &agents, state.service.get().pauses, &tr));
@@ -408,7 +409,7 @@ async fn show(
     if res.status().is_success() {
         *res.status_mut() = status;
     }
-    res
+    speaking(speaks, res)
 }
 
 /// `?lang=<code>` : la langue à montrer, ou la section vide d'une langue de la liste de l'outil, pour l'écrire

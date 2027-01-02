@@ -18,7 +18,7 @@ pub(crate) struct Asset {
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
 /// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil) et sur les `time[data-local]` (journal d'audit) et le fuseau des heures calmes, `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
 /// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis, `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes : tout l'outil sauf avant la connexion). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
-pub(crate) const SCRIPTS: [Asset; 9] = [
+pub(crate) const SCRIPTS: [Asset; 10] = [
     Asset {
         name: "htmx-4.0.2.min.js",
         integrity: "sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy",
@@ -37,8 +37,14 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-vke7Uqp0ylSkAtOtzMB57SAu3Dk4oDIT0+Zu0m0DDoO0wQu3qA5o/nC75G6Ek/gp",
+        integrity: "sha384-IW5zHIBDGQSzvWU5MNUn7uTD1tH64Qe5adzTMTVG+v1WLsQOSn6WnQbId3TcbJw0",
         body: include_bytes!("../static/waqf-palette.js"),
+    },
+    // « Parler » (P1-T25d) : n'agit que si la page en porte le bouton.
+    Asset {
+        name: "waqf-voix.js",
+        integrity: "sha384-wBKH1vADIkmbcdJHoAwOCJvOEQyZkLX4FALFtb/5aBvrUWUgk+fLk44CpXWfzgfi",
+        body: include_bytes!("../static/waqf-voix.js"),
     },
     Asset {
         name: "waqf-compose.js",
@@ -169,7 +175,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-LsK+bKwJRSahUHTO3c3uqBeJvoVO6FcvsfnTQqa5FmycNgB0j6t0M9A8IKcpx4uk",
+    integrity: "sha384-C3tDjiZa7Z0bzjAWivCy+vUiD2E6C5PHCFkKf7QujEFyYjDG3xymMk8QidoOlDf9",
     body: include_bytes!("../static/waqf.css"),
 };
 

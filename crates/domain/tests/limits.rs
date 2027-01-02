@@ -694,3 +694,12 @@ fn ac_p1_t22_phone_limits() {
     assert_eq!((limits::PHONE_MIN_DIGITS, limits::PHONE_MAX_DIGITS), (8, 18));
     assert_eq!((limits::PHONE_MAX_GAP, limits::PHONE_FULL_DIGITS), (2, 10));
 }
+
+/// P1-T25d, ADR 0021 : 15 secondes au plus.
+#[test]
+fn ac_p1_t25_voice_limits_match_docs() {
+    assert_eq!((limits::VOICE_SAMPLES_PER_SEC, limits::VOICE_CLIP_SECS, limits::VOICE_HEADER_BYTES), (16_000, 15, 44));
+    assert_eq!((limits::VOICE_CLIP_MIN_BYTES, limits::VOICE_CLIP_MAX_BYTES), (9_644, 480_044));
+    assert_eq!((limits::VOICE_SILENCE_PEAK, limits::VOICE_HINTS_MAX_CHARS), (300, 400));
+    assert_eq!(limits::VOICE_TIMEOUT, std::time::Duration::from_secs(30));
+}

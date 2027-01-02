@@ -1381,6 +1381,18 @@ pub const AI_TELL_MAX_CHARS: usize = 600;
 /// Dépense de ces lectures : gardée plus d'un jour, le budget est celui du jour.
 pub const AI_ORDERS_KEEP: Duration = Duration::from_hours(48);
 const _: () = assert!(AI_ORDERS_KEEP.as_secs() > 24 * 3_600);
+/// Voix (P1-T25d, ADR 0021) : un enregistrement WAV, 16 bits, un canal, 16 kHz, de 0,3 à 15 secondes, en-tête de 44 octets compris.
+pub const VOICE_SAMPLES_PER_SEC: u32 = 16_000;
+pub const VOICE_CLIP_SECS: u32 = 15;
+pub const VOICE_HEADER_BYTES: usize = 44;
+pub const VOICE_CLIP_MIN_BYTES: usize = VOICE_HEADER_BYTES + 9_600;
+pub const VOICE_CLIP_MAX_BYTES: usize = VOICE_HEADER_BYTES + (VOICE_SAMPLES_PER_SEC * VOICE_CLIP_SECS * 2) as usize;
+const _: () = assert!(VOICE_CLIP_MAX_BYTES < HTTP_BODY_MAX_BYTES);
+/// Voix : en dessous de ce niveau (sur 32 767), le micro est coupé. Un modèle invente des mots sur un silence.
+pub const VOICE_SILENCE_PEAK: u16 = 300;
+/// Voix : attente au plus du texte ; nos mots et les noms de l'équipe donnés au modèle, au plus.
+pub const VOICE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const VOICE_HINTS_MAX_CHARS: usize = 400;
 /// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
 pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;
 

@@ -29,5 +29,5 @@ priority = 100
 
 # « Demander » (P1-T25b et c) : même raison. Ses essais d'abord, sinon chaque mutant de son écran attend la suite de `web`.
 [[profile.default.overrides]]
-filter = "(package(web) and binary(parole)) or (package(jobs) and binary(drafts)) or (package(domain) and binary(/^parole/))"
+filter = "(package(web) and binary(parole)) or (package(jobs) and (binary(drafts) or binary(ai_voice))) or (package(domain) and (binary(/^parole/) or binary(voice)))"
 priority = 100

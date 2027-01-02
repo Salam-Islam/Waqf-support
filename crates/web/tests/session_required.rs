@@ -316,7 +316,7 @@ const VIEWER: [&str; 21] = [
 ];
 
 /// Ouvertes à partir de l'agent.
-const AGENT: [&str; 58] = [
+const AGENT: [&str; 59] = [
     "GET /bot/figures/csv",
     "GET /bot/flows",
     "GET /bot/history",
@@ -364,6 +364,7 @@ const AGENT: [&str; 58] = [
     "POST /c/{number}/untag",
     "POST /parole/ecrire",
     "POST /parole/ia",
+    "POST /parole/voix",
     "POST /preferences/availability",
     "POST /preferences/notices",
     "POST /preferences/schedule",

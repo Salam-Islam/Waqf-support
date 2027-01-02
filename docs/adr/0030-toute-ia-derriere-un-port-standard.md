@@ -17,7 +17,7 @@ soit à un modèle local ou externe, toujours. Ça, c'est un impératif. » Il c
    | Fonction | Format | État |
    |---|---|---|
    | Texte (brouillon, traduction, résumé, tri) | `POST {base}/chat/completions` d'OpenAI | Existe (`ai::openai`) |
-   | Voix en texte | `POST {base}/audio/transcriptions` d'OpenAI | Prévu (ADR 0021) |
+   | Voix en texte | `POST {base}/audio/transcriptions` d'OpenAI | Existe (`ai::speech`, ADR 0021) |
    | Recherche par le sens | `POST {base}/embeddings` d'OpenAI | Écartée (ADR 0029) ; ce format si elle revient |
    | Détecteur de données personnelles | Aucun standard connu : notre port `ai::detector::Detector` | Port seul, sans détecteur réel |
    | Nouvelle fonction | Le format que servent à la fois des serveurs libres et des API ; sinon notre port, raison dans un ADR | |
