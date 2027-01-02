@@ -11,8 +11,8 @@
 {%- endblock %}
 <main id="main"{% block main_attrs %}{% endblock %}>
 {%- block setup_back %}
-{%- if nav.setup.is_some() && nav.in_settings() == Some("true") %}
-<p class="back"><a href="/admin/start">{{ tr.msg("start-back") }}</a></p>
+{%- if nav.in_settings() == Some("true") %}
+<p class="back">{% if nav.setup.is_some() %}<a href="/admin/start">{{ tr.msg("start-back") }}</a> {% endif %}<a href="/admin">{{ tr.msg("rail-settings") }}</a></p>
 {%- endif %}
 {%- endblock %}
 {%- block main %}{% endblock %}

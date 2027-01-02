@@ -116,15 +116,17 @@ fn marks(tr: &i18n::Tr<'_>, row: &Summary) -> Vec<(&'static str, String)> {
         ResponseState::Active => {}
     }
     let state = match (row.late.as_slice(), row.languages.len()) {
-        ([one], _) => ("warn", tr.with("responses-late-one", language_name(tr, one.as_str()))),
-        ([], 0 | 1) => ("plain", tr.with("responses-only", language_name(tr, row.source_lang.as_str()))),
-        ([], all) => ("plain", tr.with("responses-up-to-date", all)),
-        (late, _) => ("warn", tr.with("responses-late-many", late.len())),
+        ([one], _) => Some(("warn", tr.with("responses-late-one", language_name(tr, one.as_str())))),
+        // Toutes les langues de l'outil y sont, et rien en retard : rien à dire (P1-T30).
+        ([], _) if tr.languages().iter().all(|l| row.languages.iter().any(|have| have.as_str() == l.code)) => None,
+        ([], 0 | 1) => Some(("plain", tr.with("responses-only", language_name(tr, row.source_lang.as_str())))),
+        ([], all) => Some(("plain", tr.with("responses-up-to-date", all))),
+        (late, _) => Some(("warn", tr.with("responses-late-many", late.len()))),
     };
     let official = row.official.then(|| ("status", tr.msg("responses-official")));
-    let public = (row.scope == ResponseScope::Public).then(|| ("status", tr.msg("responses-scope-public")));
+    let public = (row.scope == ResponseScope::Public).then(|| ("plain", tr.msg("responses-scope-public")));
     let after = row.after_action.then(|| ("status", tr.msg("responses-after-action")));
-    std::iter::once(state).chain(official).chain(after).chain(public).collect()
+    state.into_iter().chain(official).chain(after).chain(public).collect()
 }
 
 /// La navigation et la liste, à côté de `beside`. L'erreur est déjà journalisée.

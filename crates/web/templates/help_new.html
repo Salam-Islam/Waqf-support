@@ -1,5 +1,8 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("kb-new") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::SETTINGS_SCRIPT.name }}" integrity="{{ assets::SETTINGS_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% block main_attrs %} class="corps" data-writer="{{ writer }}"{% endblock %}
 {% block main %}
 <header class="page-tete">
@@ -35,7 +38,7 @@
 {%- endfor %}
 </select></label>
 <label>{{ tr.msg("kb-field-slug") }}
-<input name="slug" data-kept data-field="kb-field-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
+<input name="slug" data-code-de="title" data-kept data-field="kb-field-slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("kb-slug-help") }}</p>
 {% include "help_fields.html" %}
 {% let full = true %}{% include "help_buttons.html" %}

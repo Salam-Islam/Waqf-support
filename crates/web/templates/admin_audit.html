@@ -10,22 +10,22 @@
 {%- if !served %}
 <div class="warnings"><p>{{ tr.msg("audit-unavailable") }}</p></div>
 {%- else %}
-<form class="reglages-form" action="/admin/audit" method="get">
-<label for="audit-actor">{{ tr.msg("audit-actor") }}</label>
+<form class="reglages-form filtres" action="/admin/audit" method="get">
+<label>{{ tr.msg("audit-actor") }}
 <select id="audit-actor" name="actor">
 <option value="">{{ tr.msg("audit-all") }}</option>
 {%- for (id, name, selected) in actors %}
 <option value="{{ id }}"{% if *selected %} selected{% endif %}>{{ name }}</option>
 {%- endfor %}
-</select>
-<label for="audit-family">{{ tr.msg("audit-family") }}</label>
+</select></label>
+<label>{{ tr.msg("audit-family") }}
 <select id="audit-family" name="family">
 <option value="">{{ tr.msg("audit-all") }}</option>
 {%- for (name, label, selected) in families %}
 <option value="{{ name }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
 {%- endfor %}
-</select>
-<button>{{ tr.msg("audit-filter") }}</button>
+</select></label>
+<button class="button-neutral">{{ tr.msg("audit-filter") }}</button>
 </form>
 {%- if exports %}
 <p><a href="/admin/audit/export">{{ tr.msg("audit-export-title") }}</a></p>

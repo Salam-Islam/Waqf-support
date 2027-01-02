@@ -32,6 +32,7 @@ pub mod decide;
 pub mod display_name;
 pub mod email;
 pub mod first_setup;
+pub mod greeting;
 pub mod history;
 pub mod ids;
 pub mod import_key;
