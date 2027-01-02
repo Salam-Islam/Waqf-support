@@ -342,3 +342,32 @@ async fn ac_p1_t10_background_read_keeps_mention_unread() -> R<()> {
     assert!(badge.contains(r#"hx-headers='{"X-Waqf-Background":"1"}'"#), "{badge}");
     Ok(())
 }
+
+/// Droit retiré pendant l'envoi : 403, rien d'écrit. Demande tenue par une fusion ou un effacement : 409 et un mot qui le dit.
+#[tokio::test]
+async fn ac_p2_t39_note_refused_when_the_right_is_lost() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations FOR UPDATE").execute(&mut *held).await?;
+    let (status, _, text) = post(&app, n, "note", &agent, note("Note"), true).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text.starts_with("Note pas enregistrée"), "{text}");
+    held.rollback().await?;
+    let mut removal = pool.begin().await?;
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&mut *removal).await?;
+    let (sent, committed) = tokio::join!(post(&app, n, "note", &agent, note("Note"), true), release(&pool, removal));
+    committed?;
+    assert_eq!(sent?.0, StatusCode::FORBIDDEN);
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&pool).await?;
+    assert_eq!(messages, 0);
+    Ok(())
+}
+
+/// Valide `removal` quand le geste l'attend, et pas avant : la base montre l'attente.
+async fn release(pool: &PgPool, removal: sqlx::Transaction<'static, sqlx::Postgres>) -> R<()> {
+    testkit::db::wait_for_locks(pool, 1).await?;
+    Ok(removal.commit().await?)
+}

@@ -8,13 +8,12 @@ use domain::audit::{AuditTarget, AuditValue};
 use domain::authz::{CanEditHelpCenter, CanPublishHelpCenter};
 use domain::bulletin::{BulletinError, BulletinState, BulletinText, ExpectedHours, Phase, Severity, symptoms};
 use domain::catalogue::labels;
-use domain::rights::Right;
 use domain::tag::TagLabels;
 use domain::{BulletinId, CatalogueItemId, Locale, Timestamp, Version, limits};
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, PgConnection, Row};
 
-use crate::articles::{ArticlesError, CREATE_LOCK, record, still_allowed, still_publisher};
+use crate::articles::{ArticlesError, CREATE_LOCK, record, still_editor, still_publisher};
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BulletinsError {
@@ -177,7 +176,7 @@ pub async fn create(
 ) -> Result<BulletinId, BulletinsError> {
     let texts = text_count(new)?;
     let mut tx = conn.begin().await?;
-    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
+    still_editor(&mut tx, editor, now).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CREATE_LOCK).execute(&mut *tx).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bulletins").fetch_one(&mut *tx).await?;
     if count >= limits::BULLETINS_MAX {
@@ -215,7 +214,7 @@ pub async fn correct(
 ) -> Result<(), BulletinsError> {
     let texts = text_count(new)?;
     let mut tx = conn.begin().await?;
-    still_allowed(&mut tx, editor.agent(), Right::EditHelpCenter, now).await?;
+    still_editor(&mut tx, editor, now).await?;
     let before = state(&lock_at(&mut tx, id, expected).await?)?;
     if !before.correctable(now) {
         return Err(BulletinError::State.into());

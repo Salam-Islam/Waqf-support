@@ -8,7 +8,7 @@ use domain::rights::Right;
 use domain::{BulletinId, Timestamp, limits};
 use sqlx::PgConnection;
 
-use crate::articles::{ArticlesError, still_allowed};
+use crate::agents::still_allowed;
 use crate::conversation::RepoError;
 
 /// Une demande liée à qui la réponse du bulletin peut partir.
@@ -85,12 +85,7 @@ pub(crate) async fn check(
     conversation: &str,
     now: Timestamp,
 ) -> Result<(), RepoError> {
-    still_allowed(tx, cap.agent(), Right::BulkReply, now).await.map_err(|error| match error {
-        ArticlesError::Denied => RepoError::BulkReplyDenied,
-        ArticlesError::Busy => RepoError::Database { sqlstate: Some("55P03".to_owned()) },
-        ArticlesError::Database { code } => RepoError::Database { sqlstate: code },
-        _ => RepoError::Corrupt,
-    })?;
+    still_allowed(tx, cap.agent(), Right::BulkReply, now).await?;
     let ready: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM bulletin_waiting w JOIN bulletins b ON b.id = w.bulletin_id
                         WHERE w.id = $1::uuid AND b.id = $2::uuid AND b.status = 'resolved' AND w.ready)",

@@ -81,6 +81,9 @@ pub(crate) async fn post(
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
         Ok(None) | Err(RepoError::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(RepoError::Denied) => StatusCode::FORBIDDEN.into_response(),
+        // Demande tenue par une fusion ou un effacement : la saisie reste dans la page.
+        Err(error) if error.is_contention() => status(&state, &headers, StatusCode::CONFLICT, "note-busy"),
         Err(error) => {
             tracing::error!(%error, "note non écrite");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

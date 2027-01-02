@@ -60,9 +60,9 @@ pub enum RepoError {
     /// Réponse avec fichiers joints (P1-T7d2) : le lot dépasse `REPLY_FILES_MAX` ou `REPLY_FILES_TOTAL_MAX_BYTES`.
     #[error("fichiers joints au-delà des bornes")]
     FilesTooLarge,
-    /// Réponse groupée (P4-T4c) : compte désactivé ou droit D24 retiré depuis l'ouverture de la page.
-    #[error("droit de répondre en groupe perdu")]
-    BulkReplyDenied,
+    /// Compte désactivé, ou droit retiré depuis l'ouverture de la page (`agents::still_allowed`).
+    #[error("droit perdu")]
+    Denied,
     /// Réponse groupée (P4-T4c) : bulletin pas clos, demande plus liée à lui, ou déjà servie.
     #[error("demande sans réponse de bulletin à recevoir")]
     NotAwaitingBulletin,

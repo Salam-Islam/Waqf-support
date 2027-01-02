@@ -255,6 +255,8 @@ async fn ac_p4_t4_bulletin_is_corrected() -> R {
     sqlx::query(revoke).bind(PUBLISHER).bind("kb_edit").execute(&mut *conn).await?;
     let denied = bulletins::correct(&mut conn, both, (other, Version::new(1)?), &first, at(1)?).await;
     assert_eq!(denied, Err(BulletinsError::Articles(ArticlesError::Denied)));
+    let denied = bulletins::create(&mut conn, &editor, &first, at(1)?).await;
+    assert_eq!(denied, Err(BulletinsError::Articles(ArticlesError::Denied)));
     sqlx::query("UPDATE agents SET role = 'admin' WHERE id = $1::uuid").bind(PUBLISHER).execute(&mut *conn).await?;
 
     // Échu, puis clos.

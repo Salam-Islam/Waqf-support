@@ -4,7 +4,7 @@
 use domain::authz::{CanEditContact, can_edit_contact};
 use domain::contact_card::{CardEdit, ContactNotes, Field, MosqueRef};
 use domain::display_name::DisplayName;
-use domain::{AgentId, ContactId, ConversationNumber, Locale, Role, limits};
+use domain::{AgentId, ContactId, ConversationNumber, Locale, Role, Timestamp, limits};
 use sqlx::postgres::PgListener;
 use sqlx::{PgConnection, PgPool};
 use store::audit::AuditStoreError;
@@ -17,6 +17,10 @@ const KEEP: CardEdit = CardEdit { name: Field::Keep, language: Field::Keep, mosq
 
 fn cap() -> TestResult<CanEditContact> {
     Ok(can_edit_contact(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Agent)?)?)
+}
+
+fn now() -> TestResult<Timestamp> {
+    Ok(Timestamp::from_unix_micros(1_796_205_600_000_000)?)
 }
 
 async fn seeded() -> TestResult<(PgPool, testkit::db::TestDb)> {
@@ -48,7 +52,7 @@ async fn card(pool: &PgPool, conversation: &str) -> TestResult<ContactCard> {
 async fn edited(pool: &PgPool, change: &CardEdit) -> TestResult<Result<bool, CardError>> {
     let seen = card(pool, NADIA_CONV).await?;
     let number = number_of(pool, NADIA_CONV).await?;
-    Ok(edit(&mut app(pool).await?, &cap()?, number, (seen.contact, &seen.revision), change).await)
+    Ok(edit(&mut app(pool).await?, &cap()?, number, (seen.contact, &seen.revision), change, now()?).await)
 }
 
 async fn text(pool: &PgPool, sql: &'static str) -> TestResult<String> {
@@ -148,24 +152,24 @@ async fn ac_p1_t16_card_refusals_write_nothing() -> TestResult {
     assert!(edited(&pool, &CardEdit { notes: Field::Clear, ..KEEP }).await??);
     let before = (text(&pool, CARDS).await?, text(&pool, AUDIT).await?);
     for stale in [(seen.contact, &seen.revision), (karim.contact, &karim.revision)] {
-        let refused = edit(&mut app(&pool).await?, &cap()?, number, (stale.0, stale.1), &change).await;
+        let refused = edit(&mut app(&pool).await?, &cap()?, number, (stale.0, stale.1), &change, now()?).await;
         assert!(matches!(refused, Err(CardError::Stale)), "{refused:?}");
     }
     let unknown = ConversationNumber::new(999_999)?;
-    let refused = edit(&mut app(&pool).await?, &cap()?, unknown, (seen.contact, &seen.revision), &change).await;
+    let refused = edit(&mut app(&pool).await?, &cap()?, unknown, (seen.contact, &seen.revision), &change, now()?).await;
     assert!(matches!(refused, Err(CardError::Gone)), "{refused:?}");
     assert_eq!((text(&pool, CARDS).await?, text(&pool, AUDIT).await?), before);
 
-    let now = card(&pool, NADIA_CONV).await?;
+    let (now, at) = (card(&pool, NADIA_CONV).await?, now()?);
     let queued = "INSERT INTO erasure_followups (contact_id, queued_at) VALUES ($1::uuid, now())";
     sqlx::query(queued).bind(NADIA).execute(&pool).await?;
-    let refused = edit(&mut app(&pool).await?, &cap()?, number, (now.contact, &now.revision), &change).await;
+    let refused = edit(&mut app(&pool).await?, &cap()?, number, (now.contact, &now.revision), &change, at).await;
     assert!(matches!(refused, Err(CardError::Gone)), "{refused:?}");
     assert!(matches!(read(&mut app(&pool).await?, &cap()?, number).await, Err(CardError::Gone)));
     sqlx::query("DELETE FROM erasure_followups").execute(&pool).await?;
     assert_eq!((text(&pool, CARDS).await?, text(&pool, AUDIT).await?), before);
     sqlx::query("SELECT erase_contact($1::uuid, now())").bind(NADIA).execute(&pool).await?;
-    let refused = edit(&mut app(&pool).await?, &cap()?, number, (now.contact, &now.revision), &change).await;
+    let refused = edit(&mut app(&pool).await?, &cap()?, number, (now.contact, &now.revision), &change, at).await;
     assert!(matches!(refused, Err(CardError::Gone)), "{refused:?}");
     assert!(matches!(read(&mut app(&pool).await?, &cap()?, number).await, Err(CardError::Gone)));
     Ok(())
@@ -191,7 +195,7 @@ async fn ac_p1_t16_card_second_writer_sees_the_first() -> TestResult {
         first.commit().await
     };
     let (refused, released) =
-        tokio::join!(edit(&mut conn, &cap, number, (seen.contact, &seen.revision), &change), release);
+        tokio::join!(edit(&mut conn, &cap, number, (seen.contact, &seen.revision), &change, now()?), release);
     released?;
     assert!(matches!(refused, Err(CardError::Stale)), "{refused:?}");
     assert!(text(&pool, CARDS).await?.starts_with("nadia-nom|nadia-mosquee|du collègue|{}"));
@@ -215,4 +219,38 @@ async fn ac_p1_t16_card_busy_only_for_a_conflict() -> TestResult {
         assert_eq!(matches!(CardError::from(audit), CardError::Busy), busy, "journal, {state}");
     }
     Ok(())
+}
+
+/// Le droit de traiter les demandes est relu dans la transaction (AC-RBAC-6-4) : un retrait en cours est attendu, puis vu.
+#[tokio::test]
+async fn ac_p2_t39_card_rechecks_the_right() -> TestResult {
+    let (pool, _db) = seeded().await?;
+    let (before, change) = (text(&pool, CARDS).await?, named("nadia-autre")?);
+    for lose in ["UPDATE agents SET disabled_at = now()", "UPDATE agents SET disabled_at = NULL, role = 'viewer'"] {
+        sqlx::query(lose).execute(&pool).await?;
+        let refused = edited(&pool, &change).await?;
+        assert!(matches!(refused, Err(CardError::Denied)), "{lose} : {refused:?}");
+    }
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let mut removal = pool.begin().await?;
+    sqlx::query("UPDATE agents SET disabled_at = now()").execute(&mut *removal).await?;
+    let (refused, committed) = tokio::join!(edited(&pool, &change), release(&pool, removal));
+    committed?;
+    assert!(matches!(refused?, Err(CardError::Denied)));
+    assert_eq!((text(&pool, CARDS).await?, text(&pool, AUDIT).await?), (before, String::new()));
+
+    // Compte tenu trop longtemps : occupé, pas une panne.
+    let mut held = pool.begin().await?;
+    sqlx::query("UPDATE agents SET disabled_at = NULL").execute(&mut *held).await?;
+    let refused = edited(&pool, &change).await?;
+    assert!(matches!(refused, Err(CardError::Busy)), "{refused:?}");
+    held.commit().await?;
+    assert!(edited(&pool, &change).await??);
+    Ok(())
+}
+
+/// Valide `removal` quand le geste l'attend, et pas avant : la base montre l'attente.
+async fn release(pool: &PgPool, removal: sqlx::Transaction<'static, sqlx::Postgres>) -> TestResult {
+    testkit::db::wait_for_locks(pool, 1).await?;
+    Ok(removal.commit().await?)
 }
