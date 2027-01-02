@@ -680,6 +680,8 @@ async fn ac_p2_t36_bot_state_is_what_the_public_gets() -> R {
     };
     let page = shown().await?;
     assert!(page.contains("<bdi>Allumé</bdi>"), "{page}");
+    // En marche, il n'est pas dans « À regarder » : la page ne le cite qu'une fois, à sa place (P1-T29).
+    assert_eq!(page.matches(r##"href="/admin/public#bot""##).count(), 1, "{page}");
     state(&pool, "stopped").await?;
     let page = shown().await?;
     assert!(page.contains("<bdi>Arrêté</bdi>"), "{page}");

@@ -511,6 +511,7 @@ responses-languages = اللغات
 responses-archived = مؤرشف
 responses-to-review = بانتظار المراجعة
 responses-to-review-help = رد نموذجي مستورد من أداة سابقة. راجع كل لغة ثم ضعه قيد الاستخدام: حتى ذلك الحين لا يمكن لأحد إدراجه في طلب ولا يعرضه الروبوت.
+responses-waits-for-bot = تعديل لم يُنشر بعد: يحتفظ الروبوت والردود المدرجة في الطلبات بالنسخة المنشورة حتى النشر التالي للروبوت.
 responses-put-in-service = وضع قيد الاستخدام
 responses-in-service = الرد النموذجي قيد الاستخدام: يمكن الآن إدراجه في طلب.
 responses-official = إجراء رسمي

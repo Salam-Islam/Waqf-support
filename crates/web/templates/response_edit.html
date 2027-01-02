@@ -53,6 +53,9 @@
 {%- if in_service %}
 <p role="status" class="fait">{{ tr.msg("responses-in-service") }}</p>
 {%- endif %}
+{%- if waits %}
+<p class="hint">{{ tr.msg("responses-waits-for-bot") }}</p>
+{%- endif %}
 {%- if to_review %}
 <p id="to-review-help">{{ tr.msg("responses-to-review-help") }}</p>
 {%- if can_manage %}

@@ -1,0 +1,19 @@
+# Configuration de `app` pour essentiels.spec.ts (TESTING §5) : la seule dont les emails arrivent et partent vraiment, vers des
+# serveurs de test de cette machine. Sa propre base, son propre port. Préparée par prepare-essentiels.sh ; l'autorité de test
+# est donnée par SSL_CERT_FILE (playwright.config.ts).
+listen = "127.0.0.1:8082"
+public_origin = "http://localhost:8082"
+client_ip = "peer"
+database_url = "postgres://app_rw@127.0.0.1:5432/waqf_e2e_essentiels?sslmode=disable"
+log_level = "info"
+conversation_prefix = "WS"
+blob_dir = "/tmp/waqf_e2e_essentiels-blobs"
+send_replies = true
+auto_ack = true
+form_ack_from = "aide@example.org"
+# Une réponse part tout de suite : l'annulation a ses propres essais.
+reply_cancel_secs = 0
+widget_enabled = true
+bot_source = "example"
+widget_privacy = { fr = "https://www.example.org/vie-privee" }
+widget_origins = ["http://localhost:8093"]

@@ -503,6 +503,7 @@ responses-languages = Languages
 responses-archived = Archived
 responses-to-review = To review
 responses-to-review-help = Saved reply imported from a former tool. Review every language, then put it into use: until then, nobody can insert it in a request and the bot does not show it.
+responses-waits-for-bot = Change not live yet: the bot and the replies inserted in a request keep the live version until the bot is next put live.
 responses-put-in-service = Put into use
 responses-in-service = Saved reply in use: it can now be inserted in a request.
 responses-official = Official procedure

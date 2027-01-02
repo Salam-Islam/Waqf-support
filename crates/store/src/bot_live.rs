@@ -26,9 +26,9 @@ use crate::audit;
 use crate::bot::{BotStoreError, Live, live, live_of};
 use crate::bot_approval::SecondPersonPolicy;
 use crate::bot_key::{self, BotKey};
-use crate::bot_review::{ContentDigest, Rules, content_of, number_u64, record_digest};
+use crate::bot_review::{ContentDigest, Rules, Stored, content_of, number_u64, record_digest};
 use crate::sessions::ReauthPurpose;
-use crate::{bot_rules, role_rights};
+use crate::{bot_review, bot_rules, links, role_rights};
 
 /// Administrateurs actifs exigés pour relancer (V4).
 const ADMINS_TO_RESUME: usize = 2;
@@ -492,6 +492,28 @@ pub async fn online(
         None => None,
     };
     Ok(verdict(&row, number, allowed, audit).map_or(Online::Refused, |exchange| Online::Version { running, exchange }))
+}
+
+/// Textes des réponses que cite la version désignée, même arrêtée, par réponse et par langue, tels que le public les lit. Rien sans
+/// version, ou si elle ne peut plus être montrée (lien retiré de la liste du jour, empreintes de sa ligne qui ne correspondent
+/// plus ; le journal d'audit n'est pas relu ici, seul le chargement le fait) : la bibliothèque reprend la
+/// main, pour qu'une correction serve tout de suite. `server` : les liens de la configuration.
+pub(crate) async fn cited_texts(
+    conn: &mut PgConnection,
+    server: &AllowedLinks,
+) -> Result<Vec<(String, Vec<(Locale, String)>)>, BotStoreError> {
+    let (Live::Running { version } | Live::Stopped { version: Some(version) }) = live(conn).await? else {
+        return Ok(Vec::new());
+    };
+    let number = as_i64(version)?;
+    let row = version_row(conn, number).await?;
+    let allowed = links::in_force(conn, server).await?;
+    if verdict(&row, number, &allowed, None).is_err() {
+        return Ok(Vec::new());
+    }
+    let (_, languages, texts, ..) = row;
+    let (_, _, responses, _) = bot_review::read_shown(&Stored { languages, texts })?;
+    Ok(responses.into_iter().map(|(id, texts)| (id.as_uuid().to_string(), texts)).collect())
 }
 
 /// Le pointeur d'un bot en marche : change à chaque mise en ligne, retour arrière, arrêt ou relance.

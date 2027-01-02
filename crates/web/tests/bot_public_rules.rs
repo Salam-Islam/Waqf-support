@@ -314,6 +314,91 @@ async fn ac_p5_t3_response_edit_not_live_until_published() -> R {
     Ok(())
 }
 
+/// Ce que la palette propose et insère pour `ANSWER` dans la demande `number` ; `None` : pas proposée, ou archivée.
+async fn inserted(app: &Router, admin: &Admin, number: i64) -> R<Option<String>> {
+    let (status, list) = get(app, &format!("/c/WS-{number}/responses"), &admin.cookie).await?;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let list: serde_json::Value = serde_json::from_str(&list)?;
+    let offered = list.get("rows").and_then(|rows| rows.as_array()).ok_or("liste")?;
+    let offered = offered.iter().any(|row| row.get("id").is_some_and(|id| id == ANSWER));
+    let (status, got) = get(app, &format!("/c/WS-{number}/responses/{ANSWER}"), &admin.cookie).await?;
+    assert_eq!(status == StatusCode::OK, offered, "proposée et insérée, ou ni l'un ni l'autre : {got}");
+    let got: serde_json::Value = serde_json::from_str(&got)?;
+    Ok(got.get("text").and_then(|text| text.as_str()).map(str::to_owned))
+}
+
+/// Une demande par email d'un contact sans nom, en `lang`.
+async fn asked(pool: &PgPool, lang: &str) -> R<i64> {
+    Ok(sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES (NULL) RETURNING id)
+         INSERT INTO conversations (contact_id, channel, subject, status, status_since, language)
+         SELECT id, 'email', 'Accès', 'open', now(), $1 FROM c RETURNING number",
+    )
+    .bind(lang)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// AC-BOT-3, F-MACRO-4 : tant que la version en ligne cite une réponse, sa macro garde le texte en ligne, qu'on la réécrive ou
+/// l'archive, bot arrêté compris ; la mise en ligne lui donne le nouveau. Ce que le bot ne montre pas suit tout de suite.
+#[tokio::test]
+async fn ac_p5_t3_macro_of_cited_response_uses_live_text() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = running(&pool).await?;
+    let app = live(&pool)?;
+    let waits = "Changement pas encore en ligne";
+    let page = async |lang| R::Ok(get(&app, &format!("/responses/{ANSWER}?lang={lang}"), &admin.cookie).await?.1);
+    let (french, arabic) = (asked(&pool, "fr").await?, asked(&pool, "ar").await?);
+    let online = Some("Texte en ligne.".to_owned());
+    assert_eq!(inserted(&app, &admin, french).await?, online);
+    assert!(!page("fr").await?.contains(waits), "rien n'attend");
+    for (revision, body) in [(2, "Brouillon."), (3, "Texte corrigé.")] {
+        revised(&pool, &admin, revision, body).await?;
+        assert_eq!(inserted(&app, &admin, french).await?, online, "{body}");
+    }
+    assert!(page("fr").await?.contains(waits));
+    // Une langue que le bot ne sert pas : son dernier texte, tout de suite.
+    let own = "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, origin_lang, origin_revision, author_id, created_at)
+               SELECT id, 'ar', 1, 'نص.', '[]', 'fr', 1, owner_id, now() FROM responses";
+    sqlx::query(own).execute(&pool).await?;
+    assert_eq!(inserted(&app, &admin, arabic).await?.as_deref(), Some("نص."));
+    assert!(!page("ar").await?.contains(waits), "l'arabe sert déjà");
+    // Archivée : toujours proposée et comptée, et la page le dit ; bot arrêté : pareil, il peut être relancé.
+    sqlx::query("UPDATE responses SET archived_at = now()").execute(&pool).await?;
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&pool).await?;
+    assert_eq!(inserted(&app, &admin, french).await?, online, "archivée");
+    assert!(page("fr").await?.contains(waits) && page("ar").await?.contains(waits));
+    admin.post(&app, &pool, &format!("/c/WS-{french}/responses/{ANSWER}/inserted"), "lang=fr".to_owned(), None).await?;
+    sqlx::query("UPDATE responses SET archived_at = NULL").execute(&pool).await?;
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    admin.publish(&app, &pool, 1).await?;
+    assert_eq!(inserted(&app, &admin, french).await?.as_deref(), Some("Texte corrigé."));
+    assert!(!page("fr").await?.contains(waits));
+    // Le texte d'email, que le bot ne montre jamais, n'attend pas.
+    revised(&pool, &admin, 4, "Texte corrigé.").await?;
+    sqlx::query("UPDATE response_revisions SET email_body = 'Bonjour.', email_links = '[]' WHERE revision = 4")
+        .execute(&pool)
+        .await?;
+    assert_eq!(inserted(&app, &admin, french).await?.as_deref(), Some("Bonjour."));
+    assert!(!page("fr").await?.contains(waits));
+    Ok(())
+}
+
+/// La macro d'une réponse que le bot ne cite plus redevient ordinaire : archivée, elle n'est plus proposée.
+#[tokio::test]
+async fn ac_p5_t3_macro_no_longer_cited_follows_the_library() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = running(&pool).await?;
+    let app = live(&pool)?;
+    let french = asked(&pool, "fr").await?;
+    sqlx::query("UPDATE bot_live SET version = NULL, state = 'stopped'").execute(&pool).await?;
+    revised(&pool, &admin, 2, "Texte corrigé.").await?;
+    assert_eq!(inserted(&app, &admin, french).await?.as_deref(), Some("Texte corrigé."));
+    sqlx::query("UPDATE responses SET archived_at = now()").execute(&pool).await?;
+    assert_eq!(inserted(&app, &admin, french).await?, None);
+    Ok(())
+}
+
 /// BOT §1 : chaque geste signé se voit à la visite suivante, sur le même serveur : mise en ligne, retour arrière, arrêt. Arrêté, un
 /// retour ne remontre pas le bot.
 #[tokio::test]

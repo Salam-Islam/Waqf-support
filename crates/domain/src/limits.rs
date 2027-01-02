@@ -896,6 +896,9 @@ pub const RESPONSE_TITLE_MAX_CHARS: usize = 80;
 pub const RESPONSE_PASSAGES_MAX: usize = 20;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
+/// Révisions relues par langue, de la plus récente à la plus ancienne, pour retrouver le texte que montre le bot en ligne
+/// (F-MACRO-4) ; au-delà, la macro prend le dernier texte.
+pub const RESPONSE_ONLINE_LOOKBACK_MAX: u16 = 200;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
 /// ne la baisser (comme `PAUSE_MAX_HOURS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
