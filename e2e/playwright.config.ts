@@ -18,8 +18,8 @@ const desktop = {
 };
 
 // Deux runners en CI (P2-T22o) : WAQF_E2E_PART vaut 1 ou 2 ; sans elle, tout tourne, comme en local.
-// Dans « chromium », la part 2 prend les tests de `second`, la part 1 tous les autres : un test nouveau est donc toujours dans
-// l'une des deux. Les tests `ac_p0_` (premier compte, connexion) ouvrent la session des suivants : ils tournent dans les deux.
+// Dans « chromium » et « equipe », la part 2 prend les tests de `second`, la part 1 tous les autres : un test nouveau est donc
+// toujours dans l'une des deux. Les tests `ac_p0_` (premier compte, connexion) ouvrent la session des suivants : ils tournent dans les deux.
 // Un test `ac_p2_` ne peut donc pas s'appuyer sur ce qu'un test `ac_p1_t1…` a laissé, même s'il le suit dans le fichier.
 // Un autre projet tourne dans la part 1 s'il est dans `firstPart`, sinon dans la part 2.
 const part = process.env.WAQF_E2E_PART ?? "";
@@ -28,11 +28,12 @@ const second = /\bac_p(1_t[789]|[2-9]_)/;
 const firstPart = ["aide", "chiffres-ecran", "modifier"];
 const split = (projects: Project[]): Project[] => {
   if (part === "") return projects;
-  const kept = projects.filter((p) => p.name === "chromium" || firstPart.includes(p.name ?? "") === (part === "1"));
+  const shared = (p: Project) => p.name === "chromium" || p.name === "equipe";
+  const kept = projects.filter((p) => shared(p) || firstPart.includes(p.name ?? "") === (part === "1"));
   const names = kept.map((p) => p.name);
   return kept.map((p) => ({
     ...p,
-    ...(p.name !== "chromium" ? {} : part === "1" ? { grepInvert: second } : { grep: [second, /\bac_p0_/] }),
+    ...(!shared(p) ? {} : part === "1" ? { grepInvert: second } : { grep: [second, /\bac_p0_/] }),
     // « modifier » n'attend « formulaire » que s'ils partagent la même base. Toute autre attente coupée par le partage est une erreur.
     dependencies: p.dependencies?.filter((d) => {
       if (names.includes(d)) return true;
@@ -48,9 +49,11 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
   projects: split([
-    { name: "chromium", testIgnore: ["essentiels.spec.ts", "aide.spec.ts", "incidents.spec.ts", "issue-envoi.spec.ts", "classement.spec.ts", "demander.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts", "clavier.spec.ts", "telephone-arabe.spec.ts", "composeur.spec.ts", "finitions.spec.ts", "reglages.spec.ts", "gestes-bot.spec.ts"], use: desktop },
+    { name: "chromium", testIgnore: ["equipe-*.spec.ts", "essentiels.spec.ts", "aide.spec.ts", "incidents.spec.ts", "issue-envoi.spec.ts", "classement.spec.ts", "demander.spec.ts", "formulaire.spec.ts", "bouton.spec.ts", "demonstration.spec.ts", "parcours.spec.ts", "chiffres.spec.ts", "chiffres-ecran.spec.ts", "listes.spec.ts", "editeur.spec.ts", "historique.spec.ts", "traiter-listes.spec.ts", "apercu.spec.ts", "publier.spec.ts", "modifier.spec.ts", "liste-parcours.spec.ts", "collegues.spec.ts", "envoi.spec.ts", "brouillon-ia.spec.ts", "fusion.spec.ts", "fiche-contact.spec.ts", "clavier.spec.ts", "telephone-arabe.spec.ts", "composeur.spec.ts", "finitions.spec.ts", "reglages.spec.ts", "gestes-bot.spec.ts"], use: desktop },
+    // L'administrateur que « chromium » vient d'enrôler, sur la même base : un fichier à la fois (file, présence, réglages communs).
+    { name: "equipe", testMatch: "equipe-*.spec.ts", dependencies: ["chromium"], use: desktop, workers: 1 },
     // Après les autres : ses articles ont besoin d'un compte, et l'invitation du premier admin exige une base sans compte.
-    { name: "aide", testMatch: "aide.spec.ts", dependencies: ["chromium"], use: desktop },
+    { name: "aide", testMatch: "aide.spec.ts", dependencies: ["equipe"], use: desktop },
     // Même raison ; ce serveur lit le journal d'audit, que celui du formulaire n'a pas.
     { name: "chiffres-ecran", testMatch: ["chiffres-ecran.spec.ts", "incidents.spec.ts", "classement.spec.ts", "demander.spec.ts", "issue-envoi.spec.ts", "clavier.spec.ts", "telephone-arabe.spec.ts", "composeur.spec.ts", "finitions.spec.ts", "reglages.spec.ts"], dependencies: ["aide"], use: desktop },
     // Son propre serveur : le formulaire du site allumé (P3-T2a).
