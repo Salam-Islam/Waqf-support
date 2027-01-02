@@ -1,7 +1,7 @@
 {% extends "response_shell.html" %}
 {% import "rich.html" as rich %}
 {% block title %}{{ title }} · {{ tr.msg("rail-responses") }} · {% endblock %}
-{% block head %}{% if can_edit %}
+{% block head %}{{ super() }}{% if can_edit %}
 <script src="/static/{{ assets::IMAGE_SCRIPT.name }}" integrity="{{ assets::IMAGE_SCRIPT.integrity }}" defer></script>{% endif %}
 {% endblock %}
 {% block screen_class %} ouverte{% endblock %}
