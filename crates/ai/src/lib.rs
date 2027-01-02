@@ -20,6 +20,7 @@
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
 //! - [`order`] : un ordre tapé par l'équipe, une ligne d'un menu fermé (P1-T25b) ;
 //! - [`speech`] : un ordre dit à voix haute, mis par écrit (P1-T25d, ADR 0021) ;
+//! - [`tagging`] : étiquette du catalogue proposée à l'arrivée d'une demande (P6-T4a) ;
 //! - [`tell`] : ce que l'équipe dicte, mis en une réponse à relire (P1-T25c) ;
 //! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.) ; avec [`speech`], qui passe par lui, seule I/O de la crate.
 
@@ -41,6 +42,7 @@ pub mod redact;
 pub mod scripted;
 pub mod speech;
 pub mod summary;
+pub mod tagging;
 pub mod tell;
 pub mod translate;
 pub mod trial;

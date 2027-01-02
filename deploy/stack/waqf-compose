@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Commande `docker compose` à la main sur la pile (P2-T22e, OPERATIONS §2), avec ce que deploy.sh lui donne :
 # variables de waqf.env, digest en service (jamais une étiquette), empreintes de config.toml et du Caddyfile, option
-# compose.audit.yaml si la configuration règle `audit_anchor_to`, option compose.antivirus.yaml si elle règle `clamd_socket`, option compose.relay.yaml si elle règle `ai_relay` vers le relais de la pile, option compose.send.yaml si waqf.env la demande. Sans cela, une commande tapée à la main échoue
+# compose.audit.yaml si la configuration règle `audit_anchor_to`, option compose.antivirus.yaml si elle règle `clamd_socket`, option compose.relay.yaml si elle règle `ai_relay` vers le relais de la pile, option compose.voice.yaml si `[voice]` vise le service de la pile, option compose.send.yaml si waqf.env la demande. Sans cela, une commande tapée à la main échoue
 # (digest manquant) ou recrée un service sans son secret, ou avec une autre empreinte.
 # Usage, depuis n'importe quel dossier : waqf-compose <arguments de docker compose>, par exemple `waqf-compose ps`.
 set -euo pipefail
@@ -57,6 +57,10 @@ if grep -Eq "^[[:space:]]*ai_relay[[:space:]]*=[[:space:]]*[\"']http://relay:312
 	# Une seule apostrophe rendrait toute commande `docker compose` illisible : refusée ici, avec son nom.
 	[[ ${WAQF_AI_HOSTS:-} != *[!A-Za-z0-9.\ -]* ]] || die "WAQF_AI_HOSTS : des noms seuls, séparés par des espaces, sans port ni chemin (waqf.env)"
 	bridges+=(waqf-ai)
+fi
+# Option de la voix (P1-T25e) : de même, seulement si `[voice]` vise le service de la pile.
+if grep -Eq "^[[:space:]]*url[[:space:]]*=[[:space:]]*[\"']http://voice:8080/v1[\"']" "$CONFIG"; then
+	files+=(--file "$DIR/compose.voice.yaml")
 fi
 # Comme deploy.sh : pas de démarrage tant que le filtre de sortie ne connaît pas le pont d'une option.
 readonly EGRESS=${WAQF_EGRESS:-/run/waqf-egress}

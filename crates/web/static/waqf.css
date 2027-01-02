@@ -1088,6 +1088,9 @@ main > .warnings { margin-block: 0.75rem; }
 .ecarts dt { margin-block-start: var(--u3); color: var(--encre-3); font-size: var(--t-13); }
 .ecarts dd { margin: 0; max-inline-size: var(--texte); }
 .ecarts :is(ins, del) { display: block; padding-inline: var(--u2); white-space: pre-line; }
+.captures { margin-block-start: var(--u5); }
+.captures h3 { margin: 0; font-size: var(--t-14); font-weight: var(--gras-nom); }
+.captures .pj { margin-block: var(--u3); }
 /* Un repli a partout la même allure que `.plus` (P1-T30) : une ligne nommée, un chevron à la fin, un trait, pas de cadre. */
 .repli { margin-block-start: var(--u3); border-block: 1px solid var(--trait-doux); }
 .repli + .repli { margin-block-start: -1px; }
@@ -1148,6 +1151,11 @@ main > .warnings { margin-block: 0.75rem; }
 .facts select.calme:is(:hover, :focus-visible) { padding-inline: var(--u2) 0; margin-inline-start: calc(-1 * var(--u2)); inline-size: calc(100% + var(--u2)); }
 .tag-list form { flex-direction: row; inline-size: auto; }
 .facts .tag-add button { align-self: flex-start; }
+/* Étiquette proposée par l'IA (P6-T4) : pointillé lapis, comme toute proposition, gestes juste dessous. */
+.tag-ia { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: var(--u1) var(--u3); inline-size: 100%; margin-block: var(--u1); padding: var(--u2) var(--u3); border: 1px dashed var(--action); border-radius: var(--angle); }
+.tag-ia :is(p, .tag-name) { flex-basis: 100%; margin: 0; }
+.tag-ia p { color: var(--encre-2); font-size: var(--t-13); }
+.facts .tag-ia form { inline-size: auto; }
 a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13); }
 .proposals { margin: 0 0 var(--u6); padding: 0; list-style: none; }
 .proposals li { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u2) var(--u4); padding-block: var(--u4); border-block-end: 1px solid var(--trait); }

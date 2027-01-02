@@ -1,0 +1,65 @@
+# Option de la pile : voix de « Demander » mise par écrit sur ce serveur (P1-T25e, ADR 0021, OPERATIONS §2). Ajoutée à compose.yaml
+# par deploy.sh et waqf-compose quand `[voice]` de la configuration règle `url = "http://voice:8080/v1"`. À une autre adresse, c'est le
+# serveur de l'organisation : rien n'est ajouté. Le modèle est un fichier posé par voice-model.sh ou à la main (WAQF_VOICE_FILE).
+services:
+  app:
+    networks: [voice]
+
+  # Ni secret, ni port publié, ni sortie : il ne reçoit que des sons, de `app` seul, et n'en garde rien. Serveur sans mot de passe : ne
+  # jamais le mettre sur un autre réseau.
+  voice:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    # whisper.cpp 1.9.6 (commit 1cffd26, 11 déc. 2026), processeur Intel ou AMD. Environ 1,7 Go de disque.
+    image: ghcr.io/ggml-org/whisper.cpp:main@sha256:5b76df27416bc7842433348fa84db06a4db452671b406066b9bfdcbf070f39e3
+    # L'image démarre en root : jamais ici.
+    user: "65532:65532"
+    # `-ac 768` : 15 secondes de son, la limite de l'outil, lues deux fois plus vite que la fenêtre entière.
+    entrypoint:
+      - whisper-server
+      - --model
+      - /models/${WAQF_VOICE_FILE:-ggml-small-q5_1.bin}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --inference-path
+      - /v1/audio/transcriptions
+      - -ac
+      - "768"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [voice]
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${WAQF_STATE:?dossier WAQF_STATE exigé}/voice
+        target: /models
+        read_only: true
+        # Dossier absent : le conteneur ne démarre pas, au lieu d'un dossier vide créé en root.
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--fail", "--output", "/dev/null", "--max-time", "2", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      # Une voix en cours occupe les processeurs quelques secondes.
+      retries: 6
+      # Il n'écoute qu'une fois le modèle chargé.
+      start_period: 90s
+    # Le petit modèle occupe 0,4 Gio ; un plus gros demande plus (WAQF_VOICE_MEMORY de waqf.env).
+    mem_limit: ${WAQF_VOICE_MEMORY:-768m}
+    memswap_limit: ${WAQF_VOICE_MEMORY:-768m}
+    # Sous charge, le site et la base passent avant la voix.
+    cpu_shares: 256
+    pids_limit: 64
+
+networks:
+  # Entre `app` et la voix seulement, sans sortie.
+  voice:
+    internal: true

@@ -873,3 +873,146 @@ test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe("/inbox?view=open");
   await context.close();
 });
+
+test("ac_p1_t21_captures_travel_with_the_response_e2e", async ({ browser }, info) => {
+  // P1-T21f6 (F-MACRO-7) : deux captures ajoutées depuis la page de la réponse type, jointes quand on l'insère ; « Écarter » et Ctrl Z les
+  // retirent, pas le fichier de l'agent ; l'envoi attend qu'elles soient jointes. Aucun service de copie ici : la base joue son rôle.
+  const since = sql("SELECT now()");
+  const title = "Trouver le bouton de réglage";
+  const copies = [
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNQd36CFTEMLQkA2XxNwe5yRSEAAAAASUVORK5CYII=",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  ];
+  const file = (name: string, content = copies[0]) => ({ name, mimeType: "image/png", buffer: Buffer.from(content, "base64") });
+  const waiting = "SELECT count(*) FROM article_images WHERE state = 'pending'";
+  const settle = async (how: string) => {
+    await expect.poll(() => sql(waiting)).toBe("1");
+    sql(`UPDATE article_images SET source = NULL, settled_at = now(), ${how} WHERE state = 'pending'`);
+  };
+  const ready = (png: string) => settle(`state = 'ready', png = decode('${png}', 'base64'), width = 8, height = 8`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const problems: string[] = [];
+  tab.on("pageerror", (err) => problems.push(err.message));
+  // Un refus (415, 422, 404) s'écrit de lui-même dans la console.
+  tab.on("console", (msg) => { if (["error", "warning"].includes(msg.type()) && !/ 4(04|09|15|22) /.test(msg.text())) problems.push(msg.text()); });
+  await tab.goto("/responses/new");
+  await tab.getByLabel("Titre").fill(title);
+  await tab.getByLabel("Texte de l'original").fill("Touchez le bouton en bas de l'écran.");
+  await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
+  await expect(tab.getByRole("heading", { level: 1, name: title })).toBeVisible();
+  const library = tab.url();
+  const captures = tab.locator(".captures");
+  const input = captures.locator("input[type=file]");
+  const told = captures.locator("[role=status]");
+  await input.setInputFiles(file("texte.png", "bm9u"));
+  await expect(told).toContainText("n'est pas une image");
+  await input.setInputFiles(file("abîmée.png"));
+  await expect(told).toContainText("préparation");
+  await settle("state = 'refused', refusal = 'unreadable'");
+  await expect(told).toContainText("n'a pas pu être lue");
+  for (const [i, name] of ["étape 1.png", "étape 2.png"].entries()) {
+    await input.setInputFiles(file(name, copies[i]));
+    // Enregistrer autre chose pendant la préparation perdrait la capture : on fait attendre.
+    await tab.locator("#main form[action$='/manage']:not(#capture-envoi)").first().evaluate((form: HTMLFormElement) => form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true })));
+    await expect(told).toContainText("Patientez");
+    await ready(copies[i]);
+    await expect(captures.locator("img")).toHaveCount(i + 1);
+  }
+  await expect(captures.locator("li bdi")).toHaveText(["étape 1.png", "étape 2.png"]);
+  await expect.poll(() => captures.locator("img").evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth))).toEqual([8, 1]);
+
+  const number = replyableConversation("Où est le bouton");
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const files = tab.locator("#reply-files li bdi");
+  const insert = async () => {
+    await field.press("Control+k");
+    await tab.keyboard.type("bouton de régl");
+    await expect(tab.locator("#palette").getByRole("option", { name: title })).toHaveAttribute("aria-selected", "true");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator("#palette")).toBeHidden();
+  };
+  await tab.locator("#reply-attach-input").setInputFiles({ name: "à moi.png", mimeType: "image/png", buffer: Buffer.concat([Buffer.from(copies[0], "base64"), Buffer.from("x")]) });
+  await expect(files).toHaveText(["à moi.png"]);
+  await insert();
+  await expect(files).toHaveText(["à moi.png", "étape 1.png", "étape 2.png"]);
+  await expect(field).toHaveValue("Touchez le bouton en bas de l'écran.");
+  await tab.screenshot({ path: info.outputPath("captures-demande-fr.png") });
+  await tab.locator("#prop-discard").click();
+  await expect(files).toHaveText(["à moi.png"]);
+  await insert();
+  await expect(files).toHaveCount(3);
+  await field.press("Control+z");
+  await expect(field).toHaveValue("");
+  await expect(files).toHaveText(["à moi.png"]);
+  // Insérée, retouchée, puis annulée jusqu'au bout : les captures suivent le texte. Ctrl Z après « Écarter » rend les deux.
+  const undo = async (wanted: string) => {
+    for (let i = 0; i < 9 && (await field.inputValue()) !== wanted; i += 1) await field.press("Control+z");
+    await expect(field).toHaveValue(wanted);
+  };
+  const text = "Touchez le bouton en bas de l'écran.";
+  await insert();
+  await expect(files).toHaveCount(3);
+  await tab.keyboard.type(" Merci");
+  await undo("");
+  await expect(files).toHaveText(["à moi.png"]);
+  await insert();
+  await expect(field).toHaveValue(text);
+  await insert();
+  await expect(tab.locator("#reply-attach-status")).toContainText("joint");
+  await expect(files, "insérée deux fois, jointes une fois").toHaveCount(3);
+  await tab.locator("#prop-discard").click();
+  await expect(files).toHaveText(["à moi.png"]);
+  await undo(text + text);
+  await expect(files).toHaveCount(3);
+  await undo("");
+  await expect(files).toHaveText(["à moi.png"]);
+  // Plus de place pour la seconde, et « Écarter » pressé pendant qu'elle arrive : la première repart quand même.
+  sql(`INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+       SELECT f.conversation_id, f.agent_id, sha256(('plein' || i)::bytea), 'plein ' || i || '.png', 'image/png', 1, now()
+       FROM reply_files f JOIN conversations c ON c.id = f.conversation_id, generate_series(1, 3) i WHERE c.number = ${number} AND f.message_id IS NULL`);
+  let asked = 0;
+  await tab.route("**/images/*", async (route) => {
+    asked += 1;
+    if (asked === 2) await tab.locator("#prop-discard").click();
+    await route.continue();
+  });
+  await insert();
+  await expect(tab.locator("#reply-attach-status")).toContainText("étape 2.png");
+  await expect(files).toHaveText(["à moi.png", "plein 1.png", "plein 2.png", "plein 3.png"]);
+  await tab.unroute("**/images/*");
+  sql("DELETE FROM reply_files WHERE filename LIKE 'plein %'");
+  // « Envoyer » pendant qu'une capture est en route : la réponse part seule, avec elles.
+  await tab.route("**/images/*", async (route) => {
+    await new Promise((done) => setTimeout(done, 600));
+    await route.continue();
+  });
+  await insert();
+  await expect(field).toHaveValue("Touchez le bouton en bas de l'écran.");
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.locator("#reply-status")).toContainText("dès que les fichiers seront joints");
+  const sent = `SELECT string_agg(f.filename, ', ' ORDER BY f.filename COLLATE "C") FROM reply_files f JOIN messages m ON m.id = f.message_id
+                JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number}`;
+  await expect.poll(() => sql(sent)).toBe("à moi.png, étape 1.png, étape 2.png");
+  await tab.unroute("**/images/*");
+
+  for (const [language, colorScheme, width] of [["fr", "light", 1440], ["ar", "dark", 390], ["ar", "light", 1440], ["fr", "dark", 390]] as const) {
+    const other = await signedInTab(browser, info, { language, colorScheme, width });
+    await other.tab.goto(library);
+    await expect(other.tab.locator(".captures img")).toHaveCount(2);
+    const results = await new AxeBuilder({ page: other.tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    expect(await other.tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "rien ne déborde").toBe(true);
+    await other.tab.locator(".captures").scrollIntoViewIfNeeded();
+    await other.tab.screenshot({ path: info.outputPath(`captures-page-${language}-${colorScheme}-${width}.png`) });
+    await other.context.close();
+  }
+  await tab.goto(library);
+  await captures.getByRole("button", { name: "Retirer étape 1.png" }).press("Enter");
+  await expect(captures.locator("li bdi")).toHaveText(["étape 2.png"]);
+  sql(`UPDATE responses SET archived_at = now() WHERE title = '${title}'`);
+  // Les tests suivants (articles, logo) comptent sur une bibliothèque d'images sans celles-ci.
+  sql(`DELETE FROM response_images; DELETE FROM article_images WHERE created_at >= '${since}'`);
+  expect(problems).toEqual([]);
+  await context.close();
+});

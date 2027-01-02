@@ -106,7 +106,7 @@ async fn get(app: &Router, path: &str, who: &str) -> R<(StatusCode, String)> {
 async fn save(app: &Router, who: &str, values: [i64; 4], token: bool) -> R<StatusCode> {
     let [version, on, calls, days] = values;
     let body = format!(
-        r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days},"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1,"ai_use_orders":1,"ai_use_voice":1}}"#
+        r#"{{"version":{version},"ai_on":{on},"ai_calls_a_day":{calls},"ai_fresh_days":{days},"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1,"ai_use_orders":1,"ai_use_voice":1,"ai_use_tags":0}}"#
     );
     send(app, who, body, token).await
 }
@@ -151,7 +151,7 @@ async fn ac_p6_t5_settings_read_by_admins_changed_by_owners() -> R {
     let (status, html) = get(&app, PAGE, &admin).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Seul un propriétaire") && html.contains(r#"value="100""#), "{html}");
-    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (7, false), "{html}");
+    assert_eq!((html.matches(" disabled").count(), html.contains("Voir l&#39;effet")), (8, false), "{html}");
     assert!(get(&app, "/admin", &admin).await?.1.contains(r#"href="/admin/ai""#));
     key(&pool).await?;
     assert_eq!(get(&app, ON, &admin).await?.0, StatusCode::NOT_FOUND);
@@ -300,6 +300,13 @@ async fn ac_p6_t5_settings_name_the_policy_to_update() -> R {
     assert_eq!(said(&elsewhere, ON).await?, [true, true, false, false]);
     set(true).await?;
     assert_eq!(said(&elsewhere, off).await?, [true, false, true, false]);
+    // P6-T4a : lire chaque demande dès son arrivée change aussi la politique, l'IA déjà allumée.
+    let arrivals = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=100&ai_fresh_days=365&ai_use_tags=";
+    assert_eq!(said(&elsewhere, &format!("{arrivals}1")).await?, [true, true, false, false]);
+    assert!(!get(&ours, &format!("{arrivals}1"), &owner).await?.1.contains("quand un agent demandera"), "déjà dit");
+    sqlx::query("UPDATE service_settings SET ai_uses = '{tags:server}'").execute(&pool).await?;
+    assert_eq!(said(&elsewhere, &format!("{arrivals}0")).await?, [true, false, true, false], "une phrase à retirer");
+    assert_eq!(said(&elsewhere, &format!("{arrivals}1&ai_use_orders=0")).await?, [false; 4]);
     Ok(())
 }
 
@@ -466,21 +473,57 @@ async fn ac_p6_t12_each_use_has_its_own_choice() -> R {
     for bad in [
         "",
         r#","ai_use_drafts":1,"ai_use_translate":0"#,
-        r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":2,"ai_use_orders":1,"ai_use_voice":1"#,
+        r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":2,"ai_use_orders":1,"ai_use_voice":1,"ai_use_tags":0"#,
     ] {
         assert_eq!(send(&app, &owner, body(bad), true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
-    let good = body(r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":1,"ai_use_orders":1,"ai_use_voice":1"#);
+    let good = body(
+        r#","ai_use_drafts":1,"ai_use_translate":0,"ai_use_summary":1,"ai_use_orders":1,"ai_use_voice":1,"ai_use_tags":0"#,
+    );
     assert_eq!(send(&app, &owner, good, true).await?, StatusCode::NO_CONTENT);
     let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(ai_uses) FROM service_settings").fetch_all(&pool).await?;
     assert_eq!(kept, ["translate:off"]);
     let (_, html) = get(&app, PAGE, &owner).await?;
-    assert_eq!(html.matches(r#"<option value="0" selected>Éteinte"#).count(), 1, "{html}");
+    assert_eq!(
+        html.matches(r#"<option value="0" selected>Éteinte"#).count(),
+        2,
+        "et l'étiquette proposée, éteinte au départ : {html}"
+    );
     let html = get(&app, &format!("{base}&ai_use_orders=0"), &owner).await?.1;
     let row = r#"<th scope="row">Comprendre les ordres de « Demander »</th><td>Le modèle de votre serveur</td><td>Éteinte</td>"#;
     assert!(html.contains(row), "{html}");
     // Un formulaire sans les fonctions ne change pas leur choix.
     assert!(get(&app, base, &owner).await?.1.contains("Aucun changement"));
+    Ok(())
+}
+
+/// P6-T4a : proposer une étiquette est éteint au départ, même l'IA allumée, et la confirmation dit qu'elle lit sans qu'on le demande.
+#[tokio::test]
+async fn ac_p6_t4_suggested_tag_is_turned_on_apart() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, true, false)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = get(&app, PAGE, &owner).await?;
+    let choice = html
+        .split(r#"name="ai_use_tags""#)
+        .nth(1)
+        .and_then(|rest| rest.split("</select>").next())
+        .ok_or("pas de choix")?;
+    assert!(choice.contains(r#"<option value="0" selected>Éteinte"#) && !choice.contains(r#"value="2""#), "{choice}");
+    assert!(html.contains("Décrivez vos étiquettes"), "{html}");
+    let note = "sera aussi lu dès son arrivée";
+    let base = "/admin/ai/confirm?ai_calls_a_day=100&ai_fresh_days=365";
+    for (query, told) in [("&ai_on=1", false), ("&ai_on=1&ai_use_tags=1", true), ("&ai_use_tags=1", false)] {
+        let (status, html) = get(&app, &format!("{base}{query}"), &owner).await?;
+        assert_eq!((status, html.contains(note)), (StatusCode::OK, told), "{query}");
+    }
+    sqlx::query("UPDATE service_settings SET ai_on = true").execute(&pool).await?;
+    assert!(get(&app, &format!("{base}&ai_on=1&ai_use_tags=1"), &owner).await?.1.contains(note), "l'IA déjà allumée");
+    sqlx::query("UPDATE service_settings SET ai_uses = '{tags:server}'").execute(&pool).await?;
+    assert!(
+        !get(&app, &format!("{base}&ai_on=1&ai_use_tags=1&ai_use_orders=0"), &owner).await?.1.contains(note),
+        "déjà lue"
+    );
     Ok(())
 }
 
@@ -514,7 +557,7 @@ async fn ac_p6_t12_service_chosen_once_nothing_is_missing() -> R {
     let ask = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=100&ai_fresh_days=365&ai_use_drafts=2";
     let body = |version: i64, drafts: u32, translate: u32| {
         format!(
-            r#"{{"version":{version},"ai_on":1,"ai_calls_a_day":100,"ai_fresh_days":365,"ai_use_drafts":{drafts},"ai_use_translate":{translate},"ai_use_summary":1,"ai_use_orders":1,"ai_use_voice":1}}"#
+            r#"{{"version":{version},"ai_on":1,"ai_calls_a_day":100,"ai_fresh_days":365,"ai_use_drafts":{drafts},"ai_use_translate":{translate},"ai_use_summary":1,"ai_use_orders":1,"ai_use_voice":1,"ai_use_tags":0}}"#
         )
     };
     let closed = r#"<option value="2" disabled>Mistral (EU) (service extérieur)"#;

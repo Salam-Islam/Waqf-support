@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 98] = [
+    let more_objects: [(&str, &str, &str); 100] = [
         // Dernière réponse partie de chaque boîte (P2-T56e, 0217) : écrite par un déclencheur, sous le rôle de l'appelant.
         ("app_rw", "mailbox_last_sent", "INSERT SELECT"),
         ("app_ro", "mailbox_last_sent", "SELECT"),
@@ -229,11 +229,15 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "ai_drafts", "DELETE INSERT SELECT"),
         // Traductions de l'IA (P6-T3, 0205) : comme un passage.
         ("app_rw", "ai_texts", "DELETE INSERT SELECT"),
+        // Étiquettes proposées par l'IA (P6-T4, 0219) : comme un passage.
+        ("app_rw", "ai_tags", "DELETE INSERT SELECT"),
         ("app_rw", "ai_run_sources", "INSERT SELECT"),
         ("app_rw", "reply_actions", "INSERT SELECT"),
         // Bibliothèque de réponses (P1-T12b, 0037) : une réponse s'ajoute et s'archive, une révision s'ajoute (immuable).
         ("app_rw", "responses", "INSERT SELECT"),
         ("app_rw", "response_revisions", "INSERT SELECT"),
+        // Captures d'une réponse type (P1-T21f6, 0218).
+        ("app_rw", "response_images", "DELETE INSERT SELECT"),
         // Réglages de l'équipe (P1-T21f2, 0054) : une ligne unique, lue ; seule la langue d'origine se modifie.
         ("app_rw", "team_settings", "SELECT"),
         // Réglages changés depuis l'application (P2-T8a, 0110) : une ligne unique, lue ; tout s'y modifie sauf sa clé.
@@ -331,7 +335,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 69] = [
+    let columns: [(&str, &str, &str, String); 70] = [
         ("app_rw", "mailbox_last_sent", "UPDATE", "sent_at".to_string()),
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
@@ -409,6 +413,12 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "UPDATE",
             "started_at finished_at calls input_used output_used model rules_version body reason source_cut numbers_differ read_mark"
                 .to_string(),
+        ),
+        (
+            "app_rw",
+            "ai_tags",
+            "UPDATE",
+            "finished_at calls input_used output_used tag_id dismissed_at dismissed_by".to_string(),
         ),
         ("app_rw", "reply_actions", "UPDATE", "applied_at".to_string()),
         (

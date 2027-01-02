@@ -614,25 +614,32 @@
   const REFUSALS = { 409: "tooMany", 413: "tooBig", 415: "refused" };
   // `said` : `done`, ou la clé du message de refus ; `last` : inutile d'essayer les fichiers suivants.
   // Une connexion figée côté navigateur est coupée après le même délai que sur le serveur (`maxMs`).
+  // `file.joins` (capture d'une réponse type, P1-T21f6) : le serveur a déjà l'image, il la joint et rend l'identifiant du fichier,
+  // gardé dans `file.id` ; rien s'il y était déjà. `file.leaves` : ce fichier-là est retiré.
   const upload = async (file, { upload: url, maxBytes, maxMs }) => {
+    const order = file.joins ?? (file.leaves && `${url.replace(/new$/, "")}${encodeURIComponent(file.leaves.id ?? "")}/remove`);
+    if (file.leaves && !file.leaves.id) return { said: "left" };
     if (file.size > Number(maxBytes)) return { said: "tooBig" };
     const control = new AbortController();
     const late = window.setTimeout(() => control.abort("failed"), Number(maxMs));
     stop = control;
     try {
-      const res = await fetch(url, {
+      const headers = { "HX-CSRF": document.querySelector('meta[name="csrf-token"]')?.content ?? "" };
+      if (!order) {
+        headers["Content-Type"] = "application/octet-stream";
+        headers["X-Waqf-File-Name"] = toBase64(Array.from(file.name).slice(0, NAME_MAX_CHARS).join(""));
+      }
+      const res = await fetch(order ?? url, {
         method: "POST",
-        headers: {
-          "HX-CSRF": document.querySelector('meta[name="csrf-token"]')?.content ?? "",
-          "Content-Type": "application/octet-stream",
-          "X-Waqf-File-Name": toBase64(Array.from(file.name).slice(0, NAME_MAX_CHARS).join("")),
-        },
-        body: file,
+        headers,
+        body: order ? undefined : file,
         credentials: "same-origin",
         redirect: "error",
         signal: control.signal,
       });
-      if (res.status === 204) return { said: "done" };
+      if (file.leaves && (res.ok || res.status === 404)) return { said: "left" };
+      if (file.joins && res.status === 201) file.id = await res.text();
+      if (res.status === 204 || file.id) return { said: "done" };
       return { said: REFUSALS[res.status] ?? "failed", last: [401, 403, 409].includes(res.status) };
     } catch {
       return { said: control.signal.aborted ? control.signal.reason : "failed" };
@@ -685,9 +692,13 @@
     const words = document.getElementById("reply-attach")?.dataset;
     if (!words?.upload || chosen.length === 0) return;
     if (!attaching) refusals = [];
-    const room = Math.max((Number(words.maxFiles) || 0) - queue.length, 0);
+    // Un retrait ne prend pas de place. Une capture refusée est nommée : l'agent ne l'a pas choisie lui-même.
+    const coming = queue.filter((file) => !file.leaves).length;
+    const room = chosen[0].leaves ? chosen.length : Math.max((Number(words.maxFiles) || 0) - coming, 0);
     queue.push(...chosen.slice(0, room));
-    if (chosen.length > room) refusals.push(["", words.tooMany]);
+    const over = chosen.slice(room);
+    if (over.some((file) => file.joins)) refusals.push(...over.map((file) => [file.name, words.tooMany]));
+    else if (over.length > 0) refusals.push(["", words.tooMany]);
     if (attaching) return;
     attaching = true;
     let joined = false;
@@ -695,11 +706,15 @@
     try {
       while (queue.length > 0) {
         const file = queue.shift();
-        tellFiles([[file.name, words.sending], ...refusals], words.cancel);
+        if (!file.leaves) tellFiles([[file.name, words.sending], ...refusals], words.cancel);
         const { said, last } = await upload(file, words);
         if (said === "done") joined = true;
-        else refusals.push([file.name, words[said]]);
-        if (last) refusals.push(...queue.splice(0).map((left) => [left.name, words[said]]));
+        else if (said !== "left") refusals.push([file.name, file.leaves ? words.stuck : words[said]]);
+        // Les retraits, eux, restent à faire : une capture écartée ne doit pas partir.
+        if (last && !file.leaves) {
+          refusals.push(...queue.filter((left) => !left.leaves).map((left) => [left.name, words[said]]));
+          queue = queue.filter((left) => left.leaves);
+        }
         if (queue.length > 0) continue;
         // Envoi fini : plus rien à annuler pendant que la liste se relit.
         tellFiles(said === "done" ? [[file.name, words.sending], ...refusals] : refusals);
@@ -725,6 +740,8 @@
     else if (field()?.value !== text) tell(words.resumed);
     else field()?.form?.requestSubmit();
   };
+  // Captures d'une réponse type insérée ou écartée (`waqf-palette.js`) : à la suite des fichiers en route.
+  document.addEventListener("waqf:captures", (event) => attach(event.detail));
   // « Envoyer » pendant l'envoi d'un fichier (audit du 22 déc. 2026) : la réponse attend et part seule une fois tous les
   // fichiers joints. Un fichier refusé, ou un texte repris entre-temps, rend la décision à l'agent.
   const hold = (event) => {

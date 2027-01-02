@@ -22,6 +22,10 @@ indexing_slicing = "deny"
 # complètes ne servent qu'à un débogueur pas à pas, jamais utilisé ici. Les numéros de ligne suffisent aux traces
 # (`RUST_BACKTRACE`) et aux messages d'échec ; les dépendances n'en gardent aucune. Moins de temps d'édition de liens et
 # un `target/` plus petit (le disque d'une session cloud est compté). Le profil de production (`release`) ne change pas.
+# Binaires livrés sans leur table de symboles : l'image reste sous 100 Mio (NFR-8). Un panic dit toujours son fichier et sa ligne.
+[profile.release]
+strip = "symbols"
+
 [profile.dev]
 debug = "line-tables-only"
 

@@ -1390,6 +1390,13 @@ pub const AI_ORDER_TIMEOUT: Duration = Duration::from_secs(60);
 /// « Dis-lui que… » (P1-T25c) : sortie du modèle, en jetons, et longueur du texte proposé, au plus. Une phrase dictée fait une courte réponse.
 pub const AI_TELL_OUTPUT_TOKENS: u32 = 400;
 pub const AI_TELL_MAX_CHARS: usize = 600;
+/// IA (P6-T4a) : une demande arrivée depuis plus longtemps n'est plus lue pour proposer une étiquette ; allumer la fonction ne relit donc pas
+/// tout l'historique.
+pub const AI_TAG_MAX_AGE: Duration = Duration::from_hours(24);
+/// Ces lectures s'arrêtent quand il reste un appel du jour sur tant, pour ne pas priver les agents de l'IA.
+pub const AI_TAG_CALLS_SHARE: u32 = 2;
+/// Attente au plus d'une lecture : elle retarde le brouillon qu'un agent demanderait entre-temps.
+pub const AI_TAG_TIMEOUT: Duration = Duration::from_secs(60);
 /// Dépense de ces lectures : gardée plus d'un jour, le budget est celui du jour.
 pub const AI_ORDERS_KEEP: Duration = Duration::from_hours(48);
 const _: () = assert!(AI_ORDERS_KEEP.as_secs() > 24 * 3_600);
@@ -1529,6 +1536,9 @@ pub const HELP_IMPORT_MAX_BYTES: usize = 64 * MIB;
 pub const OLD_PATH_MAX_BYTES: usize = 500;
 /// Anciennes adresses d'une langue d'un article.
 pub const ARTICLE_OLD_PATHS_MAX: usize = 10;
+/// Captures d'écran d'une réponse type (P1-T21f6) : il reste toujours de la place pour un fichier de l'agent
+/// (`REPLY_FILES_MAX`). Leur poids total tient dans un email (`REPLY_FILES_TOTAL_MAX_BYTES`).
+pub const RESPONSE_IMAGES_MAX: usize = 3;
 /// Fichier des réponses types à reprendre (P4-T3c) : `RESPONSE_LIST_MAX` réponses de 30 Kio en moyenne.
 pub const RESPONSE_IMPORT_MAX_BYTES: usize = 16 * MIB;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.

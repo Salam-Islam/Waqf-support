@@ -78,6 +78,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "ai_texts",
         "éphémère : traductions faites par l'IA, oubliées en trente jours ; l'original est gardé avec son message",
     ),
+    (
+        "ai_tags",
+        "éphémère : étiquettes proposées par l'IA, oubliées en trente jours ; celles que l'équipe a posées sont gardées",
+    ),
     ("ai_orders", "éphémère : dépense des phrases lues par l'IA, sans leur texte, oubliée en deux jours"),
     ("ai_sandbox", "éphémère : essais de l'IA sur des questions inventées, oubliés en deux jours"),
     ("ai_service", "secret : clé d'API d'un service payant, chiffrée pour ce serveur ; à saisir de nouveau ailleurs"),
@@ -369,6 +373,11 @@ pub const TABLES: &[Table] = &[
         name: "article_images",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.article_images t",
         insert: "INSERT INTO public.article_images AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.article_images, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
+        name: "response_images",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.response_images t",
+        insert: "INSERT INTO public.response_images AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.response_images, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
     },
     Table {
         name: "article_version_images",

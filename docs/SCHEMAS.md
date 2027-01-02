@@ -49,7 +49,7 @@ La vue d'ensemble ci-dessus montre l'essentiel. En détail :
 | `app` | la boîte mail | IMAP chiffré, 993 | relever les emails, marquer lu, contrôler et compléter « Envoyés » |
 | `app` | la boîte mail, ou un service d'envoi séparé | SMTP chiffré, 465 ou 587 | envoyer réponses, accusés et avis à l'équipe |
 | `app` | un modèle d'IA local | HTTP, réseau `internal` | préparer un brouillon (données personnelles masquées), si `[ai]` est configurée et l'IA allumée ; aucun service de modèle n'est fourni dans la pile, et `app` n'atteint pas la machine elle-même (`waqf-egress.sh`) |
-| `app` | un modèle de voix local | HTTP, réseau `internal` | mettre par écrit un ordre dit par l'équipe (son gardé en mémoire le temps de l'appel), si `[voice]` est configurée, l'IA et la voix allumées ; aucun service de voix n'est fourni dans la pile |
+| `app` | un modèle de voix local | HTTP, réseau `internal` | mettre par écrit un ordre dit par l'équipe (son gardé en mémoire le temps de l'appel), si `[voice]` est configurée, l'IA et la voix allumées ; le service `voice` de la pile (option, §2), sur son propre réseau sans sortie, ou un autre serveur de l'organisation |
 | Caddy | l'autorité de certification | HTTPS, réseau `edge` | obtenir et renouveler le certificat (non dessiné) |
 | la machine (`offsite.sh`, pas un conteneur) | un stockage d'un autre fournisseur | HTTPS | y déposer chaque nuit la copie déjà chiffrée, si `/srv/waqf/offsite.env` existe (non dessiné) |
 | le propriétaire du serveur | la machine | SSH, par clé | installer, livrer, dépanner |
@@ -81,6 +81,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
 | `freshclam` (option) | `signatures` (sortie filtrée) | aucun | signatures (volume) | 512 Mio ; utilisateur 1000 ; aucune capacité |
 | `relay` (option) | `relay` (sans sortie, avec `app` seul), `ai` (sortie filtrée) | aucun | aucun | 128 Mio, 0,5 processeur ; utilisateur 65532 ; aucune capacité |
+| `voice` (option) | `voice` (sans sortie, avec `app` seul) | aucun | modèle en lecture seule (`WAQF_STATE/voice`) | 768 Mio (0,4 utilisé), après les autres pour le processeur ; utilisateur 65532 ; aucune capacité |
 | `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
 | `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
 | `read-only-role` | aucun | `superuser_password`, `db_ro_password` | socket de la base | lancé par `deploy.sh` après `migrate` : donne au rôle de lecture seule son mot de passe, puis s'arrête |
@@ -97,6 +98,8 @@ Points à retenir :
   socket Unix ; `freshclam` a son pont à lui, d'où ne sortent que HTTPS et DNS. Absente du dessin.
 - **Option relais d'IA** (`compose.relay.yaml`, ajoutée de même si la configuration règle `ai_relay = "http://relay:3128"`, P6-T11c2) : `app` le joint par
   un réseau sans sortie ; lui seul a le pont `waqf-ai`, d'où ne sortent que HTTPS et DNS. Dans un cluster, c'est un pod à part. Absente du dessin.
+- **Option voix** (`compose.voice.yaml`, ajoutée de même si `[voice]` règle `url = "http://voice:8080/v1"`, P1-T25e) : `app` seul joint le serveur
+  whisper.cpp, image tierce sans secret ni sortie, qui ne garde aucun son. Pas proposée dans un cluster. Absente du dessin.
 - **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
   réseau interne : Caddy les refuse de l'extérieur. Caddy écrase aussi l'en-tête `X-Waqf-Client-Ip`.
 - **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, exercice de restauration
@@ -239,7 +242,7 @@ flowchart TB
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu ; bulletin publié, avancé, corrigé en ligne ou clos : « tout relire ») et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) ; sans annonce pendant 25 s, vérifie que la base répond encore, sinon change de connexion (ligne `WARN`) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 | `copie_complete` | si `blob_dir` est lisible | écrit la copie de toutes les données qu'un propriétaire vient de demander (§12) ; chaque minute hors écriture, et avant chaque copie, supprime de `<blob_dir>/exports/` tout ce qui n'est pas la copie prête, et celle-ci au bout de 7 jours ou dès qu'une personne ou un texte du bot est effacé (P2-T13d) |
-| `brouillons_ia` | si `[ai]` est configurée ; n'appelle pas le modèle tant que l'IA est éteinte (`service_settings.ai_on`, éteinte au départ) | prend un par un les brouillons demandés, masque le message, appelle le modèle local et note la proposition ou la raison de son absence (AI §4, P6-T5b2b) ; n'écrit à personne |
+| `brouillons_ia` | si `[ai]` est configurée ; n'appelle pas le modèle tant que l'IA est éteinte (`service_settings.ai_on`, éteinte au départ) | prend un par un les brouillons demandés, masque le message, appelle le modèle local et note la proposition ou la raison de son absence (AI §4, P6-T5b2b) ; quand aucun agent n'attend, propose aussi une étiquette pour chaque nouvelle demande, si cette fonction est allumée (`ai_tags`, P6-T4a) ; n'écrit à personne |
 | `versions` | si `updates_file` est configuré (dans un cluster) | toutes les 10 minutes, relit la liste des versions déposée par un pod à part, garde la plus récente et prévient les propriétaires une fois ; n'installe rien, ne sort pas vers le Web (P2-T53e) |
 
 À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
@@ -865,6 +868,7 @@ erDiagram
   agents ||--o{ responses : "responsable"
   responses ||--o{ response_revisions : "révisions"
   response_revisions |o--o{ response_revisions : "traduit"
+  responses ||--o{ response_images : "captures"
   agents ||--o{ response_revisions : "auteur"
   agents ||--o{ drafts : "écrit"
   routing_rules ||--o{ routing_shares : "parts"
@@ -903,6 +907,11 @@ erDiagram
     text_array body_sources
     text_array email_sources
     text title
+  }
+  response_images {
+    uuid response_id PK
+    uuid image_id PK
+    text filename
   }
   team_settings {
     boolean singleton PK
@@ -1095,6 +1104,10 @@ erDiagram
   conversations ||--o{ ai_texts : "textes de l'IA"
   messages ||--o{ ai_texts : "message traduit"
   agents ||--o{ ai_texts : "demande une traduction"
+  conversations ||--o| ai_tags : "étiquette proposée par l'IA"
+  messages ||--o{ ai_tags : "message lu"
+  tags |o--o{ ai_tags : "proposée"
+  agents |o--o{ ai_tags : "écarte"
   bot_versions |o--o{ bot_reports : "version lue"
   bot_versions ||--o{ bot_stats_daily : "écrans vus"
   bot_lists ||--o{ bot_list_entries : "range"
@@ -1206,6 +1219,14 @@ erDiagram
     text lang
     text body
     text reason
+  }
+  ai_tags {
+    uuid conversation_id PK
+    uuid message_id FK
+    uuid tag_id FK
+    uuid dismissed_by FK
+    timestamptz started_at
+    timestamptz dismissed_at
   }
   ai_orders {
     uuid id PK
@@ -1494,7 +1515,7 @@ Présent, avec ses limites :
 - **Import complet** (P2-T13c) : `store::full_import` (capacité `CanImportEverything`), par la commande `app import-all` en `migrator`, dans une base neuve de la même version ; aucun envoi en attente ne repart, boîtes en marche parallèle, audit `data.imported`.
 - **Fichier des réglages** (P2-T42b) : `/admin/settings-file` (`web::admin_settings_file`) ; lu et écrit par `kb::settings_file`, repris en une transaction par `store::service_settings::copy` (D20 et ré-authentification « clé »), une ligne `settings.changed` par réglage changé. Une liste fermée : ni secret, ni site public, ni envoi, ni boîte, ni IA, ni protections du bot, ni mises à jour.
 - **Centre d'aide** : règles (`domain::article`), tables (`store::articles`), images (`store::article_images`), rendu (`kb::article_html`), éditeur `/kb` et bulletins existent ; les pages publiques (`web::help_public`), leur recherche (`web::help_search`) et l'avis des visiteurs (`web::help_feedback`) sont éteints par défaut. Une ancienne adresse d'article (table `redirects`, écrite par l'import) mène par une 301 à sa page en ligne (`web::help_moved`).
-- **IA** : `ai` et la tâche `brouillons_ia` proposent un brouillon que l'agent demande, relit et insère (`web::ai_draft`) ; un propriétaire l'allume à `/admin/ai`. Le modèle local lit toujours le message ; chaque fonction a son choix (`domain::ai_use`), et un service extérieur, enregistré et testé par le relais (`web::admin_ai_service`, `store::ai_service`, `ai::trial`), peut écrire les réponses à partir d'une fiche (`ai::outside`) ; une phrase de « Demander » que les tables ne reconnaissent pas choisit une ligne d'un menu fermé, lue par le modèle local (`jobs::ai_orders`, `ai::order`), à valider ; un administrateur essaie les réponses sur une question inventée (`web::admin_ai_sandbox`, `store::ai_sandbox`) ; pas encore d'évaluation (P6-T6).
+- **IA** : `ai` et la tâche `brouillons_ia` proposent un brouillon que l'agent demande, relit et insère (`web::ai_draft`) ; un propriétaire l'allume à `/admin/ai`. Le modèle local lit toujours le message ; chaque fonction a son choix (`domain::ai_use`), et un service extérieur, enregistré et testé par le relais (`web::admin_ai_service`, `store::ai_service`, `ai::trial`), peut écrire les réponses à partir d'une fiche (`ai::outside`) ; une phrase de « Demander » que les tables ne reconnaissent pas choisit une ligne d'un menu fermé, lue par le modèle local (`jobs::ai_orders`, `ai::order`), à valider ; une étiquette est proposée à l'arrivée, qu'un agent ajoute ou écarte (`jobs::ai_tags`, `ai::tagging`, `web::ai_tag`) ; un administrateur essaie les réponses sur une question inventée (`web::admin_ai_sandbox`, `store::ai_sandbox`) ; pas encore d'évaluation (P6-T6).
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; `/bot` montre ses changements en attente et sa version en ligne (`web::bot_editor`) et modifie leurs textes, leurs réglages et leur forme : ajouter, relier, retirer un bloc (`web::bot_gesture`, `web::bot_new`), `/bot/review` les fait relire, reçoit l'accord d'une deuxième personne puis les met en ligne (`web::bot_publish`), `/bot/history` ses versions et ce que chacune a changé (`web::bot_history`), d'où l'on revient à l'une d'elles (`web::bot_back`), `/bot/import` remplace ses changements en attente par un fichier (`web::bot_import`), `/bot/export` les rend dans un fichier, comme une version depuis sa page (`web::bot_export`), où ses textes s'effacent aussi (`web::bot_redact`), `/bot/figures` dit combien de visites chaque écran a reçues et comment elles l'ont quitté (`web::bot_figures`), `/bot/uncovered` les demandes qu'il aurait pu éviter (`web::bot_uncovered`), et sa page publique (`web::bot_page`, `/w/v1/bot`), éteinte par défaut, montre le bot d'exemple ou la version en marche, avec ses questions et le formulaire en dernier écran ; elle compte les écrans vus de la version en marche (`web::bot_events`, `store::bot_stats`).
 - **Formulaire de contact** : ses règles (`domain::contact_form`), sa preuve de travail (`domain::proof_of_work`, clé `web::contact_challenge`) et l'usage unique d'un défi (`store::contact_form`, table `contact_form_challenges`, sans lien avec les autres) existent (P3-T1a), ainsi que la création de la demande en une transaction (`store::contact_form::create`, relances dans `contact_form_replies`, P3-T1b ; ses fichiers joints dans `attachments`, `domain::contact_files`, P3-T3d) ; l'accusé de réception et son lien de suivi (`tracking_tokens`, P3-T1c) partent par la tâche `accuses` si `form_ack_from` est réglé ; deux adresses publiques les appellent (`web::contact_form`, P3-T1d1), éteintes sauf `widget_enabled = true`, comme la page du formulaire qui les appelle (`web::contact_page`, P3-T2a ; elle lit les produits de `catalogue_items`, et le produit choisi va dans `conversations.product`, P3-T3c2), que le bouton posé sur un site ouvre dans un cadre (`waqf-bouton.js`, P3-T2b) et la page de suivi (`web::tracking_page`, `store::tracking`, P3-T3) : confirmer, « ce n'est pas moi » (indésirable au nom du système), répondre.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c), et la demande ouverte quand le flux la nomme (P1-T8c2). La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`). Si l'agent a activé les notifications de son navigateur (P2-T12g), un seul de ses onglets ouvre un flux `/events` de plus et lit `/arrivals` à chaque changement (`waqf-nouvelles.js`) ; son choix et les numéros déjà annoncés restent dans le navigateur (`localStorage`).

@@ -31,6 +31,8 @@ struct Page<'a> {
     updated: String,
     /// Une IA peut lire les messages : la page le dit, et où elle est.
     ai: Option<AiPlace>,
+    /// Elle lit aussi chaque nouvelle demande dès son arrivée.
+    ai_arrivals: bool,
     /// Ce qui est gardé, et combien de temps.
     kept: Vec<(&'static str, String)>,
 }
@@ -64,7 +66,7 @@ async fn read<'a>(
             ))
         })
     });
-    let (Privacy { organisation: stored, settings, ai_on, ai_kept }, place) = read.await?;
+    let (Privacy { organisation: stored, settings, ai_on, ai_arrivals, ai_kept }, place) = read.await?;
     // Allumée pour la seule voix (`[voice]` sans `[ai]`), aucune IA ne lit un message.
     let ai_on = ai_on && (state.ai.is_some() || state.voice.is_none());
     let org = stored.organisation.ok_or(StatusCode::NOT_FOUND)?;
@@ -93,5 +95,15 @@ async fn read<'a>(
         kept.push(("privacy-keep-ai", tr.with("privacy-kept-most", days(limits::DRAFT_KEEP))));
     }
     let updated = tr.day(&stored.updated.unwrap_or_default());
-    Ok(Page { lang, dir: tr.dir(), noindex: true, org: org.typed(), updated, kept, ai: ai_on.then_some(place), tr })
+    Ok(Page {
+        lang,
+        dir: tr.dir(),
+        noindex: true,
+        org: org.typed(),
+        updated,
+        kept,
+        ai: ai_on.then_some(place),
+        ai_arrivals: ai_arrivals && state.ai.is_some(),
+        tr,
+    })
 }
