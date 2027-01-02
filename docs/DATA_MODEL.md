@@ -1293,7 +1293,7 @@ CREATE TABLE tracking_tokens (
 --           [DB] une seule demande pas finie par message, sorte et langue ; pour une réponse, par demande et auteur. L'original n'est jamais touché. Oublié en 30 jours (`DRAFT_KEEP`), jamais
 --           fini : un jour (`purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.
 -- ai_tags : (migration 0219, P6-T4a, `store::ai_tags`) étiquette que l'IA propose à l'arrivée, une ligne par demande lue : conversation_id,
---           message_id (celui qui a ouvert la demande), started_at, finished_at, calls, input_used, output_used (le pire au départ, puis le réel,
+--           message_id (premier message reçu), started_at, finished_at, calls, input_used, output_used (le pire au départ, puis le réel,
 --           même budget du jour), model, rules_version, tag_id → tags (nul : rien à proposer), dismissed_at et dismissed_by → agents (écartée).
 --           Rien n'y est posé : une étiquette ajoutée va dans `conversation_tags`, comme les autres. Oublié en 30 jours (`DRAFT_KEEP`, tâche
 --           `purge_brouillons`). Hors de l'export complet ; app_ro : aucun droit.

@@ -187,6 +187,20 @@ async fn ac_p6_t4_old_requests_are_left_and_the_oldest_goes_first() -> R {
     Ok(())
 }
 
+/// Une demande qu'un effacement ou une fusion tient attend le passage suivant, sans bloquer la tâche ni les autres demandes.
+#[tokio::test]
+async fn ac_p6_t4_request_held_elsewhere_waits_its_turn() -> R {
+    let b = bench().await?;
+    let mut tx = b.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations FOR UPDATE").execute(&mut *tx).await?;
+    let next = request(&b.pool, "Salma", -30).await?;
+    assert_eq!(b.claimed().await?, Some(next));
+    assert_eq!(b.claimed().await?, None);
+    tx.commit().await?;
+    assert_eq!(b.claimed().await?, Some(b.conversation));
+    Ok(())
+}
+
 /// Un objet trop long est laissé : le couper montrerait le début d'un nom. Hors de l'email, l'objet vient de l'outil.
 #[tokio::test]
 async fn ac_p6_t4_subject_read_whole_or_not_at_all() -> R {

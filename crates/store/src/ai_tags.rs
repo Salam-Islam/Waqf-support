@@ -15,7 +15,7 @@ use crate::conversation::RepoError;
 /// Une demande à lire. Pas de `Debug` dérivé : elle porte le message et l'identité du contact, à masquer avant tout appel.
 pub struct Job {
     pub conversation: ConversationId,
-    /// L'objet, puis le message qui a ouvert la demande. Un objet trop long est laissé : le couper montrerait le début d'un nom que le
+    /// L'objet, puis le premier message reçu. Un objet trop long est laissé : le couper montrerait le début d'un nom que le
     /// masquage ne reconnaît qu'entier.
     pub text: String,
     pub names: Vec<String>,
@@ -33,7 +33,8 @@ fn secs(age: std::time::Duration) -> Result<i64, RepoError> {
 }
 
 /// Prend la plus ancienne demande arrivée depuis moins de `AI_TAG_MAX_AGE`, encore en cours, écrite par une personne, et que ni
-/// l'IA ni une étiquette n'a encore classée. Sans étiquette au catalogue, il n'y a rien à lire.
+/// l'IA ni une étiquette n'a encore classée. La demande d'abord, sa personne ensuite : l'ordre des verrous de l'effacement et de la
+/// fusion, qui la gardent pour le passage suivant. Sans étiquette au catalogue, il n'y a rien à lire.
 pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> Result<Option<Job>, RepoError> {
     let row: Option<(String, String, Option<String>, String)> = sqlx::query_as(
         "WITH next AS (
@@ -48,7 +49,7 @@ pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> R
              AND NOT EXISTS (SELECT 1 FROM email_meta e WHERE e.message_id_pk = m.id AND e.category <> 'human')
              AND NOT EXISTS (SELECT 1 FROM contacts w WHERE w.id = m.author_contact_id AND w.erased_at IS NOT NULL)
              AND EXISTS (SELECT 1 FROM tags WHERE archived_at IS NULL)
-           ORDER BY c.created_at, c.id LIMIT 1),
+           ORDER BY c.created_at, c.id LIMIT 1 FOR KEY SHARE OF c SKIP LOCKED),
          taken AS (
            INSERT INTO ai_tags (conversation_id, message_id, started_at, model, rules_version, calls, input_used, output_used)
            SELECT id, message_id, 'epoch'::timestamptz + $1 * interval '1 microsecond', $2, $3, $4, $5, $6 FROM next

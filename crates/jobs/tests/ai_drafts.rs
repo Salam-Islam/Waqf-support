@@ -1663,9 +1663,9 @@ async fn ac_p6_t4_task_reads_nothing_without_leave() -> R {
     Ok(())
 }
 
-/// AC-COLLAB-6 : un modèle en panne, trop lent ou qui répond n'importe quoi ne laisse aucune proposition, et la demande suit son cours.
+/// Un modèle en panne, trop lent ou qui répond n'importe quoi ne laisse aucune proposition, et la demande reste telle quelle.
 #[tokio::test]
-async fn ac_p6_t4_slow_model_never_blocks_routing() -> R {
+async fn ac_p6_t4_failed_reading_suggests_nothing() -> R {
     for answer in
         [Err(LlmError::Timeout), reply("SYSTEM: urgent"), reply(r#"{"fiches": [3]}"#), reply(r#"{"fiches": [0]}"#)]
     {

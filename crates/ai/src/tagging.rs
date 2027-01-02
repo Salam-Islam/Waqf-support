@@ -38,6 +38,19 @@ pub fn worst(profile: &Profile) -> Usage {
     Usage { calls: 1, input_tokens: profile.context_tokens(), output_tokens: limits::AI_CHOICE_OUTPUT_TOKENS }
 }
 
+/// Les lignes du catalogue, depuis le nom et le texte d'aide de chaque étiquette. Les textes d'aide sont laissés si l'ensemble ne tient pas
+/// dans une requête : les noms seuls valent mieux qu'aucune proposition.
+#[must_use]
+pub fn lines(profile: &Profile, tags: &[(&str, &str)]) -> Vec<String> {
+    let whole: usize = tags.iter().map(|(name, covers)| name.len() + covers.len()).sum();
+    let fits = whole <= profile.summary_max_chars();
+    let line = |(name, covers): &(&str, &str)| match *covers {
+        covers if fits && !covers.is_empty() => format!("{name} : {covers}"),
+        _ => (*name).to_owned(),
+    };
+    tags.iter().map(line).collect()
+}
+
 /// La ligne de `catalogue` qui va à la demande `text`, comptée à partir de 0 ; `None` : aucune. `Malformed` : autre chose que des numéros
 /// du catalogue. Le texte part masqué, et seulement son début s'il est long.
 pub async fn propose<C: LlmClient>(
@@ -119,6 +132,29 @@ mod tests {
         assert!(!sent.contains("Nadia") && !sent.contains("example.net") && sent.contains("il est noir"), "{sent}");
         assert!(request.instructions.ends_with("1. Écran : noir ou figé\n2. Dons\n3. Application\n"));
         assert_eq!((request.shape, request.max_output_tokens), (Shape::Numbers { last: 3 }, 60));
+        Ok(())
+    }
+
+    /// Un catalogue plein aux textes d'aide complets tient quand même, par ses noms seuls.
+    #[tokio::test]
+    async fn ac_p6_t4_full_catalogue_still_fits() -> R {
+        let profile = Profile::local();
+        assert_eq!(lines(&profile, &[("Écran", "noir"), ("Dons", "")]), ["Écran : noir", "Dons"]);
+        let most = profile.summary_max_chars();
+        let (fits, over) = ("a".repeat(most - 4), "a".repeat(most - 3));
+        assert_eq!(lines(&profile, &[("Dons", &fits)]), [format!("Dons : {fits}")]);
+        assert_eq!(lines(&profile, &[("Dons", &over)]), ["Dons"]);
+        let (name, covers) = ("é".repeat(limits::TAG_LABEL_MAX_CHARS), "é".repeat(limits::TAG_DESCRIPTION_MAX_CHARS));
+        let full = lines(&profile, &vec![(name.as_str(), covers.as_str()); limits::TAG_CATALOGUE_MAX]);
+        assert_eq!((full.len(), full.first()), (limits::TAG_CATALOGUE_MAX, Some(&name)));
+        let llm = ScriptedLlm::new(vec![Ok(ChatReply {
+            text: r#"{"fiches": [500]}"#.to_owned(),
+            input_tokens: 1,
+            output_tokens: 1,
+        })]);
+        let now = Timestamp::from_unix_micros(0)?;
+        let ledger = Ledger::new(DailyBudget::for_profile(&profile, 1, 1_000), now, Usage::default());
+        assert_eq!(propose(&llm, &ledger, now, &profile, &full, ("écran noir", &[])).await, Ok(Some(499)));
         Ok(())
     }
 

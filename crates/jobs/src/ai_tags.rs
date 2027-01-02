@@ -9,7 +9,7 @@ use ai::tagging::{self, NoTag};
 use domain::ai_use::AiUse;
 use domain::ports::Clock;
 use domain::service_settings::AiDrafts;
-use domain::{TagId, Timestamp};
+use domain::{TagId, Timestamp, limits};
 use store::ai_runs::Plan;
 use store::ai_tags::{self, Job};
 use store::conversation::RepoError;
@@ -26,8 +26,8 @@ impl<C: LlmClient + Sync> Drafter<C> {
         left: DailyBudget,
         now: Timestamp,
     ) -> Result<bool, RepoError> {
-        // La seconde moitié des appels du jour reste aux agents : un afflux de demandes ne les prive pas de brouillons.
-        let spared = left.calls.saturating_mul(2) > settings.calls();
+        // Un afflux de demandes ne prive pas les agents de l'IA.
+        let spared = settings.spares_agents(left.calls);
         if !settings.runs(AiUse::Tags) || self.profile.hosting() == Hosting::External || !spared {
             return Ok(false);
         }
@@ -42,12 +42,9 @@ impl<C: LlmClient + Sync> Drafter<C> {
         // Rendue au groupe : le modèle peut mettre du temps.
         drop(conn);
         let active = catalogue.iter().filter(|tag| tag.state == TagState::Active);
-        let (ids, lines): (Vec<TagId>, Vec<String>) = active
-            .map(|tag| match tag.description.as_str() {
-                "" => (tag.id, tag.labels.fr().to_owned()),
-                covers => (tag.id, format!("{} : {covers}", tag.labels.fr())),
-            })
-            .unzip();
+        let (ids, tags): (Vec<TagId>, Vec<(&str, &str)>) =
+            active.map(|tag| (tag.id, (tag.labels.fr(), tag.description.as_str()))).unzip();
+        let lines = tagging::lines(&self.profile, &tags);
         let ledger = Ledger::new(left, now, Usage::default());
         let tag = tokio::select! {
             biased;
@@ -66,7 +63,8 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let known: Vec<Known<'_>> = names.chain(job.addresses.iter().map(|one| Known::Exact(one))).collect();
         let trail = Trail::default();
         let client = Watched(&self.client, &trail);
-        tagging::propose(&client, ledger, now, &self.profile, lines, (&job.text, &known)).await
+        let read = tagging::propose(&client, ledger, now, &self.profile, lines, (&job.text, &known));
+        tokio::time::timeout(limits::AI_TAG_TIMEOUT, read).await.unwrap_or(Err(NoTag::Model(LlmError::Timeout)))
     }
 }
 

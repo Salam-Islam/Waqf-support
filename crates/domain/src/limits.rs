@@ -1389,6 +1389,10 @@ pub const AI_TELL_MAX_CHARS: usize = 600;
 /// IA (P6-T4a) : une demande arrivée depuis plus longtemps n'est plus lue pour proposer une étiquette ; allumer la fonction ne relit donc pas
 /// tout l'historique.
 pub const AI_TAG_MAX_AGE: Duration = Duration::from_hours(24);
+/// Ces lectures s'arrêtent quand il reste un appel du jour sur tant, pour ne pas priver les agents de l'IA.
+pub const AI_TAG_CALLS_SHARE: u32 = 2;
+/// Attente au plus d'une lecture : elle retarde le brouillon qu'un agent demanderait entre-temps.
+pub const AI_TAG_TIMEOUT: Duration = Duration::from_secs(60);
 /// Dépense de ces lectures : gardée plus d'un jour, le budget est celui du jour.
 pub const AI_ORDERS_KEEP: Duration = Duration::from_hours(48);
 const _: () = assert!(AI_ORDERS_KEEP.as_secs() > 24 * 3_600);

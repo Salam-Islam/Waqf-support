@@ -304,11 +304,11 @@ impl<C: LlmClient + Sync> Drafter<C> {
             match self.wanted(what, service).await {
                 Ok(true) => {}
                 Ok(false) => {
-                    tracing::info!("brouillon de l'IA abandonné : IA éteinte, personne effacée, ou service retiré");
+                    tracing::info!("travail de l'IA abandonné : fonction éteinte, personne effacée, ou service retiré");
                     return;
                 }
                 Err(error) => {
-                    tracing::error!(%error, "brouillon de l'IA abandonné : base illisible");
+                    tracing::error!(%error, "travail de l'IA abandonné : base illisible");
                     return;
                 }
             }

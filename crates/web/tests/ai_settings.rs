@@ -300,6 +300,13 @@ async fn ac_p6_t5_settings_name_the_policy_to_update() -> R {
     assert_eq!(said(&elsewhere, ON).await?, [true, true, false, false]);
     set(true).await?;
     assert_eq!(said(&elsewhere, off).await?, [true, false, true, false]);
+    // P6-T4a : lire chaque demande dès son arrivée change aussi la politique, l'IA déjà allumée.
+    let arrivals = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=100&ai_fresh_days=365&ai_use_tags=";
+    assert_eq!(said(&elsewhere, &format!("{arrivals}1")).await?, [true, true, false, false]);
+    assert!(!get(&ours, &format!("{arrivals}1"), &owner).await?.1.contains("quand un agent demandera"), "déjà dit");
+    sqlx::query("UPDATE service_settings SET ai_uses = '{tags:server}'").execute(&pool).await?;
+    assert_eq!(said(&elsewhere, &format!("{arrivals}0")).await?, [true, false, true, false], "une phrase à retirer");
+    assert_eq!(said(&elsewhere, &format!("{arrivals}1&ai_use_orders=0")).await?, [false; 4]);
     Ok(())
 }
 

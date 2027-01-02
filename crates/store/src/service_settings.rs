@@ -1225,18 +1225,21 @@ pub struct Privacy {
     /// Les réglages en vigueur.
     pub settings: ServiceSettings,
     pub ai_on: bool,
+    /// Elle lit chaque nouvelle demande dès son arrivée (P6-T4a).
+    pub ai_arrivals: bool,
     /// Des textes proposés par l'IA sont encore gardés, même si elle vient d'être éteinte.
     pub ai_kept: bool,
 }
 
 pub async fn privacy(conn: &mut PgConnection, live: &Live) -> Result<Privacy, RepoError> {
     let organisation = organisation(conn).await?;
-    let (ai_on, ai_kept) = sqlx::query_as(
-        "SELECT ai_on, EXISTS (SELECT 1 FROM ai_drafts) OR EXISTS (SELECT 1 FROM ai_texts) FROM service_settings",
+    let (ai_on, ai_arrivals, ai_kept) = sqlx::query_as(
+        "SELECT ai_on, ai_on AND 'tags:server' = ANY (ai_uses), EXISTS (SELECT 1 FROM ai_drafts) OR EXISTS (SELECT 1 FROM ai_texts)
+                  OR EXISTS (SELECT 1 FROM ai_tags) FROM service_settings",
     )
     .fetch_one(&mut *conn)
     .await?;
-    Ok(Privacy { organisation, settings: load(conn, &live.server).await?.settings, ai_on, ai_kept })
+    Ok(Privacy { organisation, settings: load(conn, &live.server).await?.settings, ai_on, ai_arrivals, ai_kept })
 }
 
 /// Les brouillons de l'IA (P6-T5b2), et la version de ce groupe.
@@ -1251,8 +1254,8 @@ pub async fn ai_drafts(conn: &mut PgConnection) -> Result<(AiDrafts, i64), RepoE
     Ok((drafts.with_uses(uses), version))
 }
 
-/// Enregistre les réglages de l'IA (P6-T5b2d, D20), si la page montrait encore la version en vigueur (`seen`). L'allumer,
-/// l'éteindre ou changer de lieu change la politique de confidentialité : sa date avance.
+/// Enregistre les réglages de l'IA (P6-T5b2d, D20), si la page montrait encore la version en vigueur (`seen`). Ce qui
+/// change la politique de confidentialité (`AiDrafts::moves_policy`) fait avancer sa date.
 pub async fn save_ai_drafts(
     conn: &mut PgConnection,
     cap: &CanChangeSensitiveSettings,
@@ -1277,14 +1280,13 @@ pub async fn save_ai_drafts(
     sqlx::query(
         "UPDATE service_settings SET ai_version = ai_version + 1, ai_on = $1, ai_calls_a_day = ($2::int[])[1],
            ai_fresh_days = ($2::int[])[2], ai_uses = $4,
-           privacy_updated_at = CASE WHEN ai_on = $1 AND NOT $5 THEN privacy_updated_at
-                                     ELSE to_timestamp($3::bigint / 1000000.0) END",
+           privacy_updated_at = CASE WHEN $5 THEN to_timestamp($3::bigint / 1000000.0) ELSE privacy_updated_at END",
     )
     .bind(new.on())
     .bind(ints(&to)?)
     .bind(now.as_unix_micros())
     .bind(new.uses().lines())
-    .bind(new.on() && old.outside() != new.outside())
+    .bind(old.moves_policy(new))
     .execute(&mut *tx)
     .await?;
     if old.on() != new.on() {

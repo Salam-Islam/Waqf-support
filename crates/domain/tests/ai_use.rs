@@ -106,6 +106,38 @@ fn ac_p6_t4_proposing_a_tag_is_off_at_the_start() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
+/// Lire à l'arrivée laisse aux agents la moitié du jour, et toujours de quoi écrire une réponse, sauf si personne n'en demande.
+#[test]
+fn ac_p6_t4_readings_leave_enough_for_the_agents() -> Result<(), SettingError> {
+    use UseModel::{Off, Server, Service};
+    for (drafts, calls, last_read) in
+        [(Server, 100, 51), (Server, 7, 5), (Service, 7, 6), (Off, 7, 4), (Server, 9, 5), (Service, 9, 6), (Off, 2, 2)]
+    {
+        let set = AiDrafts::new(true, [calls, 30])?.with_uses(AiUses::default().with(AiUse::Drafts, drafts));
+        assert!(set.spares_agents(last_read), "{drafts:?} {calls}");
+        assert!(!set.spares_agents(last_read - 1), "{drafts:?} {calls}");
+    }
+    Ok(())
+}
+
+/// La politique de confidentialité bouge avec l'IA, le service extérieur et la lecture de chaque demande, pas avec les autres choix.
+#[test]
+fn ac_p6_t4_reading_every_request_moves_the_policy() -> Result<(), SettingError> {
+    let set = |on, of, model| AiDrafts::new(on, [100, 30]).map(|set| set.with_uses(AiUses::default().with(of, model)));
+    let (off, on) = (set(false, AiUse::Voice, UseModel::Server)?, set(true, AiUse::Voice, UseModel::Server)?);
+    for (of, model, moves) in [
+        (AiUse::Tags, UseModel::Server, true),
+        (AiUse::Drafts, UseModel::Service, true),
+        (AiUse::Summary, UseModel::Off, false),
+    ] {
+        let (asleep, awake) = (set(false, of, model)?, set(true, of, model)?);
+        assert_eq!((on.moves_policy(awake), awake.moves_policy(on)), (moves, moves), "{of:?}");
+        assert!(!off.moves_policy(asleep), "éteinte, rien n'est lu");
+    }
+    assert!(off.moves_policy(on) && on.moves_policy(off) && !on.moves_policy(on));
+    Ok(())
+}
+
 /// Le formulaire ne porte que des nombres : chaque choix a le sien, chaque fonction son champ.
 #[test]
 fn ac_p6_t12_choices_have_their_own_numbers() {

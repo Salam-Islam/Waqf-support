@@ -2299,6 +2299,7 @@ privacy-basis = To answer your request, keep track of it, protect the service fr
 privacy-auto = No decision about you is made entirely automatically, and no artificial intelligence reads your messages in our support tool.
 privacy-auto-ai = No decision about you is made entirely automatically. To help our team understand and answer you, an artificial intelligence installed on our own servers may read, translate and summarise your messages, after hiding the names, addresses and numbers it recognises. A team member always reviews the reply before sending it.
 privacy-auto-ai-outside = No decision about you is made entirely automatically. To help our team understand and answer you, an artificial intelligence installed on our own servers may read, translate and summarise your messages, after hiding the names, addresses and numbers it recognises. To suggest a reply, an outside service, { $v }, receives only a short multiple-choice form (for example the topic, the product and the language), never your message, your name or your contact details. A team member always reviews the reply before sending it.
+privacy-auto-ai-arrivals = It also reads each new request as soon as it arrives to suggest how to sort it, which a team member accepts or not.
 privacy-seen = Who can see it
 privacy-seen-team = Members of our support team who have personal access.
 privacy-seen-host = Our hosting provider:
@@ -2317,7 +2318,7 @@ privacy-keep-list-email = The email address left with an idea sent through the b
 privacy-keep-list = That idea, without the address
 privacy-keep-feedback = Feedback on a help page
 privacy-keep-backups = Backups
-privacy-keep-ai = Replies suggested, translations and summaries made by the artificial intelligence
+privacy-keep-ai = Replies suggested, translations, summaries and sorting made by the artificial intelligence
 privacy-kept-asked = As long as it is useful for follow-up, or until you ask us to erase it. Nothing is deleted automatically.
 privacy-kept-received = { $v } days after we receive it, once the email has been processed.
 privacy-kept-files = { $v } days after we receive them. Their name and size stay. A file received by email also stays in the original copy and in our mailbox, for the periods below.
@@ -3554,8 +3555,8 @@ whole-start = Prepare the copy
 
 # AI draft settings (/admin/ai, P6-T5b2d)
 ai-title = Artificial intelligence (AI)
-ai-intro = When an agent asks, the AI installed on your servers suggests a reply based on your responses and articles, translates a message or summarises a conversation. It sends nothing: a person reads, corrects and sends. It also reads the orders typed in “Ask” that the tool does not recognise, and suggests an action to confirm.
-ai-intro-outside = When an agent asks, the AI installed on your servers reads the message, translates it or summarises a conversation. To suggest a reply, { $v } receives a multiple-choice form and your responses, articles and notices, never the message. Nothing is sent to the requester: a person reads, corrects and sends. The AI on your servers also reads the orders typed in “Ask” that the tool does not recognise, and suggests an action to confirm.
+ai-intro = When an agent asks, the AI installed on your servers suggests a reply based on your responses and articles, translates a message or summarises a conversation. It sends nothing: a person reads, corrects and sends. It also reads the orders typed in “Ask” that the tool does not recognise, and suggests an action to confirm. If you turn it on below, it also suggests a tag as soon as each request arrives.
+ai-intro-outside = When an agent asks, the AI installed on your servers reads the message, translates it or summarises a conversation. To suggest a reply, { $v } receives a multiple-choice form and your responses, articles and notices, never the message. Nothing is sent to the requester: a person reads, corrects and sends. The AI on your servers also reads the orders typed in “Ask” that the tool does not recognise, and suggests an action to confirm. If you turn it on below, it also suggests a tag as soon as each request arrives.
 ai-owner-only = Only an owner can change these settings.
 ai-no-model = No AI model is installed with this tool: there is nothing to turn on.
 ai-no-model-help = The person who runs the server can add one in its configuration.

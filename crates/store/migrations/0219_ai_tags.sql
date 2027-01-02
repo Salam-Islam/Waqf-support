@@ -2,7 +2,7 @@
 -- agent ajoute l'étiquette (`conversation_tags`, comme les autres), ou écarte la proposition.
 CREATE TABLE public.ai_tags (
   conversation_id uuid PRIMARY KEY REFERENCES public.conversations(id) ON DELETE CASCADE,
-  message_id      uuid NOT NULL REFERENCES public.messages(id),     -- le message qui a ouvert la demande
+  message_id      uuid NOT NULL REFERENCES public.messages(id),     -- le premier message reçu
   started_at      timestamptz NOT NULL,
   finished_at     timestamptz,
   -- Comme `ai_runs` : le pire au départ, puis la dépense réelle, dans le même budget du jour.
@@ -18,6 +18,8 @@ CREATE TABLE public.ai_tags (
   CHECK (num_nulls(dismissed_at, dismissed_by) <> 1),
   CHECK (tag_id IS NOT NULL OR dismissed_at IS NULL)
 );
+-- Lectures coupées, cherchées à chaque passage.
+CREATE INDEX ai_tags_open ON public.ai_tags (conversation_id) WHERE finished_at IS NULL;
 CREATE INDEX ai_tags_started ON public.ai_tags (started_at);
 ALTER TABLE public.ai_tags OWNER TO migrator;
 -- app_ro : aucun droit, comme les autres textes de l'IA.

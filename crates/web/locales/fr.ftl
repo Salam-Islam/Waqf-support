@@ -2296,6 +2296,7 @@ privacy-basis = Pour répondre à votre demande, en garder le suivi, protéger l
 privacy-auto = Aucune décision vous concernant n'est prise de façon entièrement automatique, et aucune intelligence artificielle ne lit vos messages dans notre outil de support.
 privacy-auto-ai = Aucune décision vous concernant n'est prise de façon entièrement automatique. Pour aider notre équipe à vous comprendre et à vous répondre, une intelligence artificielle installée sur nos serveurs peut lire, traduire et résumer vos messages, après en avoir masqué les noms, adresses et numéros reconnus. Un membre de l'équipe relit toujours la réponse avant de l'envoyer.
 privacy-auto-ai-outside = Aucune décision vous concernant n'est prise de façon entièrement automatique. Pour aider notre équipe à vous comprendre et à vous répondre, une intelligence artificielle installée sur nos serveurs peut lire, traduire et résumer vos messages, après en avoir masqué les noms, adresses et numéros reconnus. Pour proposer une réponse, un service extérieur, { $v }, reçoit seulement une courte fiche à choix fermés (par exemple le sujet, le produit et la langue), jamais votre message, votre nom ni vos coordonnées. Un membre de l'équipe relit toujours la réponse avant de l'envoyer.
+privacy-auto-ai-arrivals = Elle lit aussi chaque nouvelle demande dès son arrivée pour proposer un classement, qu'un membre de l'équipe accepte ou non.
 privacy-seen = Qui peut les voir
 privacy-seen-team = Les membres de notre équipe de support qui ont un accès personnel.
 privacy-seen-host = Notre hébergeur :
@@ -2314,7 +2315,7 @@ privacy-keep-list-email = L'adresse email laissée avec une idée envoyée par l
 privacy-keep-list = Cette idée, sans l'adresse
 privacy-keep-feedback = Un avis sur une page d'aide
 privacy-keep-backups = Les sauvegardes
-privacy-keep-ai = Les réponses proposées, les traductions et les résumés faits par l'intelligence artificielle
+privacy-keep-ai = Les réponses proposées, les traductions, les résumés et les classements faits par l'intelligence artificielle
 privacy-kept-asked = Tant que c'est utile au suivi, ou jusqu'à votre demande d'effacement. Rien n'est supprimé automatiquement.
 privacy-kept-received = { $v } jours après la réception, une fois l'email traité.
 privacy-kept-files = { $v } jours après la réception. Leur nom et leur taille restent. Un fichier reçu par email reste aussi dans la copie d'origine et dans notre boîte mail, aux durées ci-dessous.
@@ -3545,8 +3546,8 @@ whole-start = Préparer la copie
 
 # Réglages des brouillons de l’IA (/admin/ai, P6-T5b2d)
 ai-title = Intelligence artificielle (IA)
-ai-intro = Quand un agent le demande, l’IA installée sur vos serveurs propose une réponse d’après vos réponses types et vos articles, traduit un message ou résume un échange. Elle n’envoie rien : une personne relit, corrige et envoie. Elle lit aussi les ordres de « Demander » que l’outil ne reconnaît pas, et propose un geste à valider.
-ai-intro-outside = Quand un agent le demande, l’IA installée sur vos serveurs lit le message, le traduit ou résume un échange. Pour proposer une réponse, { $v } reçoit une fiche à choix fermés et vos réponses types, articles et bulletins, jamais le message. Rien n’est envoyé au demandeur : une personne relit, corrige et envoie. L’IA de vos serveurs lit aussi les ordres de « Demander » que l’outil ne reconnaît pas, et propose un geste à valider.
+ai-intro = Quand un agent le demande, l’IA installée sur vos serveurs propose une réponse d’après vos réponses types et vos articles, traduit un message ou résume un échange. Elle n’envoie rien : une personne relit, corrige et envoie. Elle lit aussi les ordres de « Demander » que l’outil ne reconnaît pas, et propose un geste à valider. Si vous l’allumez plus bas, elle propose aussi une étiquette dès l’arrivée de chaque demande.
+ai-intro-outside = Quand un agent le demande, l’IA installée sur vos serveurs lit le message, le traduit ou résume un échange. Pour proposer une réponse, { $v } reçoit une fiche à choix fermés et vos réponses types, articles et bulletins, jamais le message. Rien n’est envoyé au demandeur : une personne relit, corrige et envoie. L’IA de vos serveurs lit aussi les ordres de « Demander » que l’outil ne reconnaît pas, et propose un geste à valider. Si vous l’allumez plus bas, elle propose aussi une étiquette dès l’arrivée de chaque demande.
 ai-owner-only = Seul un propriétaire change ces réglages.
 ai-no-model = Aucun modèle d’IA n’est installé avec cet outil : rien à allumer.
 ai-no-model-help = La personne qui gère le serveur en ajoute un dans sa configuration.

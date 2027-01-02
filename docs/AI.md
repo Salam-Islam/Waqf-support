@@ -357,11 +357,13 @@ le coût. Un essai :
 - compte dans les appels du jour ; un à la fois par personne, qui ne voit que les siens ; oublié en deux jours (`AI_SANDBOX_KEEP`).
 
 **Étiquette proposée à l'arrivée : existe (P6-T4a)** (`ai::tagging`, `store::ai_tags`, `web::ai_tag`), **éteinte même quand l'IA s'allume** (`AiUse::Tags`, `/admin/ai`) : c'est la seule fonction qui lit un message sans qu'un agent le demande. Quand aucun agent
-n'attend, la tâche `brouillons_ia` lit une fois le premier message de chaque nouvelle demande et note au plus une étiquette. Le panneau de la demande la montre en pointillé, « Proposée par l'IA », avec « Ajouter » (le geste habituel, au nom de l'agent) et « Écarter » (pour toute l'équipe).
+n'attend, la tâche `brouillons_ia` lit une fois le premier message reçu de chaque nouvelle demande et note au plus une étiquette. Le panneau de la demande la montre en pointillé, « Proposée par l'IA », avec « Ajouter » (le geste habituel, au nom de l'agent) et « Écarter » (pour toute l'équipe).
 - **Rien n'est posé par l'IA**, et rien n'attend le modèle : réception et répartition sont déjà finies, et les règles ne lisent pas une proposition.
 - Lue : une demande arrivée depuis moins de `AI_TAG_MAX_AGE`, encore en cours, sans étiquette, écrite par une personne (ni réponse automatique, ni envoi en nombre). Allumer la fonction ne relit donc pas l'historique. Objet et message, masqués ; modèle local seulement (ADR 0026).
 - Le modèle choisit un **numéro** dans la liste des étiquettes en service (libellé français et texte d'aide), ou aucun ; tout autre texte ne donne rien. Un message piégé obtient au pire la proposition d'une autre étiquette de la liste.
-- Un appel par demande ; elle s'arrête quand la moitié des appels du jour est prise, pour laisser l'autre aux brouillons, traductions et résumés que les agents demandent.
+- Un appel par demande, 60 s au plus (`AI_TAG_TIMEOUT`) ; elle s'arrête quand la moitié des appels du jour est prise (`AI_TAG_CALLS_SHARE`), ou plus tôt s'il ne restait pas de quoi proposer une réponse (`AiDrafts::spares_agents`).
+- L'allumer ou l'éteindre change la politique de confidentialité, qui dit alors que chaque nouvelle demande est lue dès son arrivée (`AiDrafts::moves_policy`).
+- Un catalogue trop long pour une requête (à partir d'une centaine d'étiquettes aux textes d'aide complets) part sans ses textes d'aide : les propositions sont alors moins justes. Non mesuré au-delà de 27 étiquettes.
 - Une panne ou un refus ne se redemande pas et ne se dit qu'au journal : l'agent classe comme avant. Oubliée en 30 jours, ou avec la personne effacée.
 
 | Mesure du 2 janv. 2027, même modèle, phrases inventées, consigne finale | Bonne réponse (« aucune » comprise) | Propositions faites qui sont bonnes |

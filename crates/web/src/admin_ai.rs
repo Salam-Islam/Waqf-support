@@ -323,29 +323,33 @@ pub(crate) async fn page(
 
 /// Ce que la personne doit savoir avant de confirmer.
 async fn notes(state: &AppState, old: AiDrafts, new: AiDrafts) -> Result<Vec<&'static str>, RepoError> {
-    // Le service change ce que lit chacun, comme allumer ou éteindre.
     let moved = old.outside() != new.outside();
+    let switched = old.on() != new.on() || (moved && new.on());
     let mut notes = Vec::new();
     // La seule fonction qui lit sans qu'un agent le demande.
-    if state.ai.is_some() && new.runs(AiUse::Tags) && !old.runs(AiUse::Tags) {
+    let arrivals = new.runs(AiUse::Tags) && !old.runs(AiUse::Tags);
+    if state.ai.is_some() && arrivals {
         notes.push("ai-note-tags");
     }
     if new.outside() && (moved || !old.on() && new.on()) {
         notes.push("ai-note-outside");
     }
-    if old.on() == new.on() && !(moved && new.on()) {
+    if !old.moves_policy(new) {
         return Ok(notes);
     }
     if state.ai.is_none() && new.on() {
         // La voix seule : aucun message n'est lu, et la politique de confidentialité ne change pas.
         return Ok(vec!["ai-note-voice"]);
     }
-    notes.insert(0, if new.on() { "ai-note-on" } else { "ai-note-off" });
+    if switched {
+        notes.insert(0, if new.on() { "ai-note-on" } else { "ai-note-off" });
+    }
     let (published, ours) = (overview(&state.pool).await?.policy, state.door.server().our_policy);
     if published {
         notes.push("ai-note-policy");
     }
-    match (ours, new.on()) {
+    // Ne plus lire chaque demande retire une phrase ; tout le reste en ajoute une, à écrire avant de confirmer.
+    match (ours, new.on() && (switched || arrivals)) {
         (false, true) => notes.push("ai-note-other-policy-on"),
         (false, false) => notes.push("ai-note-other-policy-off"),
         (true, true) if !published => notes.push("ai-note-no-policy"),
