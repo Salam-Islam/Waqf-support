@@ -247,8 +247,11 @@ test("ac_p2_t2_account_handover_goes_to_the_team_e2e", async ({ browser }) => {
     const answer = `Quelle preuve pouvez-vous donner ? (${lang})`;
     await reply(desk, answer);
     expect((await arrived(email, answer)).to).toEqual([email]);
-    await page.reload();
-    await expect(page.getByRole("listitem")).toContainText([text, answer]);
+    // La page ne montre une réponse qu'une fois notée « envoyée », un instant après son arrivée dans la boîte.
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByRole("listitem")).toContainText([text, answer], { timeout: 1000 });
+    }).toPass({ timeout: 20_000 });
     expect(problems).toEqual([]);
     await Promise.all([desk.context().close(), page.close()]);
   }

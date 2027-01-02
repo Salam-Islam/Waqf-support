@@ -134,6 +134,7 @@ mod note;
 mod os_rng;
 mod parole;
 mod response_edit;
+mod response_images;
 mod response_insert;
 mod response_list;
 mod response_manage;
@@ -832,7 +833,9 @@ fn build(
             "/c/{number}/responses/{id}/inserted",
             post(response_insert::inserted).layer(DefaultBodyLimit::max(limits::RESPONSE_INSERTED_FORM_MAX_BYTES)),
         )
+        .route("/c/{number}/responses/{id}/images/{image}", post(response_images::join))
         .route("/responses/{id}", get(response_edit::page))
+        .route("/responses/{id}/images/{image}", get(response_images::show))
         .route(
             "/responses/{id}/revise",
             post(response_edit::revise).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
@@ -1254,7 +1257,7 @@ fn build(
         .route("/tasksz", get(tasksz))
         .fallback(help_moved::unknown)
         // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seuls l'envoi d'un fichier joint à une
-        // réponse (P1-T7d1), d'une image d'article (P4-T1f3b), du logo (P2-T35b) et d'un bot (P5-T3f), déclarés juste après, ont leur propre borne.
+        // réponse (P1-T7d1), d'une image d'article (P4-T1f3b), du logo (P2-T35b), d'une capture (P1-T21f6) et d'un bot (P5-T3f), déclarés juste après, ont leur propre borne.
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
         .route(
             "/c/{number}/files/new",
@@ -1267,6 +1270,10 @@ fn build(
         .route(
             "/admin/organisation/logo/new",
             post(logo::upload).layer(RequestBodyLimitLayer::new(limits::LOGO_FILE_MAX_BYTES)),
+        )
+        .route(
+            "/responses/{id}/images/new",
+            post(response_images::upload).layer(RequestBodyLimitLayer::new(limits::ARTICLE_IMAGE_MAX_BYTES)),
         )
         .route(
             "/bot/import",

@@ -1529,6 +1529,9 @@ pub const HELP_IMPORT_MAX_BYTES: usize = 64 * MIB;
 pub const OLD_PATH_MAX_BYTES: usize = 500;
 /// Anciennes adresses d'une langue d'un article.
 pub const ARTICLE_OLD_PATHS_MAX: usize = 10;
+/// Captures d'écran d'une réponse type (P1-T21f6) : il reste toujours de la place pour un fichier de l'agent
+/// (`REPLY_FILES_MAX`). Leur poids total tient dans un email (`REPLY_FILES_TOTAL_MAX_BYTES`).
+pub const RESPONSE_IMAGES_MAX: usize = 3;
 /// Fichier des réponses types à reprendre (P4-T3c) : `RESPONSE_LIST_MAX` réponses de 30 Kio en moyenne.
 pub const RESPONSE_IMPORT_MAX_BYTES: usize = 16 * MIB;
 /// Versions publiées d'un article : une par semaine pendant près de 20 ans.

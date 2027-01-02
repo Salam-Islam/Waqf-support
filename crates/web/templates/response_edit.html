@@ -1,6 +1,9 @@
 {% extends "response_shell.html" %}
 {% import "rich.html" as rich %}
 {% block title %}{{ title }} · {{ tr.msg("rail-responses") }} · {% endblock %}
+{% block head %}{{ super() }}{% if can_edit %}
+<script src="/static/{{ assets::IMAGE_SCRIPT.name }}" integrity="{{ assets::IMAGE_SCRIPT.integrity }}" defer></script>{% endif %}
+{% endblock %}
 {% block screen_class %} ouverte{% endblock %}
 {% block main %}
 <header class="conv-header">
@@ -151,6 +154,32 @@
 </details>
 {%- endif %}
 {%- if b.passages.is_empty() %}
+</div>
+{%- endif %}
+{%- if !images.is_empty() || can_edit %}
+<div class="captures" role="group" aria-labelledby="captures-titre">
+<h3 id="captures-titre">{{ tr.msg("responses-images") }}</h3>
+<p class="hint" id="aide-captures">{{ tr.msg("responses-images-help") }}</p>
+{%- if !images.is_empty() %}
+<ul class="pj">
+{%- for i in images %}
+<li><a href="/responses/{{ id }}/images/{{ i.id.as_uuid() }}" target="_blank" rel="noopener"><img src="/responses/{{ id }}/images/{{ i.id.as_uuid() }}" alt=""><bdi>{{ i.name }}</bdi></a>
+{%- if can_edit %}
+<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML"><input type="hidden" name="action" value="image-remove"><input type="hidden" name="image" value="{{ i.id.as_uuid() }}"><button class="button-link" aria-label="{{ tr.msg("reply-file-remove") }} {{ i.name }}">{{ tr.msg("reply-file-remove") }}</button></form>
+{%- endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if can_edit && images.len() < limits::RESPONSE_IMAGES_MAX %}
+<form id="capture-envoi" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML" data-vers="/responses/{{ id }}/images" data-max="{{ limits::ARTICLE_IMAGE_MAX_BYTES }}">
+<input type="hidden" name="action" value="image">
+<input type="hidden" name="image" data-copie>
+<input type="hidden" name="name" data-nom>
+<p class="fichier"><label><span class="button button-neutral">{{ tr.msg("responses-images-add") }}</span>
+<input type="file" data-image accept="image/png,image/jpeg,image/webp,image/gif" aria-describedby="aide-captures capture-etat"></label></p>
+<p id="capture-etat" role="status" data-envoi='{{ tr.msg("org-logo-sending") }}' data-lourd='{{ tr.msg("responses-image-heavy") }}' data-converti='{{ tr.msg("responses-image-copy-heavy") }}' data-attente='{{ tr.msg("responses-image-wait") }}' data-many='{{ tr.msg("responses-images-many") }}' data-archived='{{ tr.msg("responses-error-archived") }}' data-format='{{ tr.msg("org-logo-format") }}' data-illisible='{{ tr.msg("org-logo-unreadable") }}' data-plein='{{ tr.msg("org-logo-full") }}' data-lent='{{ tr.msg("org-logo-slow") }}' data-session='{{ tr.msg("error-session") }}' data-perime='{{ tr.msg("error-stale") }}' data-occupe='{{ tr.msg("org-logo-busy") }}' data-echec='{{ tr.msg("org-logo-failed") }}'></p>
+</form>
+{%- endif %}
 </div>
 {%- endif %}
 {%- if can_edit %}

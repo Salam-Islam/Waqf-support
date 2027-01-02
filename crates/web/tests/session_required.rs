@@ -317,7 +317,7 @@ const VIEWER: [&str; 21] = [
 ];
 
 /// Ouvertes à partir de l'agent.
-const AGENT: [&str; 60] = [
+const AGENT: [&str; 63] = [
     "GET /arrivals",
     "GET /bot/figures/csv",
     "GET /bot/flows",
@@ -337,6 +337,7 @@ const AGENT: [&str; 60] = [
     "GET /responses",
     "GET /responses/new",
     "GET /responses/{id}",
+    "GET /responses/{id}/images/{image}",
     "GET /tags/propose",
     "POST /bot/lists/entries/{id}/{gesture}",
     "POST /bot/lists/export",
@@ -357,6 +358,7 @@ const AGENT: [&str; 60] = [
     "POST /c/{number}/product",
     "POST /c/{number}/reply",
     "POST /c/{number}/resend",
+    "POST /c/{number}/responses/{id}/images/{image}",
     "POST /c/{number}/responses/{id}/inserted",
     "POST /c/{number}/status",
     "POST /c/{number}/summary",
@@ -371,6 +373,7 @@ const AGENT: [&str; 60] = [
     "POST /preferences/notices",
     "POST /preferences/schedule",
     "POST /responses",
+    "POST /responses/{id}/images/new",
     "POST /responses/{id}/manage",
     "POST /responses/{id}/origin",
     "POST /responses/{id}/passage",
@@ -381,7 +384,7 @@ const AGENT: [&str; 60] = [
 ];
 
 /// Ouvertes à partir de l'administrateur.
-const ADMIN: [&str; 118] = [
+const ADMIN: [&str; 119] = [
     "GET /admin",
     "GET /admin/ai",
     "GET /admin/ai/sandbox",
@@ -419,6 +422,7 @@ const ADMIN: [&str; 118] = [
     "GET /kb/bulletins",
     "GET /kb/bulletins/{id}",
     "GET /kb/collections",
+    "GET /kb/images/{id}",
     "GET /kb/new",
     "GET /kb/{id}",
     "GET /kb/{id}/history",
@@ -536,7 +540,7 @@ const OWNER: [&str; 28] = [
 
 /// Refusées ici à tous, faute de service allumé, d'objet ou de corps que ce test ne fabrique pas : il ne prouve rien de leur
 /// droit, que leurs propres tests vérifient. À raccourcir, jamais à allonger pour faire passer une route.
-const UNSEEN: [&str; 29] = [
+const UNSEEN: [&str; 28] = [
     "GET /admin/ai/service/confirm",
     "GET /admin/organisation/logo/{id}",
     "GET /bot/choices",
@@ -553,7 +557,6 @@ const UNSEEN: [&str; 29] = [
     "GET /c/{number}/preview",
     "GET /c/{number}/previous",
     "GET /kb/bulletins/{id}/reply",
-    "GET /kb/images/{id}",
     "GET /kb/{id}/history/{number}",
     "GET /kb/{id}/translate",
     "POST /admin/ai/service/confirm",
@@ -569,6 +572,7 @@ const UNSEEN: [&str; 29] = [
 ];
 
 /// Un objet de chaque sorte, sous le même identifiant [`THING`] : une adresse répond alors autrement que « inconnu » à qui a le droit.
+/// L'image n'est pas un vrai PNG : qui a le droit de la lire reçoit une erreur interne, sans attendre la fin d'un corps.
 const THINGS: &str = "
 INSERT INTO tags (id, slug, label, color) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'son', '{\"fr\":\"Son\",\"ar\":\"صوت\",\"en\":\"Sound\"}', '#2e7d32');
 INSERT INTO catalogue_items (id, kind, slug, label_fr, label_ar, label_en, position) VALUES ('0190a8f0-0000-7000-8000-000000000900', 'product', 'ecran', 'Écran', 'شاشة', 'Screen', 1);
@@ -579,6 +583,10 @@ INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at, sour
   VALUES ('0190a8f0-0000-7000-8000-000000000900', 'Accès', 'public', '0190a8f0-0000-7000-8000-0000000000a1', now(), now(), 'fr');
 INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
   VALUES ('0190a8f0-0000-7000-8000-000000000900', 'fr', 1, 'Bonjour', '0190a8f0-0000-7000-8000-0000000000a1', now());
+INSERT INTO article_images (id, state, png, width, height, author_id, created_at, settled_at)
+  VALUES ('0190a8f0-0000-7000-8000-000000000900', 'ready', 'x', 1, 1, '0190a8f0-0000-7000-8000-0000000000a1', now(), now());
+INSERT INTO response_images (response_id, image_id, filename)
+  VALUES ('0190a8f0-0000-7000-8000-000000000900', '0190a8f0-0000-7000-8000-000000000900', 'écran.png');
 INSERT INTO tag_proposals (id, proposed_by, label_fr, label_ar, label_en, created_at)
   VALUES ('0190a8f0-0000-7000-8000-000000000900', '0190a8f0-0000-7000-8000-0000000000a1', 'Neuf', 'جديد', 'New', now());
 INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)

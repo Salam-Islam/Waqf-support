@@ -1078,6 +1078,9 @@ main > .warnings { margin-block: 0.75rem; }
 .ecarts dt { margin-block-start: var(--u3); color: var(--encre-3); font-size: var(--t-13); }
 .ecarts dd { margin: 0; max-inline-size: var(--texte); }
 .ecarts :is(ins, del) { display: block; padding-inline: var(--u2); white-space: pre-line; }
+.captures { margin-block-start: var(--u5); }
+.captures h3 { margin: 0; font-size: var(--t-14); font-weight: var(--gras-nom); }
+.captures .pj { margin-block: var(--u3); }
 /* Un repli a partout la même allure que `.plus` (P1-T30) : une ligne nommée, un chevron à la fin, un trait, pas de cadre. */
 .repli { margin-block-start: var(--u3); border-block: 1px solid var(--trait-doux); }
 .repli + .repli { margin-block-start: -1px; }

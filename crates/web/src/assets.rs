@@ -37,7 +37,7 @@ pub(crate) const SCRIPTS: [Asset; 11] = [
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-IW5zHIBDGQSzvWU5MNUn7uTD1tH64Qe5adzTMTVG+v1WLsQOSn6WnQbId3TcbJw0",
+        integrity: "sha384-C0/zSU+avH1OKqmDNPl1FYRVlowiVDbZoEHLvxugr3SAg8yIJV38qZpWEWMpKmyH",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     // « Parler » (P1-T25d) : n'agit que si la page en porte le bouton.
@@ -48,7 +48,7 @@ pub(crate) const SCRIPTS: [Asset; 11] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-CxQh0t8GpuzIyJrwDJgRjWkLOu6W0luxoXnlUDv04TOoY9YvRAmAXgqKktL5ERaj",
+        integrity: "sha384-X9bhBG+w5ebmrgqVzPeEd+5YD81hbtJeA0O6MsLrKN5Od6iU8pHqwCigCyU9jLwq",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -155,11 +155,11 @@ pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
-/// Envoi du logo (P2-T35b), seul sur « Organisation ».
-pub(crate) const LOGO_SCRIPT: Asset = Asset {
-    name: "waqf-logo.js",
-    integrity: "sha384-nTRhtBQh7B5DSCd/OFd09iJiKANli28aMjchPICu3cxHiAdKFGutLPX54fsB/DE+",
-    body: include_bytes!("../static/waqf-logo.js"),
+/// Envoi du logo (P2-T35b) ou d'une capture de réponse type (P1-T21f6), seul sur leurs pages.
+pub(crate) const IMAGE_SCRIPT: Asset = Asset {
+    name: "waqf-image.js",
+    integrity: "sha384-TXDHTx0f4BetKMHrhDfHjwuUTjhEZ7O+01n/amGOyCY4t5eGkRMVXmRurBC7GaVY",
+    body: include_bytes!("../static/waqf-image.js"),
 };
 
 /// Petites aides des pages de réglages (P1-T27e) : des heures dites en jours, nom du fichier choisi, repli ouvert par un lien direct.
@@ -187,7 +187,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-atbnRmQUWtmdZ5jSQs6M5h6DyKWPzXLB46hR4vkIr9+8gqLotz3FTzGWcIrf65GN",
+    integrity: "sha384-RgeVWrBtIIexDigfBQKK/efoFHz0COYvcp9OI4kSnTJYMQEi37i+rE5FgKdZxSoy",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -347,7 +347,7 @@ fn file_of(file: &str) -> Response {
             &MENU_SCRIPT,
             &COLLEAGUES_SCRIPT,
             &HOME_SCRIPT,
-            &LOGO_SCRIPT,
+            &IMAGE_SCRIPT,
             &SETTINGS_SCRIPT,
             &RESPONSES_SCRIPT,
             &SITE_SCRIPT,

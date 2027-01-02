@@ -1,5 +1,5 @@
 //! Gestes de gestion d'une réponse (P1-T12c3, BOT §5), depuis sa page : archiver ou restaurer, marquer vérifiée (qui
-//! peut la modifier), transférer le responsable, changer la portée et les marques « procédure officielle » et
+//! peut la modifier), joindre ou retirer une capture, transférer le responsable, changer la portée et les marques « procédure officielle » et
 //! « après action » (rédacteur).
 //! Le stockage contrôle chaque droit sous le verrou de la réponse ; un refus remontre la page avec son message.
 
@@ -9,7 +9,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::response::ResponseScope;
 use domain::response_actions::MacroActions;
-use domain::{AgentId, ResponseId, limits};
+use domain::{AgentId, ArticleImageId, ResponseId, limits};
+use store::response_images::{self, ImagesError};
 use store::responses::{self, ResponseState, ResponsesError};
 
 use crate::AppState;
@@ -25,6 +26,9 @@ enum Action {
     Scope(ResponseScope, bool, Option<bool>),
     /// Actions de la macro (P1-T12e) ; `None` : une valeur hors de la liste fermée.
     Actions(Option<MacroActions>),
+    /// Attacher une capture prête (P1-T21f6), avec le nom de son fichier ; en retirer une.
+    Attach(ArticleImageId, String),
+    Detach(ArticleImageId),
 }
 
 /// Actions d'une macro lues dans le formulaire : étiquettes cochées, assignation et statut (vide = aucune action).
@@ -47,6 +51,8 @@ fn action(form: &[u8]) -> Option<Action> {
         "verify" => Some(Action::Verify),
         "owner" => AgentId::parse(&field(form, "owner")).ok().map(Action::Owner),
         "actions" => Some(Action::Actions(macro_actions(form))),
+        "image" => ArticleImageId::parse(&field(form, "image")).ok().map(|id| Action::Attach(id, field(form, "name"))),
+        "image-remove" => ArticleImageId::parse(&field(form, "image")).ok().map(Action::Detach),
         "scope" => {
             let official = field(form, "official") == "on";
             // Changée seulement si la case a bougé : une page ouverte avant la marque d'un collègue ne la retire pas.
@@ -86,11 +92,24 @@ pub(crate) async fn manage(
             (Action::Owner(_) | Action::Scope(..), None) => Err(ResponsesError::Denied),
             (Action::Actions(Some(actions)), _) => responses::set_actions(&mut conn, editor, id, &actions).await,
             (Action::Actions(None), _) => Err(ResponsesError::UnknownTag),
+            (Action::Attach(image, name), _) => {
+                return response_images::attach(&mut conn, editor, id, image, &name).await;
+            }
+            (Action::Detach(image), _) => response_images::detach(&mut conn, editor, id, image).await,
         }
+        .map_err(ImagesError::from)
     };
     let refuse =
         |status, key| response_edit::refuse(&state, &headers, &rights, id, status, Shown::Managed(key, setting));
-    match done.await {
+    let done = match done.await {
+        Err(ImagesError::Response(error)) => Err(error),
+        Err(ImagesError::TooMany) => return refuse(StatusCode::CONFLICT, "responses-images-many").await,
+        Err(ImagesError::TooHeavy) => return refuse(StatusCode::CONFLICT, "responses-images-heavy").await,
+        Err(ImagesError::NotReady) => return refuse(StatusCode::CONFLICT, "org-logo-failed").await,
+        Err(error @ ImagesError::Library(_)) => return internal(&error),
+        Ok(()) => Ok(()),
+    };
+    match done {
         Ok(()) if restores => in_service(&headers, id),
         Ok(()) => reopened(&headers, id, None),
         Err(ResponsesError::Denied) if kb_only => refuse(StatusCode::FORBIDDEN, "responses-error-manage-denied").await,

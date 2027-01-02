@@ -79,7 +79,7 @@ pub(crate) struct Help {
     /// Images en cours d'envoi au public.
     sending: Sending,
     /// Images de brouillon en cours d'envoi à l'équipe.
-    drafts: Arc<Semaphore>,
+    pub(crate) drafts: Arc<Semaphore>,
 }
 
 impl Help {

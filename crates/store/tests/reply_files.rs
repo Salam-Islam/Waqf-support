@@ -355,6 +355,27 @@ async fn ac_p1_t7_reply_files_bounded_under_concurrency() -> R {
     Ok(())
 }
 
+/// P1-T21f6 : `add_once` ne joint pas deux fois le même contenu à la même réponse ; `add` le fait, et un autre agent le peut.
+#[tokio::test]
+async fn ac_p1_t21_same_content_joined_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (aisha, bilal) = (agent(&pool, AISHA).await?, agent(&pool, BILAL).await?);
+    let c = conversation(&pool).await?;
+    let name = FileName::clean(Some("x.png"), FileKind::Png);
+    let once = async |cap: &CanReply, byte| {
+        let file = NewFile { sha: sha(byte), name: &name, kind: FileKind::Png, size: 1 };
+        let at = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
+        reply_files::add_once(&pool, cap, c, file, at, async || Ok::<(), RepoError>(())).await
+    };
+    id_of(once(&aisha, 1).await?)?;
+    assert_eq!(once(&aisha, 1).await?, Added::Already);
+    id_of(once(&aisha, 2).await?)?;
+    id_of(once(&bilal, 1).await?)?;
+    add_at(&pool, &aisha, c, 1, NOW).await?;
+    assert_eq!(listed(&pool, &aisha, c).await?.len(), 3, "choisi deux fois par l'agent, joint deux fois");
+    Ok(())
+}
+
 /// Ajoute un fichier à l'instant `at` (microsecondes), sans rien ranger.
 async fn add_at(pool: &PgPool, cap: &CanReply, c: ConversationId, byte: u8, at: i64) -> R<String> {
     let name = FileName::clean(Some("x.png"), FileKind::Png);
