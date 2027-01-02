@@ -5,9 +5,11 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget
 use domain::authz::CanEditContact;
 use domain::contact_card::{CardEdit, ContactNotes, Field, MosqueRef};
 use domain::display_name::DisplayName;
-use domain::{ContactId, ConversationNumber, Locale, limits};
+use domain::rights::Right;
+use domain::{ContactId, ConversationNumber, Locale, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
+use crate::agents::still_allowed;
 use crate::audit;
 use crate::conversation::RepoError;
 
@@ -20,6 +22,9 @@ pub enum CardError {
     Stale,
     #[error("fiche occupée")]
     Busy,
+    /// Compte désactivé ou droit de traiter les demandes retiré depuis l'ouverture de la page.
+    #[error("droit perdu")]
+    Denied,
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
@@ -94,9 +99,14 @@ pub async fn edit(
     number: ConversationNumber,
     seen: (ContactId, &str),
     edit: &CardEdit,
+    at: Timestamp,
 ) -> Result<bool, CardError> {
     let mut tx = conn.begin().await?;
-    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
+    still_allowed(&mut tx, cap.agent(), Right::HandleConversations, at).await.map_err(|error| match error {
+        RepoError::Denied => CardError::Denied,
+        error if error.is_contention() => CardError::Busy,
+        error => error.into(),
+    })?;
     // Une fusion, un effacement ou un autre agent tient la fiche : relue ensuite, elle dit ce qu'il a laissé.
     let id = seen.0.to_string();
     sqlx::query("SELECT 1 FROM contacts WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;

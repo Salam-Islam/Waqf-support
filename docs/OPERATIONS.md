@@ -6,7 +6,7 @@
 |---|---|---|---|
 | dev | VPS de développement ou VM locale | Synthétiques | Dovecot (IMAP de test, `just mail-up`) |
 | staging | VPS (peut être le même que dev au début) | Synthétiques + boîte de test du propriétaire | Boîte de test |
-| production | VPS dédié (ex. OVHcloud VPS-2 : 4 vCores, 8 Go, 75 Go NVMe) | Réelles | Boîte support de l'association |
+| production | Machine réservée à l'outil, chez l'hébergeur de l'organisation ; taille : `MISE_EN_PRODUCTION.md` §1 | Réelles | Boîte support de l'association |
 
 ## 2. Déploiement (Docker Compose)
 
@@ -15,14 +15,12 @@
 Un fichier lu avec `<` se donne par son chemin complet.
 Un mot de passe de la base se lit avec `sudo cat /srv/waqf/secrets/<nom>`.
 
-**État (29 déc. 2026).** La pile, une par organisation, est dessinée dans `SCHEMAS.md` §2 ; première installation : `INSTALLER.md`. Une seule pile existe, la même pour le staging et pour chaque organisation : `deploy/stack/compose.yaml` (services `caddy`, `app`, `render`, `postgres`, plus `migrate` et `bootstrap` lancés à la demande). Le fichier de production décrit ci-dessous est **prévu** : `deploy/compose.yaml` n'existe pas encore, et ni `pgbackrest`, ni `restic` ne tournent nulle part ; `clamd` est une option de la pile (« Installer l'antivirus » ci-dessous) (la sauvegarde actuelle du staging est décrite en §3).
-
-`deploy/compose.yaml` (production, prévu) contiendra :
-- `caddy` : TLS automatique, en-têtes de sécurité (SECURITY §5), limites de débit, compression, logs sans IP en clair.
-- `app` : image signée, référencée **par digest**, utilisateur non-root, `read_only`, `cap_drop: [ALL]`, mémoire limitée à 1 Go.
-- `postgres` : `postgres:18` épinglé par digest, volume dédié, `shared_buffers=1GB`, `wal_level=replica`, archivage WAL via pgBackRest.
-- `clamd` : mémoire limitée à 2 Go, mises à jour des signatures par `freshclam`.
-- `pgbackrest` (tâche planifiée). La copie hors fournisseur, elle, existe : `offsite.sh` (§3).
+**Une seule pile, la même partout** : essai, production, chaque organisation. C'est `deploy/stack/compose.yaml` (services `caddy`, `app`, `render`, `postgres`, plus
+`migrate`, `bootstrap` et `read-only-role` lancés à la demande), dessinée dans `SCHEMAS.md` §2 ; il n'y a pas de fichier de production à part. Première installation : `INSTALLER.md`.
+Mise en production, dans l'ordre, avec la preuve de chaque étape et la taille de la machine : `MISE_EN_PRODUCTION.md`.
+- Images tierces et image signée de l'application désignées **par digest** ; conteneurs en lecture seule, sans capacité sauf l'écoute de `caddy` sur 80 et 443, mémoire plafonnée.
+- Options, chacune dans son fichier et éteinte au départ : antivirus, empreinte d'audit, relais d'IA, fournisseur d'envoi séparé. `deploy.sh` et `waqf-compose` les ajoutent d'après la configuration.
+- Pas dans la pile : pgBackRest (P2-T7d, à décider). Les sauvegardes qui existent sont en §3.
 
 Procédure (automatisée par la CI, approuvée à la main pour la production) :
 ```
@@ -297,7 +295,7 @@ La pile (`deploy/stack/compose.yaml`, P0-T9b2) :
   5. Éteindre : retirer la ligne `audit_anchor_to` et livrer à nouveau (`deploy.sh` retire l'option et recrée `app`).
   6. Tant que l'adresse est réglée, toute commande compose tapée à la main sur cette pile (rotation d'une clé, redémarrage) doit porter les deux fichiers : `./waqf-compose` les ajoute de lui-même (P2-T22e). Relancer `first-deploy.sh` réécrit `config.local.toml` : l'adresse serait à régler de nouveau.
 
-- **Installer l'antivirus** (`clamd_socket`, P1-T7c2) : facultatif. Sans lui, les pièces jointes reçues gardent leur aperçu, mais l'original reste fermé. Compter 1 Gio de mémoire de plus (2 au maximum) et 1 Gio de disque : à éviter sur une machine de moins de 6 Gio, ou en même temps qu'un modèle d'IA local.
+- **Installer l'antivirus** (`clamd_socket`, P1-T7c2) : facultatif. Sans lui, les pièces jointes reçues gardent leur aperçu, mais l'original reste fermé. Compter 1 Gio de mémoire de plus (2 au maximum) et 1 Gio de disque : à éviter sur une machine de moins de 6 Gio, ou de moins de 16 Go avec un modèle d'IA local (`MISE_EN_PRODUCTION.md` §1).
   1. Livrer d'abord une version qui connaît ce réglage (`release.sh`, comme d'habitude), **sans** ajouter la ligne : une version plus ancienne refuse de démarrer avec elle, et le retour arrière y reviendrait.
   2. Depuis la même archive, en root : `bash setup-server.sh` (il pose la nouvelle version du filtre de sortie, qui connaît le pont `waqf-av` et le lance ; `deploy.sh` refuse l'antivirus tant que ce n'est pas fait). Contrôle : `sudo iptables -S WAQF-AV` (la dernière règle est `DROP`).
   3. Ajouter `clamd_socket = "/run/waqf-clamd/clamd.sock"` en tête de `config.local.toml`, avant toute ligne `[table]`, puis livrer à nouveau avec le digest en service. L'antivirus démarre après le succès ; s'il ne démarre pas, la livraison reste faite et le message le dit.
@@ -621,7 +619,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   service.
 - **Exercice complet sur une machine jetable (cible, pas encore joué)** : à faire avant la production, puis chaque mois, avec les mêmes vérifications
   (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
-- Objectifs : RPO 15 min, RTO 4 h.
+- Objectifs : RPO 15 min, RTO 4 h. **Le premier n'est pas tenu aujourd'hui** : avec une sauvegarde par nuit, une panne du disque peut perdre jusqu'à un jour (P2-T7d). Le second n'a pas été mesuré.
 
 ### Restaurer (P2-T54b)
 

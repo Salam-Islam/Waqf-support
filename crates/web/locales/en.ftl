@@ -323,6 +323,7 @@ reply-cancel-done = Sending cancelled: the text is back in the field.
 live-new-message = New message in this request.
 note-empty = The note is empty.
 note-too-long = The note is too long (5,000 characters at most).
+note-busy = Note not saved: something else is being changed right now. Try again in a moment.
 shortcut-note = Write an internal note
 palette-note = Write an internal note
 palette-assign = Assign

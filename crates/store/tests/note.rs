@@ -375,3 +375,43 @@ async fn ac_p2_t12_muted_mention_and_assignment_not_queued() -> TestResult {
     assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
     Ok(())
 }
+
+/// Le droit de traiter les demandes est relu dans la transaction (AC-RBAC-6-4) : un retrait en cours est attendu, puis vu.
+#[tokio::test]
+async fn ac_p2_t39_note_rechecks_the_right() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, app) = (fixture(&pool).await?, app_pool(&pool).await?);
+    for lose in ["UPDATE agents SET disabled_at = now()", "UPDATE agents SET disabled_at = NULL, role = 'viewer'"] {
+        sqlx::query(lose).execute(&pool).await?;
+        let refused = add(&app, id, "Note", NOW).await;
+        assert!(matches!(refused, Err(RepoError::Denied)), "{lose} : {refused:?}");
+    }
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let mut removal = pool.begin().await?;
+    sqlx::query("UPDATE agents SET disabled_at = now()").execute(&mut *removal).await?;
+    let (refused, committed) = tokio::join!(add(&app, id, "Note", NOW), release(&pool, removal));
+    committed?;
+    assert!(matches!(refused, Err(RepoError::Denied)), "{refused:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events").await?, 0);
+    sqlx::query("UPDATE agents SET disabled_at = NULL").execute(&pool).await?;
+    // Tableau des droits tenu par un changement : une gêne passagère, pas une donnée abîmée ; une panne garde son code.
+    let mut held = pool.begin().await?;
+    sqlx::query("UPDATE role_rights SET version = version + 1").execute(&mut *held).await?;
+    let refused = add(&app, id, "Note", NOW).await;
+    assert!(refused.as_ref().is_err_and(RepoError::is_contention), "{refused:?}");
+    held.rollback().await?;
+    sqlx::query("ALTER TABLE agent_grants RENAME TO agent_grants_x").execute(&pool).await?;
+    let refused = add(&app, id, "Note", NOW).await;
+    assert!(matches!(&refused, Err(RepoError::Database { sqlstate: Some(code) }) if code == "42P01"), "{refused:?}");
+    sqlx::query("ALTER TABLE agent_grants_x RENAME TO agent_grants").execute(&pool).await?;
+    sqlx::query("UPDATE role_rights SET agent_rights = '{}'").execute(&pool).await?;
+    add(&app, id, "Note", NOW).await?;
+    Ok(())
+}
+
+/// Valide `removal` quand le geste l'attend, et pas avant : la base montre l'attente.
+async fn release(pool: &PgPool, removal: sqlx::Transaction<'static, sqlx::Postgres>) -> TestResult {
+    testkit::db::wait_for_locks(pool, 1).await?;
+    Ok(removal.commit().await?)
+}

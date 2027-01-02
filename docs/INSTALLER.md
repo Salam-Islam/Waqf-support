@@ -12,7 +12,7 @@ Guide court pour une première installation. Il suffit de savoir ouvrir une conn
 
 | Quoi | Détail |
 |---|---|
-| Une machine réservée à l'outil | Debian 13, Ubuntu 24.04 ou Ubuntu 26.04, processeur x86-64, 4 Go de mémoire (8 conseillés), 15 Go libres au moins. Un petit serveur loué (VPS) ou une machine virtuelle dans un cloud suffit. Vous avez déjà un cluster Kubernetes : [`KUBERNETES.md`](KUBERNETES.md). |
+| Une machine réservée à l'outil | Debian 13, Ubuntu 24.04 ou Ubuntu 26.04, processeur x86-64, 4 Go de mémoire (8 conseillés, davantage avec une IA locale : [tailles](MISE_EN_PRODUCTION.md#quelle-taille-de-machine)), 15 Go libres au moins. Un petit serveur loué (VPS) ou une machine virtuelle dans un cloud suffit. Vous avez déjà un cluster Kubernetes : [`KUBERNETES.md`](KUBERNETES.md). |
 | Un compte personnel sur cette machine | avec `sudo` et une **clé SSH**. Pas `root` : le script va lui fermer la porte, ainsi qu'aux mots de passe. |
 | Un nom de domaine | par exemple `support.mon-association.org`, dont l'enregistrement DNS mène à la machine. |
 | Une boîte mail | avec IMAP (port 993) et SMTP (port 465 ou 587), de préférence un mot de passe d'application. |
@@ -235,6 +235,7 @@ Relancer `install.sh` est sans danger : il reprend une installation interrompue 
 
 ## Ensuite
 
+- **Avant de recevoir de vrais messages** : la liste à suivre dans l'ordre, avec qui fait quoi et la preuve à garder, est dans [`MISE_EN_PRODUCTION.md`](MISE_EN_PRODUCTION.md).
 - **Le chemin d'une version**, du code au serveur, est dessiné dans [`SCHEMAS.md`](SCHEMAS.md) §11.
 - **Sauvegardes** : une par nuit, sur la même machine : si elle est perdue, elles le sont aussi. `sudo waqf offsite` les copie chaque nuit,
   chiffrées, dans votre propre stockage ([`OPERATIONS.md`](OPERATIONS.md) §3, « Mise en route »).

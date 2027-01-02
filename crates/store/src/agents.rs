@@ -2,12 +2,13 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{AccountState, CanAssign};
-use domain::rights::{Extra, Grant};
+use domain::rights::{Extra, Grant, Right};
 use domain::role::Role;
 use domain::routing::Availability;
 use domain::{AgentId, DisplayName, Timestamp};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
+use crate::articles::{self, ArticlesError};
 use crate::audit;
 use crate::conversation::RepoError;
 use crate::invitations::{AcceptedInvitation, InvitationError, role_entry};
@@ -218,6 +219,22 @@ pub async fn grants(conn: &mut PgConnection, agent: AgentId) -> Result<Vec<Grant
     .fetch_all(conn)
     .await?;
     rows.into_iter().map(|(name, end)| stored_grant(&name, end).ok_or(RepoError::Corrupt)).collect()
+}
+
+/// Ce compte est encore actif et a encore ce droit, relus et tenus jusqu'au COMMIT (`articles::still_allowed`) : un retrait
+/// en cours est attendu puis vu, un retrait qui arrive attend ce geste. `Denied` sinon.
+pub(crate) async fn still_allowed(
+    tx: &mut PgConnection,
+    agent: AgentId,
+    right: Right,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    articles::still_allowed(tx, agent, right, now).await.map_err(|error| match error {
+        ArticlesError::Denied => RepoError::Denied,
+        ArticlesError::Busy => RepoError::Database { sqlstate: Some("55P03".to_owned()) },
+        ArticlesError::Database { code } => RepoError::Database { sqlstate: code },
+        _ => RepoError::Corrupt,
+    })
 }
 
 /// Un droit en plus lu en base (nom, fin en microsecondes), ou `None` s'il est illisible.

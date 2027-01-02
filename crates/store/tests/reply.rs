@@ -1899,7 +1899,7 @@ async fn ac_p4_t4_group_reply_checked_under_lock() -> TestResult {
         Ok(())
     };
 
-    refused(&cap, ours, "droit de répondre en groupe perdu").await?;
+    refused(&cap, ours, "droit perdu").await?;
     sqlx::query("WITH chief AS (INSERT INTO agents (email, display_name, role) VALUES ('chief@example.org', 'C', 'owner') RETURNING id)
          INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
          SELECT $1::uuid, 'bulk_reply', id, now() FROM chief",)

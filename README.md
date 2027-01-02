@@ -129,7 +129,7 @@ un accès se demande au responsable du projet.
 
 ![Déploiement sur une machine virtuelle : pare-feu de l'hébergeur, pare-feu de la machine, quatre conteneurs, disque de la machine, boîte mail et registre d'images à l'extérieur](docs/schemas/deploiement-vm.svg)
 
-- **Installer** : [`docs/INSTALLER.md`](docs/INSTALLER.md), guide pas à pas, cas d'AWS compris. Exploiter ensuite : [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+- **Installer** : [`docs/INSTALLER.md`](docs/INSTALLER.md), guide pas à pas, cas d'AWS compris. Avant de recevoir de vrais messages : [`docs/MISE_EN_PRODUCTION.md`](docs/MISE_EN_PRODUCTION.md). Exploiter ensuite : [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 - **Poser le formulaire sur un site** : [`docs/INTEGRATION.md`](docs/INTEGRATION.md).
 - **Développer** : il faut Rust stable, Docker et [`just`](https://github.com/casey/just).
 
