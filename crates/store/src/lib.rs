@@ -12,6 +12,7 @@ pub mod ai_texts;
 pub mod ai_topics;
 pub mod anonymise;
 pub mod antivirus;
+pub mod arrivals;
 pub mod article_feedback;
 pub mod article_images;
 pub mod article_shelf;
