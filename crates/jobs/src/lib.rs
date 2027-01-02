@@ -4,6 +4,7 @@ pub mod access_purge;
 pub mod ack;
 pub mod ai_drafts;
 pub mod ai_orders;
+mod ai_tags;
 mod ai_texts;
 pub mod ai_voice;
 pub mod anonymise;

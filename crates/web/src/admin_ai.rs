@@ -326,6 +326,10 @@ async fn notes(state: &AppState, old: AiDrafts, new: AiDrafts) -> Result<Vec<&'s
     // Le service change ce que lit chacun, comme allumer ou éteindre.
     let moved = old.outside() != new.outside();
     let mut notes = Vec::new();
+    // La seule fonction qui lit sans qu'un agent le demande.
+    if state.ai.is_some() && new.runs(AiUse::Tags) && !old.runs(AiUse::Tags) {
+        notes.push("ai-note-tags");
+    }
     if new.outside() && (moved || !old.on() && new.on()) {
         notes.push("ai-note-outside");
     }
@@ -435,6 +439,7 @@ pub(crate) async fn confirm(
             ("setting-ai_use_summary", AiUse::Summary),
             ("setting-ai_use_orders", AiUse::Orders),
             ("setting-ai_use_voice", AiUse::Voice),
+            ("setting-ai_use_tags", AiUse::Tags),
         ];
         let uses = uses.map(|(label, of)| (label, model(old, of), model(new, of)));
         let effects = [

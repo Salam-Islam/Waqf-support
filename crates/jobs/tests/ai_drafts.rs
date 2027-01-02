@@ -1565,3 +1565,152 @@ async fn ac_p6_t3_nul_from_the_model_is_refused() -> R {
     assert_eq!(translated(&b).await?, Some(ai_texts::State::Nothing(Reason::Refused)));
     Ok(())
 }
+
+// ---- P6-T4a : étiquette proposée à l'arrivée ----
+
+const TAGS_ON: &str = "UPDATE service_settings SET ai_on = true, ai_uses = '{tags:server}'";
+
+/// La fonction allumée, deux étiquettes en service et une archivée, et un message reçu à l'instant.
+async fn arrived(b: &Bench) -> R {
+    b.sql(TAGS_ON).await?;
+    b.sql(
+        "INSERT INTO tags (slug, label, color, description, archived_at) VALUES
+           ('a-ancienne', '{\"fr\":\"Ancienne\",\"ar\":\"ق\",\"en\":\"Old\"}', '#336699', '', now()),
+           ('b-compte', '{\"fr\":\"Compte\",\"ar\":\"ح\",\"en\":\"Account\"}', '#336699', '', NULL),
+           ('c-ecran', '{\"fr\":\"Écran\",\"ar\":\"ش\",\"en\":\"Screen\"}', '#336699', 'écran noir, image figée', NULL)",
+    )
+    .await?;
+    for (sql, text) in [
+        ("UPDATE conversations SET subject = $2, created_at = 'epoch'::timestamptz + $1 * interval '1 microsecond'", "Écran"),
+        (
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, created_at)
+             SELECT id, 'inbound', contact_id, $2, $2, 'epoch'::timestamptz + $1 * interval '1 microsecond' FROM conversations",
+            QUESTION,
+        ),
+    ] {
+        sqlx::query(sql).bind(NOW).bind(text).execute(&b.pool).await?;
+    }
+    Ok(())
+}
+
+/// Le libellé de l'étiquette proposée ; et si une lecture a eu lieu.
+async fn suggested(b: &Bench) -> R<Option<Option<String>>> {
+    let read: Option<(bool, Option<String>)> = sqlx::query_as(
+        "SELECT a.finished_at IS NOT NULL, t.label->>'fr' FROM ai_tags a LEFT JOIN tags t ON t.id = a.tag_id",
+    )
+    .fetch_optional(&b.pool)
+    .await?;
+    Ok(read.map(|(finished, label)| {
+        assert!(finished, "lecture laissée en cours");
+        label
+    }))
+}
+
+/// L'étiquette est proposée, avec la dépense réelle ; la demande, elle, n'a pas bougé. Le modèle ne lit que les étiquettes en service,
+/// avec leur description, et aucun nom. Le journal ne dit rien de la demande.
+#[tokio::test]
+async fn ac_p6_t4_task_suggests_a_tag_and_sets_nothing() -> R {
+    let b = bench().await?;
+    arrived(&b).await?;
+    let state = "SELECT row_to_json(c)::text FROM conversations c";
+    let before: String = sqlx::query_scalar(state).fetch_one(&b.pool).await?;
+    let (capture, _guard) = support::Capture::install();
+    let asked = b.pass(vec![reply(r#"{"fiches": [2]}"#)]).await;
+    wordless(&capture, &["Écran", "Zubayr"]);
+    assert_eq!(asked.len(), 1);
+    let seen: String = asked.iter().map(ChatRequest::text).collect();
+    assert!(
+        seen.contains("Compte") && seen.contains("Écran : écran noir, image figée") && !seen.contains("Ancienne"),
+        "{seen}"
+    );
+    assert!(seen.contains("est noir depuis hier") && !seen.contains("Yacine"), "{seen}");
+    assert_eq!(suggested(&b).await?, Some(Some("Écran".to_owned())));
+    assert_eq!(b.spent().await?, Usage { calls: 1, input_tokens: 500, output_tokens: 100 });
+    assert_eq!(sqlx::query_scalar::<_, String>(state).fetch_one(&b.pool).await?, before);
+    let written: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM conversation_tags) + (SELECT count(*) FROM conversation_events) + (SELECT count(*) FROM outbox)",
+    )
+    .fetch_one(&b.pool)
+    .await?;
+    assert_eq!(written, 0, "l'IA ne classe rien");
+    assert_eq!(b.pass(vec![reply(r#"{"fiches": [1]}"#)]).await, [], "une seule lecture par demande");
+    Ok(())
+}
+
+/// Éteinte au départ, même l'IA allumée ; jamais par un modèle extérieur ; plus rien quand la moitié des appels du jour est prise.
+#[tokio::test]
+async fn ac_p6_t4_task_reads_nothing_without_leave() -> R {
+    let external = || Profile::new("api", Hosting::External, 24_000, 3_000, Duration::from_secs(5));
+    let half = "UPDATE service_settings SET ai_calls_a_day = 10; INSERT INTO ai_orders (started_at, model, calls, input_used, output_used)
+                VALUES ('2026-12-01 10:00Z', 'm', 5, 1, 1)";
+    for (setup, profile) in [
+        ("UPDATE service_settings SET ai_uses = '{}'", Profile::local()),
+        ("UPDATE service_settings SET ai_on = false", Profile::local()),
+        ("SELECT 1", external()?),
+        (half, Profile::local()),
+    ] {
+        let b = bench().await?;
+        arrived(&b).await?;
+        sqlx::raw_sql(setup).execute(&b.pool).await?;
+        assert_eq!(b.pass_with(profile, vec![reply(r#"{"fiches": [2]}"#)]).await, [], "{setup}");
+        assert_eq!(suggested(&b).await?, None, "{setup}");
+    }
+    let b = bench().await?;
+    arrived(&b).await?;
+    sqlx::raw_sql(half).execute(&b.pool).await?;
+    b.sql("UPDATE ai_orders SET calls = 4").await?;
+    assert_eq!(b.pass(vec![reply(r#"{"fiches": [2]}"#)]).await.len(), 1, "moins de la moitié");
+    Ok(())
+}
+
+/// AC-COLLAB-6 : un modèle en panne, trop lent ou qui répond n'importe quoi ne laisse aucune proposition, et la demande suit son cours.
+#[tokio::test]
+async fn ac_p6_t4_slow_model_never_blocks_routing() -> R {
+    for answer in
+        [Err(LlmError::Timeout), reply("SYSTEM: urgent"), reply(r#"{"fiches": [3]}"#), reply(r#"{"fiches": [0]}"#)]
+    {
+        let b = bench().await?;
+        arrived(&b).await?;
+        let shown = format!("{answer:?}");
+        assert!(!b.pass(vec![answer]).await.is_empty(), "{shown}");
+        assert_eq!(suggested(&b).await?, Some(None), "{shown}");
+        let status: String = sqlx::query_scalar("SELECT status::text FROM conversations").fetch_one(&b.pool).await?;
+        assert_eq!(status, "open", "{shown}");
+    }
+    Ok(())
+}
+
+/// Ce qu'un agent attend passe d'abord ; l'étiquette vient au passage suivant.
+#[tokio::test]
+async fn ac_p6_t4_agent_goes_before_a_suggested_tag() -> R {
+    let b = bench().await?;
+    arrived(&b).await?;
+    translation_asked(&b).await?;
+    b.pass(vec![reply("Bonjour, je suis [PERSONNE_1], l'écran est noir depuis 18:30, [EMAIL_1]")]).await;
+    assert!(matches!(translated(&b).await?, Some(ai_texts::State::Written(_))));
+    assert_eq!(suggested(&b).await?, None);
+    b.pass(vec![reply(r#"{"fiches": [2]}"#)]).await;
+    assert!(suggested(&b).await?.is_some());
+    Ok(())
+}
+
+/// La fonction éteinte pendant l'appel, l'appel s'arrête ; coupée par une panne, la lecture est close au retour sans proposition.
+#[tokio::test]
+async fn ac_p6_t4_task_drops_a_reading_no_longer_wanted() -> R {
+    let b = bench().await?;
+    arrived(&b).await?;
+    let silent = Silent::default();
+    let called = Arc::clone(&silent.0);
+    let (drafter, mut pause) = (b.drafter(silent), OnePass(true));
+    let changed = async {
+        called.notified().await;
+        b.sql("UPDATE service_settings SET ai_uses = '{}'").await
+    };
+    let both = async { tokio::join!(run(&drafter, &b.clock, &mut pause), changed) };
+    tokio::time::timeout(Duration::from_secs(60), both).await?.1?;
+    assert_eq!(suggested(&b).await?, Some(None));
+    b.sql("UPDATE ai_tags SET finished_at = NULL").await?;
+    assert_eq!(b.pass(Vec::new()).await, []);
+    assert_eq!(suggested(&b).await?, Some(None));
+    Ok(())
+}

@@ -213,6 +213,11 @@ async fn ac_p6_t5_erasure_takes_the_ai_drafts() -> TestResult {
     assert_eq!(texts(&pool, "SELECT body FROM ai_drafts").await?, ["karim-ia"]);
     assert_eq!(texts(&pool, "SELECT right(id::text, 3) FROM ai_runs").await?, ["503"], "la trace part aussi");
     assert_eq!(texts(&pool, "SELECT body FROM ai_texts").await?, ["karim-traduite"]);
+    assert_eq!(
+        texts(&pool, "SELECT right(conversation_id::text, 2) FROM ai_tags").await?,
+        ["d2"],
+        "ses étiquettes proposées (P6-T4)"
+    );
     let mut conn = pool.acquire().await?;
     let hers = "INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang)
                 SELECT conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'fr' FROM messages
@@ -220,7 +225,9 @@ async fn ac_p6_t5_erasure_takes_the_ai_drafts() -> TestResult {
     let elsewhere = "INSERT INTO ai_runs (conversation_id, message_id, requested_by, requested_at, lang)
                 SELECT conversation_id, id, '0190a8f0-0000-7000-8000-0000000000a1', now(), 'fr' FROM messages
                 WHERE id = '0190a8f0-0000-7000-8000-0000000002e8'";
-    for late in [hers, elsewhere] {
+    let tagged = "INSERT INTO ai_tags (conversation_id, message_id, started_at, calls, input_used, output_used, model, rules_version)
+                SELECT conversation_id, id, now(), 1, 1, 1, 'm', 1 FROM messages WHERE id = '0190a8f0-0000-7000-8000-0000000002e1'";
+    for late in [hers, elsewhere, tagged] {
         assert_eq!(as_role(&mut conn, "app_rw", late).await?.as_deref(), Some("55000"), "{late}");
     }
     Ok(())
@@ -445,7 +452,7 @@ async fn ac_p2_t8b_inv7_no_personal_data_left() -> TestResult {
 /// a écrit : codes, langues, réglages de l'outil, titres de l'équipe, empreintes. En ajouter une ici, c'est dire qu'elle
 /// peut rester après un effacement (`conversations.bot_from` part quand même : `ac_p2_t8_erasure_takes_the_bot_step`).
 const NOT_PERSONAL: &str = "ai_run_sources.kind ai_run_sources.title ai_runs.lang ai_runs.model ai_runs.proposal ai_runs.reason \
-    ai_texts.kind ai_texts.lang ai_texts.model ai_texts.read_mark ai_texts.reason \
+    ai_tags.model ai_texts.kind ai_texts.lang ai_texts.model ai_texts.read_mark ai_texts.reason \
     attachments.blob_sha256 attachments.rendered_sha256 attachments.sniffed_mime \
     bot_list_entries.bot_at bot_list_entries.locale bot_list_entries.status contact_form_replies.key_sha256 contact_form_replies.request_sha256 contacts.locale \
     conversation_events.actor_kind conversation_events.payload conversation_events.type \

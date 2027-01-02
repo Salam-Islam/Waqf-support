@@ -566,6 +566,8 @@ fn ac_p6_t5_run_limits() {
     assert_eq!((limits::AI_DRAFT_CALLS_MIN, limits::AI_SERVICE_CALLS_MIN), (4, 5));
     assert_eq!((limits::AI_BORROWED_WORDS, limits::AI_BORROWED_DRAFTS_MAX), (8, 10));
     assert_eq!(limits::AI_RUN_OPEN_MAX_AGE.as_secs(), 86_400);
+    assert_eq!(limits::AI_TAG_MAX_AGE.as_secs(), 86_400);
+    assert!(limits::DRAFT_KEEP > limits::AI_TAG_MAX_AGE, "une lecture oubliée ne se refait pas");
     assert_eq!(limits::AI_DRAFT_POLL_INTERVAL.as_secs(), 5);
     assert_eq!(limits::AI_DRAFT_PASS_MAX.as_secs(), 3_900);
     assert_eq!(limits::AI_RUN_KEEP.as_secs(), 31_536_000);

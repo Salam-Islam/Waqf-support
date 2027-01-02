@@ -77,6 +77,16 @@ async fn ac_p1_t12_draft_purge_pass() -> TestResult {
     .bind(keep)
     .execute(&pool)
     .await?;
+    // Et une étiquette proposée, même âge (P6-T4).
+    sqlx::query(
+        "INSERT INTO ai_tags (conversation_id, message_id, started_at, calls, input_used, output_used, model, rules_version)
+         SELECT conversation_id, id, 'epoch'::timestamptz + ($1 - ($2 + 1) * 1000000) * interval '1 microsecond', 1, 1, 1, 'essai', 1
+         FROM messages LIMIT 1",
+    )
+    .bind(NOW)
+    .bind(keep)
+    .execute(&pool)
+    .await?;
     // Et une phrase de « Demander » lue, gardée moins longtemps (P1-T25b).
     sqlx::query(
         "INSERT INTO ai_orders (started_at, model, calls, input_used, output_used)
@@ -90,7 +100,7 @@ async fn ac_p1_t12_draft_purge_pass() -> TestResult {
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
     jobs::drafts::run(&pool, &clock, &mut pause).await;
-    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 5, "purge_brouillons")]);
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 6, "purge_brouillons")]);
     assert_eq!(pause.0, [limits::DRAFT_PURGE_INTERVAL]);
     let left: Vec<String> = sqlx::query_scalar("SELECT body FROM drafts").fetch_all(&pool).await?;
     assert_eq!(left, ["Récent"]);

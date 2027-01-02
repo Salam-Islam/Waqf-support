@@ -316,7 +316,7 @@ pub async fn interrupt(conn: &mut PgConnection, now: Timestamp) -> Result<u64, R
     u64::try_from(count).map_err(|_| RepoError::Corrupt)
 }
 
-/// Dépense du jour UTC de `now`, d'après les passages, les autres textes (P6-T3), les essais (P6-T7) et les
+/// Dépense du jour UTC de `now`, d'après les passages, les autres textes (P6-T3), les étiquettes proposées (P6-T4), les essais (P6-T7) et les
 /// phrases de « Demander » (P1-T25b) commencés ce jour-là : elle fait foi, l'application n'en garde pas
 /// d'autre. Un contact effacé emporte la dépense de ses passages : le budget protège le serveur, l'effacement passe avant.
 pub async fn spent(conn: &mut PgConnection, now: Timestamp) -> Result<Usage, RepoError> {
@@ -324,6 +324,7 @@ pub async fn spent(conn: &mut PgConnection, now: Timestamp) -> Result<Usage, Rep
         "SELECT coalesce(sum(calls), 0)::bigint, coalesce(sum(input_used), 0)::bigint, coalesce(sum(output_used), 0)::bigint
          FROM (SELECT started_at, calls, input_used, output_used FROM ai_runs
                UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_texts
+               UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_tags
                UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_sandbox
                UNION ALL SELECT started_at, calls, input_used, output_used FROM ai_orders) r
          WHERE started_at >= 'epoch'::timestamptz + $1 * interval '1 day'",

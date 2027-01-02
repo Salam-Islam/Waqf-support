@@ -21,12 +21,14 @@ fn ac_p6_t12_every_combination_read_back() -> Result<(), UsesError> {
                     .with(AiUse::Translate, translate)
                     .with(AiUse::Summary, summary)
                     .with(AiUse::Orders, orders)
-                    .with(AiUse::Voice, voice);
+                    .with(AiUse::Voice, voice)
+                    .with(AiUse::Tags, translate);
                 // Traduire, résumer, lire un ordre et écouter : jamais dehors (ADR 0021 et 0026).
                 let ours = |model| if model == UseModel::Service { UseModel::Server } else { model };
+                let tags = if translate == UseModel::Server { UseModel::Server } else { UseModel::Off };
                 assert_eq!(
                     AiUse::ALL.map(|of| uses.get(of)),
-                    [drafts, ours(translate), ours(summary), ours(orders), ours(voice)]
+                    [drafts, ours(translate), ours(summary), ours(orders), ours(voice), tags]
                 );
                 assert_eq!(AiUses::parse(&uses.lines())?, uses);
             }
@@ -43,10 +45,17 @@ fn ac_p6_t12_unknown_choice_is_off_unknown_use_skipped() -> Result<(), UsesError
     assert_eq!(uses, AiUses::default().with(AiUse::Drafts, UseModel::Off));
     assert_eq!(read(&["later:off", "drafts:cloud"])?, uses);
     assert_eq!(read(&["drafts:off", "drafts:server"])?, AiUses::default());
-    let outside = read(&["translate:service", "summary:service", "orders:service", "voice:service", "drafts:service"])?;
+    let outside = read(&[
+        "translate:service",
+        "summary:service",
+        "orders:service",
+        "voice:service",
+        "drafts:service",
+        "tags:service",
+    ])?;
     assert_eq!(
         AiUse::ALL.map(|of| outside.get(of)),
-        [UseModel::Service, UseModel::Off, UseModel::Off, UseModel::Off, UseModel::Off]
+        [UseModel::Service, UseModel::Off, UseModel::Off, UseModel::Off, UseModel::Off, UseModel::Off]
     );
     for line in ["drafts", ""] {
         assert_eq!(read(&[line]), Err(UsesError), "{line}");
@@ -60,7 +69,7 @@ fn ac_p6_t12_use_runs_only_with_the_ai_on() -> Result<(), SettingError> {
     let uses = AiUses::default().with(AiUse::Translate, UseModel::Off);
     for on in [false, true] {
         let set = AiDrafts::new(on, [2, 30])?.with_uses(uses);
-        assert_eq!(AiUse::ALL.map(|of| set.runs(of)), [on, false, on, on, on]);
+        assert_eq!(AiUse::ALL.map(|of| set.runs(of)), [on, false, on, on, on, false]);
         assert_eq!(set.uses(), uses);
     }
     Ok(())
@@ -84,6 +93,19 @@ fn ac_p6_t12_service_needs_enough_calls_a_day() -> Result<(), SettingError> {
     Ok(())
 }
 
+/// P6-T4a : proposer une étiquette est éteint au départ, même quand l'IA s'allume ; l'allumer s'écrit en base, l'éteindre ne laisse rien.
+#[test]
+fn ac_p6_t4_proposing_a_tag_is_off_at_the_start() -> Result<(), Box<dyn std::error::Error>> {
+    let on = AiUses::default().with(AiUse::Tags, UseModel::Server);
+    assert_eq!(AiUse::ALL.map(AiUse::at_start).iter().filter(|model| **model == UseModel::Off).count(), 1);
+    assert!(!AiDrafts::new(true, [20, 30])?.runs(AiUse::Tags));
+    assert!(AiDrafts::new(true, [20, 30])?.with_uses(on).runs(AiUse::Tags));
+    assert_eq!((on.lines(), read(&["tags:server"])?), (vec!["tags:server".to_owned()], on));
+    assert_eq!(on.with(AiUse::Tags, UseModel::Off).lines(), Vec::<String>::new());
+    assert_eq!(on.with(AiUse::Tags, UseModel::Service).get(AiUse::Tags), UseModel::Off, "jamais dehors");
+    Ok(())
+}
+
 /// Le formulaire ne porte que des nombres : chaque choix a le sien, chaque fonction son champ.
 #[test]
 fn ac_p6_t12_choices_have_their_own_numbers() {
@@ -92,7 +114,7 @@ fn ac_p6_t12_choices_have_their_own_numbers() {
     assert_eq!(UseModel::from_number(3), None);
     assert_eq!(
         AiUse::ALL.map(AiUse::setting),
-        ["ai_use_drafts", "ai_use_translate", "ai_use_summary", "ai_use_orders", "ai_use_voice"]
+        ["ai_use_drafts", "ai_use_translate", "ai_use_summary", "ai_use_orders", "ai_use_voice", "ai_use_tags"]
     );
 }
 

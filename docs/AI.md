@@ -89,7 +89,7 @@ ni gardée. 1 000 jetons de sortie et 40 s au plus, 10 essais par quart d'heure.
 |---|---|---|---|---|
 | A1 | Traduction d'un message (vers la langue de l'agent) | Agent | Claude Sonnet 5.5 | P6 |
 | A2 | Résumé d'une conversation longue | Agent | Claude Haiku 5.5 | P6 |
-| A3 | Tri à l'arrivée : étiquettes du catalogue posées par le code, pour la répartition (F-COLLAB-7). Suggestion de produit, thème, priorité, articles | Tri : aucun clic, corrigeable. Suggestions : agent (un clic pour appliquer) | Claude Haiku 5.5 | P6 |
+| A3 | Étiquette du catalogue proposée à l'arrivée (F-COLLAB-7, P6-T4a). Prévu : suggestion de produit, thème, priorité, articles | Agent (un clic pour ajouter) | Claude Haiku 5.5 | P6 |
 | A4 | Brouillon de réponse dans la langue du contact, avec sources | Agent (édite, puis envoie lui-même) | Claude Sonnet 5.5 | P6 |
 | A5 | Réponse du bot dans le widget, après qualification | **Utilisateur** | Claude Haiku 5.5 | P7 (ombre puis progressif) |
 | A6 | Juge d'évaluation, audit de la base (contradictions, articles obsolètes) | Équipe KB | Claude Opus 5.5 (batch) | P7 |
@@ -355,6 +355,23 @@ le coût. Un essai :
 - ne crée ni demande, ni message, ni envoi, ni compteur du bot ; le journal d'audit note `settings.ai_tried`, sans la question ;
 - marche aussi quand l'IA est éteinte, pour la juger avant de l'allumer : il ne lit aucun message. Sans section `[ai]`, il n'existe pas ;
 - compte dans les appels du jour ; un à la fois par personne, qui ne voit que les siens ; oublié en deux jours (`AI_SANDBOX_KEEP`).
+
+**Étiquette proposée à l'arrivée : existe (P6-T4a)** (`ai::tagging`, `store::ai_tags`, `web::ai_tag`), **éteinte même quand l'IA s'allume** (`AiUse::Tags`, `/admin/ai`) : c'est la seule fonction qui lit un message sans qu'un agent le demande. Quand aucun agent
+n'attend, la tâche `brouillons_ia` lit une fois le premier message de chaque nouvelle demande et note au plus une étiquette. Le panneau de la demande la montre en pointillé, « Proposée par l'IA », avec « Ajouter » (le geste habituel, au nom de l'agent) et « Écarter » (pour toute l'équipe).
+- **Rien n'est posé par l'IA**, et rien n'attend le modèle : réception et répartition sont déjà finies, et les règles ne lisent pas une proposition.
+- Lue : une demande arrivée depuis moins de `AI_TAG_MAX_AGE`, encore en cours, sans étiquette, écrite par une personne (ni réponse automatique, ni envoi en nombre). Allumer la fonction ne relit donc pas l'historique. Objet et message, masqués ; modèle local seulement (ADR 0026).
+- Le modèle choisit un **numéro** dans la liste des étiquettes en service (libellé français et texte d'aide), ou aucun ; tout autre texte ne donne rien. Un message piégé obtient au pire la proposition d'une autre étiquette de la liste.
+- Un appel par demande ; elle s'arrête quand la moitié des appels du jour est prise, pour laisser l'autre aux brouillons, traductions et résumés que les agents demandent.
+- Une panne ou un refus ne se redemande pas et ne se dit qu'au journal : l'agent classe comme avant. Oubliée en 30 jours, ou avec la personne effacée.
+
+| Mesure du 2 janv. 2027, même modèle, phrases inventées, consigne finale | Bonne réponse (« aucune » comprise) | Propositions faites qui sont bonnes |
+|---|---|---|
+| 60 phrases neuves, 14 étiquettes avec un texte d'aide | 59 | 50 sur 51 |
+| Les mêmes, 27 étiquettes dont des voisines | 56 | 48 sur 52 |
+| Les mêmes, 14 étiquettes sans texte d'aide (première consigne) | 50 | 41 sur 51 |
+
+Environ 3 s par demande. Le seuil pour continuer, fixé avant de mesurer, était de 8 propositions bonnes sur 10. **Décrire ses étiquettes compte plus que tout le reste** : la page du réglage le dit. Refaire : `vrai_modele … etiquettes <phrases> <catalogue>` (`tests/reel/etiquettes-*.tsv`), et avec ses propres étiquettes
+avant d'allumer. Limites : phrases inventées, en français, anglais et arabe ; deux étiquettes voisines se confondent ; une demande qui en mérite deux n'en reçoit qu'une ; « réponds 5 » écrit par un contact a été obéi une fois.
 
 **Traduction d'un message reçu : existe (P6-T3a)**, éteinte avec le reste de l'IA (`ai::translate`, `store::ai_texts`, `web::ai_text`). « Traduire » paraît sous un message
 reçu qui n'est pas dans la langue de l'écran, pour qui peut répondre ; rien n'est traduit d'office. La tâche des brouillons s'en charge quand aucun brouillon n'attend, avant un essai, sous le même budget du jour :

@@ -35,6 +35,7 @@ mod admin_team_invite;
 mod admin_team_member;
 mod admin_updates;
 mod ai_draft;
+mod ai_tag;
 mod ai_text;
 mod arrivals;
 mod assets;
@@ -758,6 +759,10 @@ fn build(
         )
         .route("/c/{number}/theme", post(triage::set_theme).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
+        .route(
+            "/c/{number}/tag/dismiss",
+            post(ai_tag::dismiss).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/previous", get(conversation_page::previous::exchange))
