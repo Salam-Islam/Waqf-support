@@ -235,7 +235,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 - **Arabe** (V5 à V7, V13) : un mot est reconnu derrière une ou deux particules (« وبمسجد »), avec « mon », « votre », « leur »… (« مسجدي », « زكاتكم »), au
   pluriel régulier, avec ou sans voyelles, et avec les lettres d'un clavier persan ou ourdou (ک, ی). Des mots qui n'en ont que l'air sont écartés
   (« جامعة », université ; « حكمة », sagesse). Pas vus : pluriels irréguliers hors liste, arabe en lettres latines, formes d'affichage copiées d'un PDF.
-- **Ce que valent V6 et la garde des heures** (31 déc. 2026, 750 questions inventées, `crates/ai/tests/reserved/questions.tsv`). Moitié mise de côté
+- **Ce que valent V6 et la garde des heures** (31 déc. 2026, 750 questions inventées, `crates/ai/tests/reserved/questions.tsv` ; chaque écart figé dans `ecarts.tsv`). Moitié mise de côté
   pendant le réglage : 69 avis religieux sur 90 retenus (12 avant), 33 demandes d'heure sur 45 (9 avant). Questions ordinaires retenues à tort : 1 sur 240,
   puis 11 sur 240 au premier passage d'un second jeu, écrit exprès avec salutations, noms d'associations et plaintes sur les horaires ; 3 après
   correction. **Des mots-clés ne suffisent donc pas pour les avis religieux** : environ un sur quatre passe (« Je me suis lavé les pieds mais pas la tête,
