@@ -302,6 +302,29 @@ async fn ac_p2_t58_images_of_one_person_bounded() -> R {
         .await?;
     sqlx::query("UPDATE service_settings SET person_images = 0").execute(&pool).await?;
     assert_eq!(desk.add(6).await?, Err(ArticlesError::Corrupt));
+    // Une panne de la base garde son code : ce n'est pas une donnée abîmée.
+    sqlx::query("SELECT 1").execute(&mut *desk.conn).await?;
+    sqlx::query("ALTER TABLE service_settings RENAME COLUMN person_images TO ailleurs").execute(&pool).await?;
+    assert_eq!(desk.add(6).await?, Err(ArticlesError::Database { code: Some("42703".to_owned()) }));
+    Ok(())
+}
+
+/// P2-T58 : deux envois au même moment, une seule place : un seul passe.
+#[tokio::test]
+async fn ac_p2_t58_two_uploads_at_once_share_one_place() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = desk(&pool).await?;
+    sqlx::query("UPDATE service_settings SET person_images = 10").execute(&pool).await?;
+    refused(&pool, PUBLISHER, 9).await?;
+    let (mut one, mut two) = (pool.acquire().await?, pool.acquire().await?);
+    let (images, file, at) = (desk.editor.images(), file(6)?, now()?);
+    let (a, b) = tokio::join!(
+        article_images::add(&mut one, &images, &file, at),
+        article_images::add(&mut two, &images, &file, at)
+    );
+    assert!(a.is_ok() != b.is_ok(), "un seul passe : {a:?}, {b:?}");
+    assert!([a.err(), b.err()].contains(&Some(ArticlesError::TooManyOwn)));
+    assert_eq!(article_images::held(&pool).await?, 10);
     Ok(())
 }
 

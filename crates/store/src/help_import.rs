@@ -36,7 +36,7 @@ pub enum Refusal {
     #[error("lien vers l'article « {0} », absent du fichier ou refusé à la lecture")]
     UnknownArticle(String),
     #[error(
-        "plus de place pour les images en attente de copie : attendre quelques minutes, puis relancer ; si cela continue, relever « Images gardées en tout » dans les réglages"
+        "plus de place pour les images en attente de copie : attendre quelques minutes, puis relancer ; si cela continue, relever « Images gardées en tout » dans les réglages, sauf si le poids total (2 Gio) est atteint"
     )]
     ImagesFull,
     #[error("affichage impossible : {0}")]

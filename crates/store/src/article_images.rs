@@ -67,6 +67,14 @@ enum By {
     Import,
 }
 
+/// Toutes les images de `author`, citées ou non.
+async fn sent(tx: &mut PgConnection, author: AgentId) -> Result<i64, ArticlesError> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM article_images WHERE author_id = $1::uuid")
+        .bind(author.as_uuid().to_string())
+        .fetch_one(tx)
+        .await?)
+}
+
 /// Images de `author` qui ne sont ni dans un article (version ou copie de travail) ni dans le bot (version, changement en attente ou
 /// geste annulable) : captures des réponses types, et envois sans suite, effacés par `purge_unused`.
 async fn loose(tx: &mut PgConnection, author: AgentId) -> Result<i64, ArticlesError> {
@@ -93,10 +101,15 @@ async fn put(
     now: Timestamp,
 ) -> Result<ArticleImageId, ArticlesError> {
     let mut tx = conn.begin().await?;
-    let (limit, _) = image_room(&mut *tx).await.map_err(|_| ArticlesError::Corrupt)?;
+    let (limit, _) = image_room(&mut *tx).await.map_err(|error| match error {
+        RepoError::Database { sqlstate } => ArticlesError::Database { code: sqlstate },
+        _ => ArticlesError::Corrupt,
+    })?;
     let total = usize::try_from(limit.total()).map_err(|_| ArticlesError::Corrupt)?;
     room(&mut tx, "SELECT count(*) FROM article_images", total).await?;
-    if by == By::Hand && loose(&mut tx, author).await? >= i64::from(limit.per_person()) {
+    let own_max = i64::from(limit.per_person());
+    // Chercher les citations relit tous les articles : seulement pour qui a déjà envoyé assez d'images.
+    if by == By::Hand && sent(&mut tx, author).await? >= own_max && loose(&mut tx, author).await? >= own_max {
         return Err(ArticlesError::TooManyOwn);
     }
     // Une image en attente compte pour sa plus grande copie possible : la copie ne fera jamais dépasser la borne.

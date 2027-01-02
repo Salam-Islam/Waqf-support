@@ -385,7 +385,7 @@ const AGENT: [&str; 64] = [
 ];
 
 /// Ouvertes à partir de l'administrateur.
-const ADMIN: [&str; 119] = [
+const ADMIN: [&str; 120] = [
     "GET /admin",
     "GET /admin/ai",
     "GET /admin/ai/sandbox",
@@ -455,6 +455,7 @@ const ADMIN: [&str; 119] = [
     "POST /admin/settings/bot-review",
     "POST /admin/settings/bot/cancel",
     "POST /admin/settings/follow-ups",
+    "POST /admin/settings/images",
     "POST /admin/settings/pauses",
     "POST /admin/settings/reminders",
     "POST /admin/settings/routing",

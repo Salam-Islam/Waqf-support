@@ -164,53 +164,59 @@ test("ac_p2_t58_image_limit_explained_e2e", async ({ page, context }, info) => {
        INSERT INTO kb_collections (slug, titles, position) VALUES ('place', '{"fr": "Place"}', 90);
        INSERT INTO articles (id, collection_id, translation_group, locale, slug, title, body_md, author_id, updated_at)
        SELECT '${article}', id, '${article}', 'fr', 'place', 'Place', 'x', '${OWNER}', now() FROM kb_collections WHERE slug = 'place'`);
-  for (const [language, width, colorScheme, said] of [
-    ["fr", 1440, "light", "permis par personne"], ["ar", 390, "dark", "المسموح به لكل شخص"], ["fr", 390, "dark", "permis par personne"], ["ar", 1440, "light", "المسموح به لكل شخص"],
-  ] as const) {
-    const problems = await begin(page, context, language);
-    await page.setViewportSize({ width, height: 900 });
-    await page.emulateMedia({ colorScheme });
-    const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}-${language}-${width}.png`) });
-    await page.goto("/admin/settings#person_images");
-    const field = page.locator("#person_images");
-    await expect(field).toBeInViewport();
-    await field.fill("9");
-    expect(await field.evaluate((e: HTMLInputElement) => e.checkValidity()), "neuf : trop peu").toBe(false);
-    await field.fill("10");
-    await field.press("Enter");
-    await expect(page.locator("main [role=status].fait")).toBeVisible();
-    await expect.poll(() => sql("SELECT person_images FROM service_settings")).toBe("10");
-    await sound(page);
-    await page.locator("#images").scrollIntoViewIfNeeded();
-    await shot("reglage");
+  try {
+    for (const [language, width, colorScheme, said] of [
+      ["fr", 1440, "light", "permis par personne"], ["ar", 390, "dark", "المسموح به لكل شخص"], ["fr", 390, "dark", "permis par personne"], ["ar", 1440, "light", "المسموح به لكل شخص"],
+    ] as const) {
+      sql("UPDATE service_settings SET person_images = 100");
+      const problems = await begin(page, context, language);
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}-${language}-${width}.png`) });
+      await page.goto("/admin/settings#person_images");
+      const field = page.locator("#person_images");
+      await expect(field).toBeInViewport();
+      await field.fill("9");
+      expect(await field.evaluate((e: HTMLInputElement) => e.checkValidity()), "neuf : trop peu").toBe(false);
+      await field.fill("10");
+      await field.press("Enter");
+      await expect(page.locator("main [role=status].fait")).toBeVisible();
+      await expect.poll(() => sql("SELECT person_images FROM service_settings")).toBe("10");
+      await page.locator("details.plus:has(#person_images)").evaluate((e: HTMLDetailsElement) => { e.open = true; });
+      await sound(page);
+      await page.locator("#images").evaluate((e) => e.scrollIntoView());
+      await shot("reglage");
 
-    sql(`INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
-         SELECT 'refused', 'unreadable', '${OWNER}', now(), now() FROM generate_series(1, 10)`);
-    await page.goto(`/responses/${response}`);
-    await page.locator(".captures input[type=file]").setInputFiles(image);
-    await expect(page.locator("#capture-etat")).toContainText(said);
-    await sound(page);
-    await page.locator(".captures").scrollIntoViewIfNeeded();
-    await shot("reponse-type");
-    await page.goto("/admin/organisation");
-    await page.locator("#logo-fichier").setInputFiles(image);
-    await expect(page.locator("#logo-etat")).toContainText(said);
-    await page.goto(`/kb/${article}`);
-    await page.locator("#kb-image > summary").press("Enter");
-    await page.locator("#kb-image-file").setInputFiles(image);
-    await page.locator("#kb-image-text").fill("Photo");
-    await page.locator("#kb-image-send").press("Enter");
-    await expect(page.locator("#kb-image-status p").last()).toContainText(said);
-    await sound(page);
-    await page.locator("#kb-image").scrollIntoViewIfNeeded();
-    await shot("article");
-    expect(sql(`SELECT count(*) FROM article_images WHERE author_id = '${OWNER}'`), "rien n'est gardé de plus").toBe("10");
-    // Les refus (422 du réglage, 409 des envois) s'écrivent d'eux-mêmes dans la console.
-    expect(problems.filter((text) => !/ (409|422) /.test(text))).toEqual([]);
+      sql(`INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
+           SELECT 'refused', 'unreadable', '${OWNER}', now(), now() FROM generate_series(1, 10)`);
+      await page.goto(`/responses/${response}`);
+      await page.locator(".captures input[type=file]").setInputFiles(image);
+      await expect(page.locator("#capture-etat")).toContainText(said);
+      await sound(page);
+      await page.locator(".captures").scrollIntoViewIfNeeded();
+      await shot("reponse-type");
+      await page.goto("/admin/organisation");
+      await page.locator("#logo-fichier").setInputFiles(image);
+      await expect(page.locator("#logo-etat")).toContainText(said);
+      await page.goto(`/kb/${article}`);
+      await page.locator("#kb-image > summary").press("Enter");
+      await page.locator("#kb-image-file").setInputFiles(image);
+      await page.locator("#kb-image-text").fill("Photo");
+      await page.locator("#kb-image-send").press("Enter");
+      await expect(page.locator("#kb-image-status p").last()).toContainText(said);
+      await sound(page);
+      await page.locator("#kb-image").scrollIntoViewIfNeeded();
+      await shot("article");
+      expect(sql(`SELECT count(*) FROM article_images WHERE author_id = '${OWNER}'`), "rien n'est gardé de plus").toBe("10");
+      // Les refus s'écrivent d'eux-mêmes dans la console.
+      expect(problems.filter((text) => !/ 409 /.test(text))).toEqual([]);
+      clean();
+    }
+  } finally {
     clean();
+    const [total, person] = before.split(",");
+    sql(`UPDATE service_settings SET library_images = ${total}, person_images = ${person};
+         DELETE FROM articles WHERE id = '${article}'; DELETE FROM kb_collections WHERE slug = 'place';
+         UPDATE responses SET archived_at = now() WHERE id = '${response}'`);
   }
-  const [total, person] = before.split(",");
-  sql(`UPDATE service_settings SET library_images = ${total}, person_images = ${person};
-       DELETE FROM articles WHERE id = '${article}'; DELETE FROM kb_collections WHERE slug = 'place';
-       UPDATE responses SET archived_at = now() WHERE id = '${response}'`);
 });
