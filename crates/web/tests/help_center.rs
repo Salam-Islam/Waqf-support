@@ -2361,6 +2361,11 @@ async fn ac_p2_t39_writing_refused_says_which_right_is_lost() -> R {
     assert_eq!(code, StatusCode::FORBIDDEN);
     assert!(html.contains(&said), "{html}");
     assert_eq!(status(&pool, id).await?.0, "draft");
+    // Un geste public, lui, parle de publier.
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let (code, _, html) = writer.step(id, "publish", (revision, "Titre", "Texte"), true).await?;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert!(html.contains("pas le droit de publier") && !html.contains(&said), "{html}");
     let bulletins: i64 = sqlx::query_scalar("SELECT count(*) FROM bulletins").fetch_one(&pool).await?;
     assert_eq!(bulletins, 0);
     Ok(())

@@ -1072,5 +1072,11 @@ async fn ac_p2_t39_writing_an_article_rechecks_the_right() -> R {
         sqlx::query(back).execute(&mut **conn).await?;
     }
     assert_eq!((desk.get(id).await?, audit(&pool).await?.len()), (before, logged));
+    // Tableau des droits tenu par un changement : occupé, pas une donnée abîmée.
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM role_rights FOR UPDATE").execute(&mut *held).await?;
+    let waited = articles::edit_step(&mut desk.conn, &desk.writer, at, EditStep::Submit, when).await;
+    assert_eq!(waited, Err(ArticlesError::Busy));
+    held.rollback().await?;
     Ok(())
 }

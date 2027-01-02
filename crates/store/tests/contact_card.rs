@@ -240,11 +240,16 @@ async fn ac_p2_t39_card_rechecks_the_right() -> TestResult {
     assert_eq!((text(&pool, CARDS).await?, text(&pool, AUDIT).await?), (before, String::new()));
 
     // Compte tenu trop longtemps : occupé, pas une panne.
+    sqlx::query("UPDATE agents SET disabled_at = NULL").execute(&pool).await?;
     let mut held = pool.begin().await?;
-    sqlx::query("UPDATE agents SET disabled_at = NULL").execute(&mut *held).await?;
+    sqlx::query("SELECT 1 FROM agents FOR UPDATE").execute(&mut *held).await?;
     let refused = edited(&pool, &change).await?;
     assert!(matches!(refused, Err(CardError::Busy)), "{refused:?}");
-    held.commit().await?;
+    held.rollback().await?;
+    sqlx::query("ALTER TABLE agent_grants RENAME TO agent_grants_x").execute(&pool).await?;
+    let refused = edited(&pool, &change).await?;
+    assert!(matches!(refused, Err(CardError::Store(_))), "une panne reste une panne : {refused:?}");
+    sqlx::query("ALTER TABLE agent_grants_x RENAME TO agent_grants").execute(&pool).await?;
     assert!(edited(&pool, &change).await??);
     Ok(())
 }

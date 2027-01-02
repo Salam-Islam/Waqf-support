@@ -363,6 +363,11 @@ async fn ac_p2_t39_note_refused_when_the_right_is_lost() -> R<()> {
     assert_eq!(sent?.0, StatusCode::FORBIDDEN);
     let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&pool).await?;
     assert_eq!(messages, 0);
+    // Une panne n'est pas une attente.
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    sqlx::query("ALTER TABLE note_mentions RENAME TO note_mentions_x").execute(&pool).await?;
+    let (status, ..) = post(&app, n, "note", &agent, note("Note"), true).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
 
