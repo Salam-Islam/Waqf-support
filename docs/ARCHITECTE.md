@@ -78,7 +78,7 @@ Aucun modèle ne garantit zéro erreur, ni l'architecte précédent ni toi. Ce q
 
 ## 6. État du projet
 
-L'état des tâches est dans `docs/PLAN.md`, les décisions dans `docs/DECISIONS.md`, les PR fusionnées dans l'historique git, les migrations dans `crates/store/migrations/`.
+L'état des tâches est dans `docs/PLAN.md`, les décisions dans `docs/decisions/` (avant le 2 janv. 2027 : `docs/DECISIONS.md`, figé), les PR fusionnées dans l'historique git, les migrations dans `crates/store/migrations/`.
 
 ## 7. Décisions prises le 2 décembre 2026 (après la passation)
 

@@ -10,7 +10,7 @@ Le propriétaire n'est pas développeur (expert en sécurité) : chaque tâche f
 - **Section concernée seulement** : `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` (**Existe** = vérifié dans le code, **Prévu** = pas encore), `docs/EMAIL.md`, `docs/AI.md`, `docs/BOT.md` (bot et éditeur), `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
 - `docs/SCHEMAS.md` décrit ce qui existe : à mettre à jour **dans la même PR** que le changement décrit (sa section 12 dit lequel).
 - `docs/TRACEABILITY.md` : tâche et test de chaque `AC-…` (à mettre à jour).
-- **Avant un changement de direction** : `docs/DECISIONS.md` (une ligne par décision : date, décision, raison, qui, référence) et `docs/adr/` (pas de contradiction sans nouvel ADR).
+- **Avant un changement de direction** : `docs/decisions/` (un fichier par décision), `docs/DECISIONS.md` (avant le 2 janv. 2027, **figé** : ne rien y ajouter) et `docs/adr/` (pas de contradiction sans nouvel ADR).
 - **Pour découper, relire ou fusionner** : `docs/ARCHITECTE.md` (rôle de l'architecte, qui décide quoi, relecture, fusion).
 
 ## Stack (figée par ADR)
@@ -29,7 +29,7 @@ Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, se
 1. Lis la tâche, résume-la en moins de 10 lignes, liste les tests d'acceptation prévus. **Attends « OK »** seulement si la tâche est irréversible ou publique (production, DNS, dépôt, envoi à de vraies personnes), coûte de l'argent, **affaiblit** une règle de sécurité, ajoute une dépendance directe ou change la CI. Pas d'attente (décrire dans la PR) pour un schéma de base, une règle de sécurité renforcée ou une mise à jour de `docs/` (dont `TRACEABILITY.md`, obligatoire).
 2. Tests d'abord, nommés `ac_<phase>_<tache>_<cas>` (ex. `ac_p0_t5c_stale_version_rejected`, seul format admis), avec les propriétés ou preuves demandées ; les lancer et montrer qu'ils échouent. Mettre à jour `docs/TRACEABILITY.md`.
 3. Implémenter le minimum pour les faire passer. Pas de fonctionnalité non demandée.
-4. `just check` vert ; `docs/` à jour si le comportement change. **Une ligne dans `docs/DECISIONS.md` par nouvelle décision** (conception, méthode, sécurité, dépendance, choix du propriétaire) : date, décision, raison, qui, lien ADR/PR/issue. Jamais de donnée personnelle, nom de serveur, IP ni secret.
+4. `just check` vert ; `docs/` à jour si le comportement change. **Un fichier `docs/decisions/AAAA-MM-JJ-<tâche>-<sujet>.md` par nouvelle décision** (conception, méthode, sécurité, dépendance, choix du propriétaire), au format de son `README.md` : sujet, raison, qui, lien ADR/PR/issue. Jamais de donnée personnelle, nom de serveur, IP ni secret.
 5. Commit conventionnel (`feat(mail): …`). Résumé final simple : ce qui a changé, comment le vérifier, les risques.
 
 ## Règles de conception (non négociables)
