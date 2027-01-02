@@ -381,9 +381,27 @@
       form?.classList.remove("prop");
       if (gestures) gestures.hidden = true;
     }
+    // Captures des réponses types insérées (P1-T21f6) : `waqf-compose.js` les joint une à une. `carried` : celles que le texte
+    // du champ demande. Chaque texte d'avant et d'après une insertion garde les siennes : « Écarter », Ctrl Z ou Ctrl Y qui
+    // y ramène les retire ou les rejoint, même si l'agent a écrit entre-temps. Les fichiers de l'agent n'y sont jamais.
+    const CARRIED_TEXTS_MAX = 40;
+    let carried = [];
+    let texts = [];
+    const remember = (text, files) => {
+      texts = [...texts, { text, files }].slice(-CARRIED_TEXTS_MAX);
+    };
+    const carry = (files) => {
+      const gone = carried.filter((file) => !files.includes(file)).map((file) => ({ name: file.name, leaves: file.order }));
+      const back = files.filter((file) => !carried.includes(file));
+      for (const file of back) file.order = { name: file.name, joins: file.address };
+      carried = files;
+      for (const orders of [gone, back.map((file) => file.order)]) {
+        if (orders.length > 0) document.dispatchEvent(new CustomEvent("waqf:captures", { detail: orders }));
+      }
+    };
     function propose(snapshot) {
       if (!form || !gestures) return;
-      proposal = proposal ?? snapshot;
+      proposal = proposal ?? { ...snapshot, files: snapshot.files ?? carried };
       form.classList.add("prop");
       gestures.hidden = false;
       keepAi();
@@ -395,8 +413,9 @@
     });
     document.getElementById("prop-discard")?.addEventListener("click", () => {
       if (!proposal) return;
-      const { text, chips } = proposal;
+      const { text, chips, files } = proposal;
       adopt();
+      if (files) carry(files);
       field.focus();
       write(text, 0, field.value.length); // Ctrl Z rattrape un Écarter fait par erreur ; le brouillon suit
       restoreChips(chips);
@@ -472,7 +491,7 @@
             reveal(field);
             field.focus();
           }
-          const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
+          const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [], files: carried };
           // Ajoutée à la fin d'un texte déjà là (palette ouverte ailleurs, barre de parole) : sur une ligne à elle.
           const glued = origin === null && start > 0 && !/\s$/.test(field.value.slice(0, start));
           write(`${glued ? "\n" : ""}${String(data.text)}`, start, end);
@@ -499,6 +518,15 @@
           }).catch(() => {});
           const count = queue(data.actions);
           propose(snapshot);
+          const images = (Array.isArray(data.images) ? data.images : []).map((image) => ({
+            name: String(image.name),
+            address: `${address}/images/${encodeURIComponent(image.id)}`,
+          }));
+          if (images.length > 0) {
+            remember(snapshot.text, carried);
+            remember(field.value, [...carried, ...images]);
+            carry([...carried, ...images]);
+          }
           if (gestures?.dataset.note) lines.unshift(gestures.dataset.note);
           if (count > 0) lines.push(`${actions?.dataset.queued ?? ""} ${count}`);
           note.textContent = lines.join(" · ");
@@ -853,9 +881,15 @@
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page relue le retire.
     field?.addEventListener("input", (event) => {
       if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";
+      if (!applying && ["historyUndo", "historyRedo"].includes(event.inputType)) {
+        const seen = texts.findLast(({ text }) => text === field.value);
+        if (seen) carry(seen.files);
+      }
       if (!proposal || applying) return;
       // Ctrl Z jusqu'au texte d'avant l'insertion : comme Écarter, les actions en file de la macro repartent aussi.
-      if (event.inputType === "historyUndo" && field.value === proposal.text) restoreChips(proposal.chips);
+      if (event.inputType === "historyUndo" && field.value === proposal.text) {
+        restoreChips(proposal.chips);
+      }
       adopt();
     });
     input.addEventListener("input", filter);

@@ -17,8 +17,9 @@ use domain::response::{ResponseScope, ResponseTitle, Translation};
 use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
 use domain::response_passage::{self, PassageEdit, PassageRow, PassageState};
 use domain::richtext::{Block, Inline, authored_blocks};
-use domain::{Locale, ResponseId};
+use domain::{Locale, ResponseId, limits};
 use store::agents::Assignable;
+use store::response_images::{self, ResponseImage};
 use store::responses::{self, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise, Revision};
 use store::tags::{CatalogueTag, TagState};
 
@@ -169,6 +170,8 @@ struct EditPage<'a> {
     managed: bool,
     /// Texte d'un passage refusé dont la place a pu changer : à recopier, sous le message.
     lost: Option<String>,
+    /// Captures d'écran jointes à l'insertion (P1-T21f6).
+    images: Vec<ResponseImage>,
     /// Actions de la macro (P1-T12e), pour qui peut modifier la réponse active.
     macro_form: Option<MacroForm>,
 }
@@ -291,9 +294,10 @@ async fn show(
         } else {
             Vec::new()
         };
-        Ok::<_, ResponsesError>((response, used, owner, agents, catalogue))
+        let images = response_images::list(&mut conn, id).await?;
+        Ok::<_, ResponsesError>((response, used, owner, agents, catalogue, images))
     };
-    let (response, used, owner_name, agents, catalogue) = match read.await {
+    let (response, used, owner_name, agents, catalogue, images) = match read.await {
         Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
@@ -399,6 +403,7 @@ async fn show(
             kb_manage: rights.kb.is_some() && response.state != ResponseState::Archived,
             agents,
             alert,
+            images,
             macro_form,
             managed,
             lost: typed.map(|t| t.text),

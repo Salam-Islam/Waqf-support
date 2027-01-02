@@ -695,6 +695,15 @@ CREATE TABLE response_revisions (
 -- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
 -- action_tags, action_assign, action_status, source_lang (0056), to_review (0176) sur responses. app_ro : SELECT de id, title, archived_at seulement (0136, chiffres F-REPORT-3.2).
 
+-- État : Existe (migration 0217, P1-T21f6, `store::response_images`). Captures d'une réponse type, hors révisions et communes à ses langues.
+CREATE TABLE response_images (
+  response_id uuid NOT NULL REFERENCES responses(id),
+  image_id    uuid NOT NULL REFERENCES article_images(id),  -- [DB] l'image d'une réponse ne s'efface pas
+  filename    text NOT NULL,                                -- nettoyé (`FileName`), toujours en .png ; nom du fichier joint
+  PRIMARY KEY (response_id, image_id)
+);
+-- [DOM] 3 au plus, 15 Mio en tout, sous le verrou de la réponse. app_rw : SELECT, INSERT, DELETE. app_ro : aucun droit.
+
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
 -- arrivé après l'envoi est ignoré. `updated_at` sert aussi de repère : un enregistrement qui ne connaît pas le dernier
@@ -1068,7 +1077,7 @@ CREATE INDEX ON outbound_emails (message_id);
 -- article_version_images : (article_id, number, image_id) PK, écrites avec la version. [DB] clé étrangère : l'image d'une version,
 --                    visible ou non, ne s'efface pas. app_rw : SELECT, INSERT seulement. app_ro : aucun droit sur les deux.
 -- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout, bot compris (P5-T15f) ; 3 essais de copie sans réponse, puis `unreadable` ; une image
--- que rien ne cite (ni article, ni version, changement en attente ou geste annulable du bot) est effacée 30 jours après son envoi
+-- que rien ne cite (ni article, ni réponse type, ni version, changement en attente ou geste annulable du bot) est effacée 30 jours après son envoi
 -- (`purge_unused`). Aucune donnée d'un contact : l'effacement ne les touche pas.
 
 -- État : Existe (P4-T3b, migration 0177). Adresses des articles dans un ancien outil, décodées, sans `/` final (`domain::old_path`). La cible

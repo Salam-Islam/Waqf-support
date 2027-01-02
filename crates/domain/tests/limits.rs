@@ -116,6 +116,7 @@ fn ac_p0_t2_limits_match_docs() {
 #[test]
 fn ac_p1_t7_reply_files_fit_in_one_email() {
     assert_eq!(limits::REPLY_FILES_MAX, 5);
+    assert_eq!(limits::RESPONSE_IMAGES_MAX, 3); // P1-T21f6
     assert_eq!(limits::REPLY_FILE_MAX_BYTES, 10 * limits::MIB);
     assert_eq!(limits::REPLY_FILES_TOTAL_MAX_BYTES, 15 * limits::MIB);
     assert_eq!(limits::REPLY_FILE_NAME_HEADER_MAX_BYTES, limits::KIB);

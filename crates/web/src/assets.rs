@@ -37,12 +37,12 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     // Avant `waqf-compose.js`, qui lui rend les actions de macro au chargement (événement `restore`).
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-vke7Uqp0ylSkAtOtzMB57SAu3Dk4oDIT0+Zu0m0DDoO0wQu3qA5o/nC75G6Ek/gp",
+        integrity: "sha384-tOmFRnFAtkwApL9WV+KiQKzKn+aqUHPDe4wnwJhGM2NvGXed6tRGaOSrljuFBebN",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-zBVpavxCOsa6qDW9qJ4jG/L+mDx6+VtlYV2eeqTbV1tR5v05Ij3+zC5JxBwchhS2",
+        integrity: "sha384-0VoF1KK9bHONPCEuyNZ+wgA1/xDoV1nLoifcsSO5W5Xh13OkhBXexVsGbAgPnCrH",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -144,11 +144,11 @@ pub(crate) const GESTURES_SCRIPT: Asset = Asset {
     body: include_bytes!("../static/waqf-gestes.js"),
 };
 
-/// Envoi du logo (P2-T35b), seul sur « Organisation ».
-pub(crate) const LOGO_SCRIPT: Asset = Asset {
-    name: "waqf-logo.js",
-    integrity: "sha384-nTRhtBQh7B5DSCd/OFd09iJiKANli28aMjchPICu3cxHiAdKFGutLPX54fsB/DE+",
-    body: include_bytes!("../static/waqf-logo.js"),
+/// Envoi du logo (P2-T35b) ou d'une capture de réponse type (P1-T21f6), seul sur leurs pages.
+pub(crate) const IMAGE_SCRIPT: Asset = Asset {
+    name: "waqf-image.js",
+    integrity: "sha384-TXDHTx0f4BetKMHrhDfHjwuUTjhEZ7O+01n/amGOyCY4t5eGkRMVXmRurBC7GaVY",
+    body: include_bytes!("../static/waqf-image.js"),
 };
 
 /// Petites aides des pages de réglages (P1-T27e) : des heures dites en jours, nom du fichier choisi, repli ouvert par un lien direct.
@@ -169,7 +169,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-LsK+bKwJRSahUHTO3c3uqBeJvoVO6FcvsfnTQqa5FmycNgB0j6t0M9A8IKcpx4uk",
+    integrity: "sha384-+S0CAH9UMn7lSemO4TjXB3XJyqQZkIKJEeCQhqBCxq4VD9oLVA4hKYXKvfKm2+D8",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -329,7 +329,7 @@ fn file_of(file: &str) -> Response {
             &MENU_SCRIPT,
             &COLLEAGUES_SCRIPT,
             &HOME_SCRIPT,
-            &LOGO_SCRIPT,
+            &IMAGE_SCRIPT,
             &SETTINGS_SCRIPT,
             &SITE_SCRIPT,
             &RIGHTS_SCRIPT,

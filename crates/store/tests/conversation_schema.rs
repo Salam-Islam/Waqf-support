@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 96] = [
+    let more_objects: [(&str, &str, &str); 97] = [
         // Le premier serveur de chaque secret (P2-T38c, 0193) : ajouté, jamais changé ni supprimé.
         ("app_rw", "mailbox_servers", "INSERT SELECT"),
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
@@ -231,6 +231,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Bibliothèque de réponses (P1-T12b, 0037) : une réponse s'ajoute et s'archive, une révision s'ajoute (immuable).
         ("app_rw", "responses", "INSERT SELECT"),
         ("app_rw", "response_revisions", "INSERT SELECT"),
+        // Captures d'une réponse type (P1-T21f6, 0217).
+        ("app_rw", "response_images", "DELETE INSERT SELECT"),
         // Réglages de l'équipe (P1-T21f2, 0054) : une ligne unique, lue ; seule la langue d'origine se modifie.
         ("app_rw", "team_settings", "SELECT"),
         // Réglages changés depuis l'application (P2-T8a, 0110) : une ligne unique, lue ; tout s'y modifie sauf sa clé.
