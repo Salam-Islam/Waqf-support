@@ -4,7 +4,8 @@
 document.addEventListener("DOMContentLoaded", () => {
   const field = document.getElementById("reponses-filtre");
   if (!field) return;
-  const KEPT = "waqf.reponses-filtre";
+  // Le compte est dans la clé : la déconnexion, ou un autre compte, efface ce texte comme les autres (`waqf-compose.js`).
+  const KEPT = `waqf.reponses-filtre:${document.querySelector(".rail")?.dataset.agent ?? ""}:`;
   const said = document.getElementById("reponses-trouvees");
   const fold = (text) => text.normalize("NFD").replace(/[\p{M}\u0640]/gu, "").replace(/\u0671/g, "\u0627").toLowerCase();
   const rows = [...document.querySelectorAll(".file .conversation")].map((row) => [row, fold(row.querySelector(".conv-name").textContent)]);

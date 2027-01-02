@@ -161,7 +161,7 @@ pub(crate) const SETTINGS_SCRIPT: Asset = Asset {
 /// Filtre de la liste des réponses types (P1-T30).
 pub(crate) const RESPONSES_SCRIPT: Asset = Asset {
     name: "waqf-reponses.js",
-    integrity: "sha384-6i85RF4zTKEEsOEBXbzobuKl3DJQ85AcVNCSnbCUzdAXIwGjrggAa7UCZx7ugM1p",
+    integrity: "sha384-0t5ajCb4nxxfj7VhHuyLQU03a3bYP3Au9vbZHInZ9ZeBeXaCVGSek9NSdJjjXPq8",
     body: include_bytes!("../static/waqf-reponses.js"),
 };
 
