@@ -1312,6 +1312,7 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 #bot-gerer .couches { display: none; margin-block-end: 5px; border-block-end: var(--trait-l) solid var(--trait-doux); padding-block-end: 5px; }
 .couches > .ici { display: flex; align-items: center; }
 #bot-gerer .ici { padding: 0 10px; border-radius: var(--angle); background: var(--action-fond); color: var(--action-fort); font-size: var(--t-13); font-weight: var(--gras-nom); }
+@media (forced-colors: active) { #bot-gerer .ici { outline: 2px solid Highlight; outline-offset: -2px; } }
 /* Un choix parmi quelques-uns, tous visibles : la case pleine est celle d'aujourd'hui. */
 .bascule { display: inline-flex; flex-wrap: wrap; flex: none; max-inline-size: 100%; gap: 2px; padding: 2px; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); font-size: var(--t-13); }
 .bascule > :is(a, span, button), .bascule > li > a { display: inline-flex; align-items: center; min-block-size: 28px; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); text-decoration: none; white-space: nowrap; }
@@ -1666,7 +1667,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .page-tete .etat:empty { display: none; }
   .reglage li.suite .icon-button { inline-size: 2.75rem; block-size: 2.75rem; }
   .canevas { block-size: max(60dvh, calc(100dvh - 18.5rem)); }
-  .atelier:has(#bot-gerer) .canevas { block-size: max(60dvh, calc(100dvh - 15.75rem)); }
+  .atelier:has(#bot-gerer .couches) .canevas { block-size: max(60dvh, calc(100dvh - 15.75rem)); }
   .mini-carte { display: none; }
 }
 @media (forced-colors: active) { .liens :is(path, polyline), .mini-carte rect { stroke: CanvasText; } }

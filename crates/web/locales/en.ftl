@@ -345,6 +345,7 @@ format-bold = Bold
 format-bold-letter = B
 format-list = List
 format-link = Link
+format-full = Not enough room left in the text for this formatting.
 email-preview = Email preview
 email-preview-short = Preview
 email-preview-note = This is the email the contact will receive. Nothing is sent until you choose “Send”.

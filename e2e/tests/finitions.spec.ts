@@ -393,6 +393,8 @@ test("ac_p1_t31_note_has_the_format_buttons_e2e", async ({ browser }, info) => {
     await note.press("Control+a");
     await note.press("Control+b");
     await expect(note, where).toHaveValue(full);
+    const refused = await tools.getAttribute("data-full");
+    await expect(page.locator("#note-status"), where).toHaveText(refused!);
     await note.fill(written);
     await note.press("Control+Enter");
     const added = page.locator(".message.note").last();

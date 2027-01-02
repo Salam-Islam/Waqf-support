@@ -783,8 +783,8 @@ async fn ac_p1_t31_layers_are_also_in_the_bot_menu() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (agent, cookie) = signed_in(&pool, "agent").await?;
-    let (_, example) = get(&app, "/bot", &cookie, "fr").await?;
-    assert!(!example.contains("couches"), "{example}");
+    let (_, example) = get(&app, "/bot?version=example", &cookie, "fr").await?;
+    assert!(example.contains(r#"id="bloc-1""#) && !example.contains("couches"), "{example}");
     seed(&pool, agent).await?;
     let (_, html) = get(&app, "/bot?layer=changes", &cookie, "fr").await?;
     let menu = html.split_once(r#"id="bot-gerer""#).and_then(|(_, s)| s.split_once("</details>")).ok_or("menu")?.0;
@@ -796,6 +796,14 @@ async fn ac_p1_t31_layers_are_also_in_the_bot_menu() -> R {
             assert!(place.contains(&format!("href=\"/bot?flow=1&#38;layer={other}\"")), "{other} : {place}");
         }
     }
+    // L'observateur n'a pas ce menu : il garde la rangée. Une version de l'historique n'a pas de couche.
+    sqlx::query("DELETE FROM bot_draft").execute(&pool).await?;
+    online(&pool, agent).await?;
+    let (_, viewer) = signed_in(&pool, "viewer").await?;
+    let (_, html) = get(&app, "/bot", &viewer, "fr").await?;
+    assert!(!html.contains("bot-gerer") && html.contains(r#"<nav class="bascule couches""#), "{html}");
+    let (_, held) = get(&app, "/bot?version=1", &cookie, "fr").await?;
+    assert!(held.contains("bot-gerer") && !held.contains("couches"), "{held}");
     Ok(())
 }
 

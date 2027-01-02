@@ -345,6 +345,7 @@ format-bold = غامق
 format-bold-letter = B
 format-list = قائمة
 format-link = رابط
+format-full = لم يبق مكان كافٍ في النص لهذا التنسيق.
 email-preview = معاينة الرسالة
 email-preview-short = معاينة
 email-preview-note = هذه هي الرسالة التي ستصل إلى جهة الاتصال. لن يُرسَل شيء قبل أن تختار «إرسال».

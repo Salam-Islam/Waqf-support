@@ -288,8 +288,9 @@ test("ac_p1_t10_note_keyboard_e2e", async ({ browser }, info) => {
     await tab.keyboard.press("n");
     await expect(tab.locator("#note-body")).toBeFocused();
     await tab.keyboard.type(`Vu avec **Karim** (${language})`);
-    await tab.keyboard.press("Tab");
-    await expect(tab.locator(".note-form button")).toBeFocused();
+    // Les trois boutons de mise en forme, puis « Ajouter la note » (P1-T31).
+    for (let i = 0; i < 4; i++) await tab.keyboard.press("Tab");
+    await expect(tab.locator(".note-form .note-bas > button")).toBeFocused();
     await tab.keyboard.press("Enter");
     const note = tab.locator("article.note").filter({ hasText: `(${language})` });
     await expect(note).toContainText(word);
@@ -331,7 +332,7 @@ test("ac_p1_t22_tabs_keep_both_texts", async ({ browser }, info) => {
     await tab.keyboard.press("n");
     await expect(tab.locator("#note-body")).toBeFocused();
     await expect(tab.locator("#note-body")).toHaveValue(`Note ${language}`);
-    await tab.locator(".note-form button").click();
+    await tab.locator(".note-form .note-bas > button").click();
     await expect(tab.locator("article.note", { hasText: `Note ${language}` })).toBeVisible();
     // La page relue après la note, puis après un message reçu en direct, garde l'onglet choisi.
     await expect(note).toHaveAttribute("aria-selected", "true");
@@ -579,7 +580,7 @@ test("ac_p1_t22_small_defects_before_the_demo_e2e", async ({ browser }, info) =>
     }, name);
   await tab.locator("#onglet-note").click();
   await tab.locator("#note-body").fill("Mosquée rappelée.");
-  await tab.locator(".note-form .note-bas button").click();
+  await tab.locator(".note-form .note-bas > button").click();
   const status = tab.locator("#note-status");
   await expect(status).toHaveText("Note ajoutée.");
   await expect(status.locator("span")).toHaveCSS("color", await token("--fait"));

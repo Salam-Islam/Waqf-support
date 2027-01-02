@@ -1150,7 +1150,7 @@ test("ac_p1_t10_double_click_writes_once_e2e", async ({ browser }, info) => {
     await tab.goto(`/c/WS-${number}`);
     await tab.locator("#onglet-note").click();
     await tab.locator("#note-body").fill("Une seule fois");
-    const button = tab.locator(".note-form .note-bas button");
+    const button = tab.locator(".note-form .note-bas > button");
     const box = (await button.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
     await button.scrollIntoViewIfNeeded();
     if (delay === 0) await button.dblclick();
@@ -1181,7 +1181,7 @@ test("ac_p1_t10_double_click_writes_once_e2e", async ({ browser }, info) => {
   });
   await tab.locator("#onglet-note").click();
   await tab.locator("#note-body").fill("Une seule fois");
-  await tab.locator(".note-form .note-bas button").focus();
+  await tab.locator(".note-form .note-bas > button").focus();
   await tab.keyboard.press("Enter");
   await tab.keyboard.press("Enter");
   await expect(tab.locator("#note-status")).toHaveText("Note ajoutée.");
@@ -1306,7 +1306,7 @@ test("ac_p1_t20_accepted_but_not_reread_says_so_e2e", async ({ browser }, info) 
       await expect(tab.locator("#reply-body")).toHaveValue("");
       await tab.locator("#onglet-note").click();
       await tab.locator("#note-body").fill("Une note.");
-      await tab.locator(".note-form .note-bas button").click();
+      await tab.locator(".note-form .note-bas > button").click();
       await expect(tab.locator("#note-status")).toContainText(said);
       await tab.unroute(`**/c/WS-${number}`);
       await tab.reload();

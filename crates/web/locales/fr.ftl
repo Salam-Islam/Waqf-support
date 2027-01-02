@@ -345,6 +345,7 @@ format-bold = Gras
 format-bold-letter = G
 format-list = Liste
 format-link = Lien
+format-full = Plus assez de place dans le texte pour cette mise en forme.
 email-preview = Aperçu de l'email
 email-preview-short = Aperçu
 email-preview-note = Voici l'email que recevra le contact. Rien n'est envoyé tant que vous n'avez pas choisi « Envoyer ».

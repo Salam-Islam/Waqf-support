@@ -596,7 +596,7 @@ async fn ac_p1_t19c_reply_field_has_format_buttons() -> R<()> {
     let tools =
         page.split("<div class=\"reply-tools\"").nth(1).and_then(|s| s.split("</div>").next()).ok_or("boutons")?;
     assert!(
-        tools.starts_with(" data-morph-keep=\"hidden\" role=\"group\" aria-label=\"Mise en forme\" hidden>"),
+        tools.starts_with(" data-morph-keep=\"hidden\" role=\"group\" aria-label=\"Mise en forme\" data-full=\"Plus assez de place dans le texte pour cette mise en forme.\" hidden>"),
         "{tools}"
     );
     for (format, name) in [("bold", "Gras"), ("list", "Liste"), ("link", "Lien")] {

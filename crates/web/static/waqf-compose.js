@@ -5,9 +5,15 @@
 (() => {
   const field = () => document.getElementById("reply-body");
   // Remplace [start, end[ par `text`, puis sélectionne [from, to[. `insertText` garde l'annulation (Ctrl Z).
-  // Un texte qui dépasserait la limite du champ n'est pas écrit : le navigateur en couperait la fin.
+  // Un texte qui dépasserait la limite du champ n'est pas écrit (le navigateur en couperait la fin), et la page le dit.
   const put = (area, start, end, text, from, to) => {
-    if (area.maxLength >= 0 && text.length > end - start && area.value.length - (end - start) + text.length > area.maxLength) return area.focus();
+    const status = document.getElementById(area.id === "note-body" ? "note-status" : "reply-status");
+    const full = area.form?.querySelector(".reply-tools")?.dataset.full ?? "";
+    if (status && status.textContent === full) status.textContent = "";
+    if (area.maxLength >= 0 && text.length > end - start && area.value.length - (end - start) + text.length > area.maxLength) {
+      if (status) status.textContent = full;
+      return area.focus();
+    }
     area.focus();
     area.setSelectionRange(start, end);
     if (!document.execCommand("insertText", false, text)) {
