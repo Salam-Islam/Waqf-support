@@ -4,7 +4,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   const field = document.getElementById("reponses-filtre");
   if (!field) return;
-  const KEPT = "waqf-reponses-filtre";
+  const KEPT = "waqf.reponses-filtre";
   const said = document.getElementById("reponses-trouvees");
   const fold = (text) => text.normalize("NFD").replace(/[\p{M}\u0640]/gu, "").replace(/\u0671/g, "\u0627").toLowerCase();
   const rows = [...document.querySelectorAll(".file .conversation")].map((row) => [row, fold(row.querySelector(".conv-name").textContent)]);
@@ -20,7 +20,8 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   // Ouvrir une réponse recharge la page : le filtre reste. Venir d'ailleurs repart de la liste entière.
   const from = document.referrer && new URL(document.referrer);
-  if (from && from.origin === location.origin && from.pathname.startsWith("/responses")) field.value = sessionStorage.getItem(KEPT) ?? "";
+  const back = performance.getEntriesByType("navigation")[0]?.type === "back_forward";
+  if (back || (from && from.origin === location.origin && from.pathname.startsWith("/responses"))) field.value = sessionStorage.getItem(KEPT) ?? "";
   field.closest("p").hidden = false;
   filter();
   document.querySelector(".file .conversation[aria-current]:not([hidden])")?.scrollIntoView({ block: "nearest" });

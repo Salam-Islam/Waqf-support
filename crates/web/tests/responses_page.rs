@@ -395,12 +395,22 @@ async fn ac_p1_t22_responses_list_tells_state_in_words() -> R<()> {
         sqlx::query_scalar("SELECT id::text FROM responses WHERE title = 'À jour'").fetch_one(&pool).await?;
     let html = get(&app, &format!("/responses/{id}"), &arabic).await?.1;
     assert!(html.contains("<h1><bdi>محدّث</bdi></h1>"), "le même titre sur la réponse ouverte : {html}");
-    // Une langue de l'outil manque : la ligne dit combien sont à jour.
-    sqlx::query("DELETE FROM response_revisions WHERE lang = 'en' AND response_id = $1::uuid")
-        .bind(&id)
-        .execute(&pool)
-        .await?;
-    assert!(line(&get(&app, "/responses", &agent).await?.1, "À jour")?.contains(">2 langues à jour</span>"));
+    // Une langue de l'outil manque, même remplacée par une autre : la ligne dit combien sont à jour.
+    for (change, words) in [
+        ("UPDATE response_revisions SET lang = 'de'", "3 langues à jour"),
+        ("DELETE FROM response_revisions", "2 langues à jour"),
+    ] {
+        let from = if change.starts_with("UPDATE") { "en" } else { "de" };
+        sqlx::query(sqlx::AssertSqlSafe(format!("{change} WHERE lang = $2 AND response_id = $1::uuid")))
+            .bind(&id)
+            .bind(from)
+            .execute(&pool)
+            .await?;
+        assert!(
+            line(&get(&app, "/responses", &agent).await?.1, "À jour")?.contains(&format!(">{words}</span>")),
+            "{words}"
+        );
+    }
     Ok(())
 }
 

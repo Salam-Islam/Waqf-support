@@ -117,9 +117,9 @@ fn marks(tr: &i18n::Tr<'_>, row: &Summary) -> Vec<(&'static str, String)> {
     }
     let state = match (row.late.as_slice(), row.languages.len()) {
         ([one], _) => Some(("warn", tr.with("responses-late-one", language_name(tr, one.as_str())))),
+        // Toutes les langues de l'outil y sont, et rien en retard : rien à dire (P1-T30).
+        ([], _) if tr.languages().iter().all(|l| row.languages.iter().any(|have| have.as_str() == l.code)) => None,
         ([], 0 | 1) => Some(("plain", tr.with("responses-only", language_name(tr, row.source_lang.as_str())))),
-        // Toutes les langues de l'outil et rien en retard : rien à dire (P1-T30).
-        ([], all) if all >= tr.languages().len() => None,
         ([], all) => Some(("plain", tr.with("responses-up-to-date", all))),
         (late, _) => Some(("warn", tr.with("responses-late-many", late.len()))),
     };

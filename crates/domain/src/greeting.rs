@@ -2,6 +2,8 @@
 //! message lui-même n'est jamais touché. Dans le doute, rien n'est sauté : un morceau ne compte que si tous ses mots sont de
 //! salutation et s'il finit par un signe ou une fin de ligne (« Salam l'écran est noir » reste entier).
 
+use crate::limits::{GREETING_MAX_PARTS, GREETING_MAX_WORDS};
+
 /// Mots qui saluent à eux seuls, comme les rend [`plain`].
 const GREETINGS: [&str; 34] = [
     "salam",
@@ -86,12 +88,10 @@ const COMPANIONS: [&str; 44] = [
     "طيبة",
     "وسهلا",
 ];
-/// Au plus ce nombre de morceaux sautés (« Salam aleykoum, bonjour à tous, »), de ce nombre de mots chacun.
-const MAX_PARTS: usize = 3;
-const MAX_WORDS: usize = 8;
 
+/// Pas le deux-points : « Essalem : écran noir » nomme peut-être une mosquée.
 fn ends_part(c: char) -> bool {
-    matches!(c, ',' | '.' | '!' | ';' | ':' | '،' | '؛' | '…' | '\n' | '\r')
+    matches!(c, ',' | '.' | '!' | ';' | '،' | '؛' | '…' | '\n' | '\r')
 }
 
 /// Un mot comparable : minuscules, apostrophe droite, sans signe de voyelle arabe.
@@ -107,10 +107,10 @@ fn greets(part: &str) -> bool {
     let words: Vec<String> = part
         .split(|c: char| c.is_whitespace() || c == '-')
         .filter(|w| !w.is_empty())
-        .take(MAX_WORDS + 1)
+        .take(GREETING_MAX_WORDS + 1)
         .map(plain)
         .collect();
-    words.len() <= MAX_WORDS
+    words.len() <= GREETING_MAX_WORDS
         && words.iter().any(|w| GREETINGS.contains(&w.as_str()))
         && words.iter().all(|w| GREETINGS.contains(&w.as_str()) || COMPANIONS.contains(&w.as_str()))
 }
@@ -119,7 +119,7 @@ fn greets(part: &str) -> bool {
 #[must_use]
 pub fn after_greeting(text: &str) -> &str {
     let mut rest = text.trim_start();
-    for _ in 0..MAX_PARTS {
+    for _ in 0..GREETING_MAX_PARTS {
         let Some((part, after)) = rest.split_once(ends_part) else { break };
         if !greets(part) {
             break;
@@ -142,7 +142,7 @@ mod tests {
             ("Bonjour Madame, Monsieur,\nJe", "Je"),
             ("Bonjour à toute l’équipe,\nJe", "Bonjour à toute l’équipe,\nJe"),
             ("Bonjour l’équipe…\nJe", "Je"),
-            ("  Hi all: it stopped", "it stopped"),
+            ("  Hi all; it stopped", "it stopped"),
             ("السلامُ عليكم ورحمة الله وبركاته،\nالشاشة لا تعمل", "الشاشة لا تعمل"),
             ("مرحبا\r\nكيف أغير المسجد؟", "كيف أغير المسجد؟"),
         ] {
@@ -159,6 +159,7 @@ mod tests {
             "Bonjour,\n\n...",
             "Salam de Lyon, rien ne marche",
             "à tous, une question",
+            "Essalem : écran noir",
             "L'écran est noir. Bonjour, Salam",
             "hi hi hi hi hi hi hi hi hi, suite",
             "",

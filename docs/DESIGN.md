@@ -112,7 +112,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Une ligne de liste (P1-T30) : ce qui distingue une demande d'une autre. Pas de salutation ; marques et aperçu sur une ligne
   (`.conv-bas`) ; rien sur ce qui va bien. Un repli de page (`.repli`, `.plus`) est un trait et un chevron, jamais un cadre, et deux
   traits ne se suivent jamais. Une page a une seule ligne de retour (`.back`), au-dessus de son titre. Une liste qui se filtre tient sur
-  une ligne (`.filtres`), son bouton discret. Un code se propose d'après le libellé (`data-code-de`), sous lui.
+  une ligne (`.filtres`), son bouton discret. Un code se propose d'après le libellé (`data-code-de`).
 - Autres pages (P1-T22e, `page.html`) : la même navigation, au même endroit, puis une colonne qui défile. En tête, le titre
   (20 px), une phrase, et l'action principale de l'autre côté ; un seul bouton plein. Une page de second rang (une personne, une
   invitation, une passkey) porte au-dessus de son titre un lien vers la page qui la contient. L'entrée marquée est celle de la page

@@ -898,8 +898,10 @@ label > input:not([type="checkbox"], [type="radio"]) { display: block; margin-bl
 :is(.reglages-form, .response-form, .tag-form) .hint { margin-block: var(--u1) 0; }
 :is(.reglages-form, .response-form, .tag-form) > p:has(> button) { margin-block-start: var(--u5); }
 .reglages-form > p > button + a { margin-inline-start: var(--u3); }
-.filtres { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u3) var(--u4); margin-block-end: var(--u4); }
+.cles:has(+ .repli) { margin-block-end: 0; }
+.filtres { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u3) var(--u4); margin-block: var(--u2) var(--u4); }
 form.filtres.filtres > :is(label, p) { margin: 0; }
+form.filtres > .hint { order: 1; flex-basis: 100%; }
 textarea { display: block; inline-size: 100%; max-inline-size: 75ch; margin-block-end: 0.5rem; padding-block: 0.5rem; }
 button, .button {
   display: inline-flex;
@@ -1035,6 +1037,7 @@ main > .warnings { margin-block: 0.75rem; }
 .cote-a-cote { display: flex; flex-wrap: wrap; gap: 0 var(--u4); }
 .cote-a-cote > label { flex: 1 1 12rem; }
 .cles .article > .repli { flex: 1 0 100%; margin: 0; }
+.cles li .repli { border-block: 0; }
 .corps h3 { font-size: var(--t-15); }
 .passages { margin: 0; padding: 0; list-style: none; }
 .passage, .face { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--u1) var(--u6); margin: 0; }
@@ -1686,7 +1689,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .parcours-place form { display: flex; }
 .parcours-place .icon-button { inline-size: var(--bouton); block-size: var(--bouton); border-radius: var(--angle); }
 .parcours-gestes { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); }
-.parcours-liste .repli { margin-block-start: 0; border-block: 0; }
+.parcours-liste .repli { margin-block-start: 0; }
 .parcours-liste form p { margin-block-end: var(--u3); }
 .parcours-liste .repli > p { margin: 0 0 var(--u4); }
 .parcours-tete h3 { margin: 0; font-size: var(--t-15); }

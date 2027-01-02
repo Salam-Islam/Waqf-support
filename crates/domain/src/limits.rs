@@ -1635,3 +1635,8 @@ pub const PHONE_MIN_DIGITS: usize = 8;
 pub const PHONE_MAX_DIGITS: usize = 18;
 pub const PHONE_MAX_GAP: usize = 2;
 pub const PHONE_FULL_DIGITS: usize = 10;
+
+/// Salutation d'ouverture sautée dans un aperçu (`greeting`, P1-T30) : morceaux au plus (« Salam aleykoum, bonjour à tous, »),
+/// et mots au plus dans chacun.
+pub const GREETING_MAX_PARTS: usize = 3;
+pub const GREETING_MAX_WORDS: usize = 8;

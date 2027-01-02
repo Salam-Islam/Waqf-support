@@ -595,11 +595,8 @@ async fn ac_p1_t30_list_skips_the_greeting() -> R<()> {
     ] {
         message(&pool, n, kind, delivery, body, age).await?;
         let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
-        let preview = html
-            .split("class=\"preview\"")
-            .nth(1)
-            .and_then(|rest| rest.split("</p>").next())
-            .ok_or("aperçu absent")?;
+        let preview =
+            html.split("class=\"preview\"").nth(1).and_then(|rest| rest.split("</p>").next()).ok_or("aperçu absent")?;
         assert!(preview.contains(kept) && !preview.contains("Salam") && !preview.contains("Bonjour"), "{preview}");
         let (_, html) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
         assert!(html.contains(body.split(',').next().unwrap_or_default()), "{html}");
