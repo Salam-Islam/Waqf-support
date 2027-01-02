@@ -1,7 +1,7 @@
 # Mettre en production : la liste, dans l'ordre
 
 Pour l'équipe qui héberge l'outil, et pour le propriétaire du projet. Chaque ligne dit qui agit, quoi faire et **la preuve à garder**.
-Les étapes se suivent : aucune vraie boîte n'est branchée avant la fin de l'étape 4 (porte de production, PLAN P8-T0).
+Les étapes se suivent : aucune vraie boîte n'est branchée avant la fin de l'étape 5 (porte de production, PLAN P8-T0).
 Le détail des commandes reste dans les guides cités ; ici, seulement l'ordre et les preuves.
 
 **Qui** : **H**, l'équipe qui héberge (serveur, domaine, sauvegardes) ; **P**, le propriétaire dans l'application ; **R**, la personne
@@ -12,7 +12,7 @@ Une seule pile sert partout, pour l'essai comme pour la production : `deploy/sta
 
 ## Ce qui manque encore (2 janvier 2027)
 
-À savoir avant de fixer une date. Tant que les quatre premières lignes sont ouvertes, l'étape 4 ne peut pas finir.
+À savoir avant de fixer une date. Tant que les quatre premières lignes sont ouvertes, aucune vraie boîte n'est branchée.
 
 | Manque | Qui peut le lever |
 |---|---|
@@ -46,7 +46,7 @@ Une seule pile sert partout, pour l'essai comme pour la production : `deploy/sta
 
 **D'où viennent ces chiffres.** Mesure du 2 janvier 2027, version 0.10.0, vrais conteneurs de `deploy/stack`, sur une machine de
 développement (4 cœurs, 16 Go) : **ce n'est pas un vrai serveur**, et le système lui-même n'est pas compté. Données inventées : 36 000
-demandes, 60 pages par seconde, 300 emails reçus d'un coup. Les trois dernières lignes additionnent les plus hauts de chaque conteneur.
+demandes, 60 pages par seconde, 300 emails reçus d'un coup. La première ligne est le plus haut total vu d'un coup ; les autres y ajoutent le plus haut de chaque option.
 
 | Conteneur | Au repos | Le plus haut vu | Plafond posé |
 |---|---|---|---|
@@ -100,13 +100,18 @@ Une boîte d'essai chez **le même fournisseur** que la vraie, et des messages i
 | 4.6 | Mettre à jour et revenir en arrière, dès qu'une version plus récente existe | H | `sudo waqf update`, puis `sudo waqf rollback` | `sudo waqf status` bon après chacun |
 | 4.7 | Test d'intrusion, puis corrections | P | SECURITY §15 | rapport sans faille haute ouverte |
 
-Après 4.5, effacer la machine d'exercice : elle contient les données en clair. Refaire l'exercice chaque mois.
+Après 4.5, effacer la machine d'exercice : elle contient les données en clair. Avec un autre nom de domaine que le vrai, `sudo waqf domain` d'abord :
+sinon les clés d'accès n'ouvrent rien (OPERATIONS §3).
+
+**Refaire l'exercice chaque mois, mais plus jamais en laissant sortir la machine d'exercice vers le courrier.** Une fois la vraie boîte en service, la
+copie la contient : la machine d'exercice la relèverait et enverrait ses propres annonces, sondes et empreintes, qui deviendraient de fausses demandes en
+production. **Avant** `sudo waqf restore`, fermer chez l'hébergeur ses sorties vers les ports 465, 587 et 993, et ne jamais y lancer `sudo waqf resume`.
 
 ## 5. Comptes et données
 
 | N° | Quoi | Qui | Comment | Preuve |
 |---|---|---|---|---|
-| 5.1 | Un second propriétaire et au moins deux administrateurs | H, P | page « Équipe » pour inviter ; puis `owner-add` sur le serveur pour le second propriétaire (OPERATIONS §2) | page « Qui peut quoi » relue |
+| 5.1 | Un second propriétaire et au moins deux administrateurs | H, P | page « Équipe » pour inviter ; puis `owner-add` sur le serveur pour le second propriétaire (OPERATIONS §2) | page « Équipe » relue |
 | 5.2 | Double authentification pour qui peut modifier le code ou publier une version, et branche `main` protégée | P, ou H avec sa propre copie du dépôt | réglages GitHub | les deux réglages relus à deux |
 | 5.3 | Page « Association et confidentialité » remplie, hébergeur et fournisseur de la copie compris | R, P | « Réglages » ; âge maximal d'une sauvegarde : 35 jours au moins | la politique s'ouvre en FR, AR et EN sans être connecté |
 | 5.4 | Avis d'un juriste sur la politique : des messages peuvent révéler une conviction religieuse (RGPD, article 9) | R | SECURITY §7 | avis écrit |
@@ -120,23 +125,25 @@ Après 4.5, effacer la machine d'exercice : elle contient les données en clair.
 | N° | Quoi | Qui | Comment | Preuve |
 |---|---|---|---|---|
 | 6.1 | SPF, DKIM et DMARC du vrai domaine | H | EMAIL §4.3 ; `dig +short TXT _dmarc.<domaine>` | un message envoyé par la vraie boîte affiche `spf=pass`, `dkim=pass` et `dmarc=pass` chez son destinataire |
-| 6.2 | Ajouter la vraie boîte **hors service**, la mettre en marche parallèle, et seulement ensuite en service | H, P | OPERATIONS §2, « Marche parallèle d'une boîte » | la commande répond « marche parallèle » ; une réponse d'essai affiche « retenue, non envoyée » |
-| 6.3 | Comparer chaque jour, de 2 à 4 semaines | P | page des écarts, `/admin/gaps` | 14 jours de suite sans email perdu |
-| 6.4 | Décider d'ouvrir ou non | P, R | critères de [`MIGRATION_INTERCOM.md`](MIGRATION_INTERCOM.md) §4 | décision écrite |
-| 6.5 | Débrancher l'ancien outil de la boîte, **puis** rallumer l'envoi | H | `mailbox-send-mode … live` (OPERATIONS §2) | première vraie réponse reçue par une personne prévenue |
-| 6.6 | Formulaire du site, puis redirections de l'ancien centre d'aide | P, H | [`INTEGRATION.md`](INTEGRATION.md) ; MIGRATION_INTERCOM §3 | un message du site devient une demande |
-| 6.7 | Observer 30 jours avant de résilier l'ancien outil | P | `/admin/gaps` et `sudo waqf status` | rien d'inexpliqué |
+| 6.2 | Exporter et archiver, chiffré, tout l'ancien outil (articles, réponses types, historique) | P, R | [`MIGRATION_INTERCOM.md`](MIGRATION_INTERCOM.md) §1 et §3 | une archive relue par une seconde personne |
+| 6.3 | Ajouter la vraie boîte **hors service**, la mettre en marche parallèle, régler son `authserv_id` (comme en 4.2), et seulement ensuite la mettre en service | H, P | OPERATIONS §2, « Marche parallèle d'une boîte » | la commande répond « marche parallèle » ; une réponse d'essai affiche « retenue, non envoyée » |
+| 6.4 | Comparer chaque jour, de 2 à 4 semaines | P | page des écarts, `/admin/gaps` | 14 jours de suite sans email perdu |
+| 6.5 | Décider d'ouvrir ou non | P, R | critères de [`MIGRATION_INTERCOM.md`](MIGRATION_INTERCOM.md) §4 | décision écrite |
+| 6.6 | Clore dans l'outil les demandes auxquelles l'ancien outil a déjà répondu : une réponse retenue ne change pas leur état, et quelqu'un pourrait répondre une seconde fois. Ce qui reste ouvert dans l'ancien outil s'y termine | P | liste « Libres » et demandes de chacun | il ne reste que des demandes sans réponse |
+| 6.7 | Débrancher l'ancien outil de la boîte, **puis** rallumer l'envoi | H | `mailbox-send-mode … live` (OPERATIONS §2) | première vraie réponse reçue par une personne prévenue |
+| 6.8 | Formulaire du site, puis redirections de l'ancien centre d'aide | P, H | [`INTEGRATION.md`](INTEGRATION.md) ; MIGRATION_INTERCOM §3 | un message du site devient une demande |
+| 6.9 | Observer 30 jours avant de résilier l'ancien outil | P | `/admin/gaps` et `sudo waqf status` | rien d'inexpliqué ; l'archive de 6.2 se relit |
 
-**Revenir en arrière.** Jusqu'à 6.5, rien à défaire : l'ancien outil sert toujours. Après, remettre la boîte en marche parallèle, puis rebrancher
-l'ancien outil : les deux ne doivent jamais répondre ensemble.
+**Revenir en arrière.** Jusqu'à 6.6, rien à défaire : l'ancien outil sert toujours. Après, remettre la boîte en marche parallèle, puis rebrancher
+l'ancien outil : les deux ne doivent jamais répondre ensemble. Remettre aussi l'ancien script sur le site, car le formulaire ne marche pas en marche parallèle.
 
 ## 7. Ensuite
 
 | Quand | Quoi | Où |
 |---|---|---|
 | Chaque jour | `sudo waqf status` et la page des écarts | OPERATIONS §4 |
-| Chaque mois | Restauration complète (4.5) ; une vérification de l'audit | OPERATIONS §3 et §4 |
+| Chaque mois | Restauration complète (4.5, sorties vers le courrier fermées **avant**) ; une vérification de l'audit | OPERATIONS §3 et §4 |
 | 35 jours après 3.2 | Les copies du premier jour ont disparu chez le fournisseur | OPERATIONS §3 |
-| Chaque trimestre | Revue des accès, page « Qui peut quoi » | SECURITY §15 |
+| Chaque trimestre | Revue des accès, page « Équipe » | SECURITY §15 |
 | À chaque version | Lire « À faire avant » et « Retour arrière » | [`VERSIONS.md`](VERSIONS.md) |
 | En cas d'incident | Fiches R1 à R7 | OPERATIONS §6 |
