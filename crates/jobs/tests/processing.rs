@@ -159,8 +159,15 @@ async fn ac_p6_t4_slow_model_never_blocks_routing() -> TestResult {
     .execute(&pool)
     .await?;
     let mut f = Fixture::new(pool.clone(), "slow-model").await?;
-    let date = "Received: from x by y; Fri, 04 Dec 2026 10:00:00 +0000\r\n";
-    f.receive(MailFolder::Inbox, email("nadia@example.net", "un@example.net", date, "Mon écran est noir.")).await?;
+    // Sans date : un email de plus de sept jours n'est pas réparti.
+    let undated = |from: &str, id: &str, text: &str| {
+        email(from, id, "", text)
+            .lines()
+            .filter(|line| !line.starts_with("Date:"))
+            .map(|line| format!("{line}\r\n"))
+            .collect::<String>()
+    };
+    f.receive(MailFolder::Inbox, undated("nadia@example.net", "un@example.net", "Mon écran est noir.")).await?;
     let called = std::sync::Arc::new(tokio::sync::Notify::new());
     let drafter = jobs::ai_drafts::Drafter {
         pool: pool.clone(),
@@ -176,7 +183,7 @@ async fn ac_p6_t4_slow_model_never_blocks_routing() -> TestResult {
     let mut pause = Never;
     let arrival = async {
         called.notified().await;
-        f.receive(MailFolder::Inbox, email("karim@example.net", "deux@example.net", date, "Je voudrais aider.")).await
+        f.receive(MailFolder::Inbox, undated("karim@example.net", "deux@example.net", "Je voudrais aider.")).await
     };
     tokio::select! {
         () = jobs::ai_drafts::run(&drafter, &clock, &mut pause) => return Err("le modèle a répondu".into()),
