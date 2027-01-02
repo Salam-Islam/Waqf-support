@@ -418,15 +418,11 @@ async fn ac_p2_t2c_cleanup_skipped_while_lock_held() -> R {
     let exists = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)";
     let kept: bool = sqlx::query_scalar(exists).bind(build.as_str()).fetch_one(&mut holder).await?;
     sqlx::query("SELECT pg_advisory_unlock_shared($1)").bind(db::TEMPLATE_LOCK).execute(&mut holder).await?;
-    // Libre : d'autres tests peuvent le tenir un instant, on réessaie (borné).
-    let mut ran = false;
-    for _ in 0..50 {
-        ran = db::clean_stale(&mut cleaner, &current).await?;
-        if ran {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // Libre : les copies des autres tests se relaient sous le verrou partagé, et un essai sans attente peut ne jamais tomber entre deux.
+    // La session attend donc son tour dans la file, puis le nettoyage reprend le verrou qu'elle a déjà.
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(db::TEMPLATE_LOCK).execute(&mut cleaner).await?;
+    let ran = db::clean_stale(&mut cleaner, &current).await?;
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(db::TEMPLATE_LOCK).execute(&mut cleaner).await?;
     let left: bool = sqlx::query_scalar(exists).bind(build.as_str()).fetch_one(&mut holder).await?;
     db::drop_unused_database(&mut holder, &build).await?;
     assert!(!while_held && kept, "nettoyage fait malgré le verrou tenu (fait : {while_held}, base gardée : {kept})");
