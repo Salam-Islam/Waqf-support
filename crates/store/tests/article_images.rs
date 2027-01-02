@@ -16,6 +16,7 @@ use store::articles::{self, ArticlesError, NewArticle, Place};
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const PUBLISHER: &str = "0190a8f0-0000-7000-8000-00000000000b";
+const COLLEAGUE: &str = "0190a8f0-0000-7000-8000-0000000000bb";
 const NOW: i64 = 1_798_000_000_000_001;
 const FOREIGN_KEY: &str = "23503";
 const SETTLED: &str = "23000";
@@ -217,6 +218,7 @@ async fn ac_p4_t1e_stored_images_bounded() -> R {
     let mut desk = desk(&pool).await?;
     let fill = "INSERT INTO article_images (source, author_id, created_at)
                 SELECT 'x', $1::uuid, now() FROM generate_series(1, $2)";
+    sqlx::query("UPDATE service_settings SET person_images = 3000").execute(&pool).await?;
     // Chaque image en attente réserve la place de sa plus grande copie : 8 Mio, 256 fois dans 2 Gio.
     sqlx::query(fill).bind(PUBLISHER).bind(255).execute(&pool).await?;
     let max = limits::ARTICLE_IMAGE_MAX_BYTES;
@@ -235,11 +237,94 @@ async fn ac_p4_t1e_stored_images_bounded() -> R {
          SELECT 'refused', 'unreadable', $1::uuid, now(), now() FROM generate_series(1, $2)",
     )
     .bind(PUBLISHER)
-    .bind(i32::try_from(limits::ARTICLE_IMAGES_STORED_MAX - 1)?)
+    .bind(i32::try_from(limits::ARTICLE_IMAGES_STORED_USUAL - 1)?)
     .execute(&pool)
     .await?;
     assert!(desk.add(6).await?.is_ok());
     assert_eq!(desk.add(6).await?, Err(ArticlesError::TooMany));
+    // P2-T58 : la place en tout se règle.
+    sqlx::query("UPDATE service_settings SET library_images = 1001").execute(&pool).await?;
+    assert!(desk.add(6).await?.is_ok());
+    assert_eq!(desk.add(6).await?, Err(ArticlesError::TooMany));
+    assert_eq!(article_images::held(&pool).await?, 1_001);
+    Ok(())
+}
+
+/// `count` images refusées, que rien ne cite, envoyées par `author`.
+async fn refused(pool: &PgPool, author: &str, count: i32) -> R {
+    sqlx::query(
+        "INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
+         SELECT 'refused', 'unreadable', $1::uuid, now(), now() FROM generate_series(1, $2)",
+    )
+    .bind(author)
+    .bind(count)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// P2-T58 : une personne garde au plus le nombre réglé d'images hors articles ; celles d'un article, même retirées de son texte après
+/// une mise en ligne, et celles des collègues ne comptent pas.
+#[tokio::test]
+async fn ac_p2_t58_images_of_one_person_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *desk.conn).await?;
+    sqlx::query("UPDATE service_settings SET person_images = 10").execute(&pool).await?;
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'b@example.org', 'B', 'agent')")
+        .bind(COLLEAGUE)
+        .execute(&pool)
+        .await?;
+    refused(&pool, COLLEAGUE, 30).await?;
+    refused(&pool, PUBLISHER, 8).await?;
+    let (shown, kept) = (desk.ready().await?, desk.ready().await?);
+    assert_eq!(desk.add(6).await?, Err(ArticlesError::TooManyOwn));
+    assert_eq!(article_images::held(&pool).await?, 40, "rien n'est rangé");
+
+    // Une image dans la copie de travail d'un article ne compte plus.
+    let at = desk.at().await?;
+    let body = text(&format!("![a]({}) ![b]({})", address(shown), address(kept)))?;
+    articles::revise(&mut desk.conn, &desk.editor, at, &body, None, now()?).await?;
+    assert!(desk.add(6).await?.is_ok() && desk.add(6).await?.is_ok());
+    assert_eq!(desk.add(6).await?, Err(ArticlesError::TooManyOwn));
+    // Retirée du texte, elle compte de nouveau ; celle d'une version publiée, non.
+    desk.publish(&format!("![a]({})", address(shown))).await??;
+    sqlx::query("DELETE FROM article_images WHERE state = 'pending'").execute(&pool).await?;
+    sqlx::query("UPDATE articles SET body_md = 'sans image'").execute(&pool).await?;
+    assert!(desk.add(6).await?.is_ok(), "huit refusées et une retirée");
+    assert_eq!(desk.add(6).await?, Err(ArticlesError::TooManyOwn));
+
+    // Un réglage illisible en base n'ouvre rien.
+    // L'envoi refusé s'annule à la requête suivante de sa connexion : sans elle, son verrou bloquerait `ALTER TABLE`.
+    sqlx::query("SELECT 1").execute(&mut *desk.conn).await?;
+    sqlx::query("ALTER TABLE service_settings DROP CONSTRAINT service_settings_person_images_check")
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE service_settings SET person_images = 0").execute(&pool).await?;
+    assert_eq!(desk.add(6).await?, Err(ArticlesError::Corrupt));
+    // Une panne de la base garde son code : ce n'est pas une donnée abîmée.
+    sqlx::query("SELECT 1").execute(&mut *desk.conn).await?;
+    sqlx::query("ALTER TABLE service_settings RENAME COLUMN person_images TO ailleurs").execute(&pool).await?;
+    assert_eq!(desk.add(6).await?, Err(ArticlesError::Database { code: Some("42703".to_owned()) }));
+    Ok(())
+}
+
+/// P2-T58 : deux envois au même moment, une seule place : un seul passe.
+#[tokio::test]
+async fn ac_p2_t58_two_uploads_at_once_share_one_place() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let desk = desk(&pool).await?;
+    sqlx::query("UPDATE service_settings SET person_images = 10").execute(&pool).await?;
+    refused(&pool, PUBLISHER, 9).await?;
+    let (mut one, mut two) = (pool.acquire().await?, pool.acquire().await?);
+    let (images, file, at) = (desk.editor.images(), file(6)?, now()?);
+    let (a, b) = tokio::join!(
+        article_images::add(&mut one, &images, &file, at),
+        article_images::add(&mut two, &images, &file, at)
+    );
+    assert!(a.is_ok() != b.is_ok(), "un seul passe : {a:?}, {b:?}");
+    assert!([a.err(), b.err()].contains(&Some(ArticlesError::TooManyOwn)));
+    assert_eq!(article_images::held(&pool).await?, 10);
     Ok(())
 }
 

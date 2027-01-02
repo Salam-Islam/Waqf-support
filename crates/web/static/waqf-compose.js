@@ -1110,6 +1110,7 @@
       });
       const address = res.status === 201 ? await res.text() : "";
       if (/^\/media\/[0-9a-f-]{36}$/.test(address)) return { address };
+      if (res.status === 409 && (await res.text()) === "person") return { said: "person" };
       return { said: reason(res, REFUSALS) ?? "failed" };
     } catch {
       return { said: "failed" };

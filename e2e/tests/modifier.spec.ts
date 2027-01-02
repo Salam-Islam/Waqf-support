@@ -1297,8 +1297,8 @@ test("ac_p5_t7_image_sent_from_a_block_e2e", async ({ page, context }, info) => 
   await swap.click();
   await expect(input).toHaveAttribute("aria-describedby", "ajouter-image-aide");
   await input.setInputFiles(file("b.png", "image/png", png));
-  for (const [status, said] of [[401, "Votre session est finie"], [429, "D’autres envois sont en cours"], [413, "dépasse 10 Mio"]] as const) {
-    await page.route("**/kb/images", (route) => route.fulfill({ status, body: "" }), { times: 1 });
+  for (const [status, said] of [[401, "Votre session est finie"], [429, "D’autres envois sont en cours"], [413, "dépasse 10 Mio"], [409, "permis par personne"]] as const) {
+    await page.route("**/kb/images", (route) => route.fulfill({ status, body: status === 409 ? "person" : "" }), { times: 1 });
     await send.click();
     await expect(palette).toContainText(said);
   }
@@ -1345,7 +1345,7 @@ test("ac_p5_t7_image_sent_from_a_block_e2e", async ({ page, context }, info) => 
   await expect(swap).toBeFocused();
   expect(kept(200).image).not.toBe(first);
   expect(kept(200)).toMatchObject({ text: { fr: "Écran noir" }, next: 5 });
-  expect(problems.filter((said) => !/ (415|401|429|413|403) |ERR_FAILED/.test(said))).toEqual([]);
+  expect(problems.filter((said) => !/ (415|401|409|429|413|403) |ERR_FAILED/.test(said))).toEqual([]);
 });
 
 const offset = (id: number) => sql(`SELECT x || ',' || y FROM bot_layout WHERE block = ${id}`);

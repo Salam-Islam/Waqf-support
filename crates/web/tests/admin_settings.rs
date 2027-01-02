@@ -1583,3 +1583,49 @@ async fn ac_p2_t40_pauses_saved_or_explained() -> R<()> {
     }
     Ok(())
 }
+
+/// P2-T58 : la place des images se règle à l'écran (D17) : bornes dites, page périmée refusée, journal.
+#[tokio::test]
+async fn ac_p2_t58_image_room_saved_or_explained() -> R<()> {
+    const IMAGES: &str = "/admin/settings/images";
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let form = |version: i64, total: &str, person: &str| {
+        format!("images_version={version}&library_images={total}&person_images={person}")
+    };
+    let (_, agent) = account(&pool, "g@example.org", "agent", Some(2)).await?;
+    assert_eq!(post(&app, IMAGES, &agent, &form(0, "2000", "50"), false).await?.0, StatusCode::NOT_FOUND);
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (status, html) = post(&app, IMAGES, &admin, &form(0, "2000", "50"), false).await?;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "Réglages enregistrés.",
+        r#"name="images_version" value="1""#,
+        r#"name="library_images" value="2000" min="100" max="3000""#,
+        r#"name="person_images" value="50" min="10" max="3000""#,
+        "place pour 2000",
+    ] {
+        assert!(html.contains(part), "{part} : {html}");
+    }
+    let (status, html) = post(&app, IMAGES, &admin, &form(1, "2000", "50"), false).await?;
+    assert_eq!((status, html.contains("Aucun changement")), (StatusCode::OK, true));
+    for (sent, message, kept) in [
+        (form(1, "3001", "50"), "Valeur hors des limites : Images gardées en tout", r#"value="3001""#),
+        (form(1, "2000", ""), "Valeur hors des limites : Images par personne", r#"value="2000""#),
+    ] {
+        let (status, html) = post(&app, IMAGES, &admin, &sent, false).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{sent}");
+        assert!(html.contains(message) && html.contains(kept), "{sent} : {html}");
+        assert!(html.contains(r#"name="images_version" value="1""#), "{html}");
+    }
+    // Page périmée, ou version absente.
+    assert_eq!(post(&app, IMAGES, &admin, &form(0, "500", "50"), false).await?.0, StatusCode::CONFLICT);
+    assert_eq!(post(&app, IMAGES, &admin, "library_images=500&person_images=50", false).await?.0, StatusCode::CONFLICT);
+    let changed: Vec<String> = sqlx::query_scalar(
+        "SELECT (details->>'setting') || ' ' || (details->>'to') FROM audit.audit_log WHERE action = 'settings.changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(changed, ["library_images 2000", "person_images 50"]);
+    Ok(())
+}

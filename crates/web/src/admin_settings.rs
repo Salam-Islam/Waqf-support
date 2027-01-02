@@ -16,18 +16,20 @@ use domain::bot::review::ReviewEvery;
 use domain::limits;
 use domain::pause::Pauses;
 use domain::routing::{FollowUps, Routing};
-use domain::service_settings::{ANONYMISE, BOT_REVIEW, Everyday, Field, Lasting, Reminders, SettingError};
+use domain::service_settings::{ANONYMISE, BOT_REVIEW, Everyday, Field, ImageRoom, Lasting, Reminders, SettingError};
 use domain::signature::{SignatureError, Signatures};
 use serde::Deserialize;
+use store::article_images::held;
 use store::conversation::{Aging, PgRepo, RepoError};
 use store::service_settings::{
-    SaveError, Saved, SettingsReauth, save_bot_review as store_review, save_everyday, save_lasting as store_lasting,
-    save_pauses as store_pauses, save_reminders as store_reminders, save_signatures, signatures,
+    SaveError, Saved, SettingsReauth, image_room, save_bot_review as store_review, save_everyday, save_image_room,
+    save_lasting as store_lasting, save_pauses as store_pauses, save_reminders as store_reminders, save_signatures,
+    signatures,
 };
 use store::sessions::ReauthPurpose;
 use store::{anonymise, retention};
 
-use crate::admin_home::{SELDOM, spoken};
+use crate::admin_home::{SELDOM, spoken, taken};
 use crate::inbox::Nav;
 use crate::login::refused;
 use crate::reauth::presented;
@@ -40,6 +42,7 @@ const LASTING: &[Field; 10] = &Lasting::FIELDS;
 const REMINDERS: &[Field; 5] = &Reminders::FIELDS;
 const PAUSES: &[Field; 5] = &Pauses::FIELDS;
 const REVIEW: &[Field; 1] = &[BOT_REVIEW];
+const IMAGES: &[Field; 2] = &ImageRoom::FIELDS;
 
 /// Un champ prêt pour l'affichage : `value` vide veut dire « jamais » (`Field::never`).
 pub(crate) struct Input {
@@ -150,10 +153,13 @@ struct SettingsPage<'a> {
     bot: admin_bot_rules::Section,
     /// Jours entre deux revues du bot (P5-T8b3b).
     review: Vec<Input>,
+    /// Place des images gardées (P2-T58).
+    images_version: i64,
+    images: Vec<Input>,
     /// La personne peut changer les réglages sensibles (D20) : fermeture, suppression, protections du bot.
     owner: bool,
-    /// Rappels, pauses, signature : ce qui est en place, dit sur le repli (P1-T27).
-    folded: [String; 4],
+    /// Rappels, pauses, signature, revue, images : ce qui est en place, dit sur le repli (P1-T27).
+    folded: [String; 5],
     /// Une saisie refusée se lit : les replis restent ouverts.
     unfolded: bool,
 }
@@ -258,6 +264,8 @@ pub(crate) struct Draft {
     /// Protections du bot.
     bot: Option<admin_bot_rules::Typed>,
     review: Option<[String; 1]>,
+    /// Version vue et saisie de la place des images.
+    images: Option<(i64, [String; 2])>,
 }
 
 impl Draft {
@@ -285,12 +293,13 @@ pub(crate) async fn show(
         let routing = store::routing::state(&mut conn).await?;
         let every = store::bot_reviews::every(&mut conn).await?;
         let shared = (routing, store::routing::follow_ups(&mut conn).await?);
-        Ok::<_, RepoError>((signatures(&mut conn).await?, shared, every))
+        let images = (image_room(&mut *conn).await?, held(&mut *conn).await?);
+        Ok::<_, RepoError>((signatures(&mut conn).await?, shared, (every, images)))
     };
-    let ((signed, signature_version), (routing, follow_ups), every) = match read.await {
-        Ok(((signed, current), shared, every)) => {
+    let ((signed, signature_version), (routing, follow_ups), (every, ((room, room_version), held))) = match read.await {
+        Ok(((signed, current), shared, beside)) => {
             let typed = draft.signatures.unwrap_or_else(|| (current, signed.texts().map(|t| t.unwrap_or("").into())));
-            ((typed.1, typed.0), shared, every)
+            ((typed.1, typed.0), shared, beside)
         }
         Err(error) => return internal(&error),
     };
@@ -330,6 +339,8 @@ pub(crate) async fn show(
     let pauses = PAUSES.iter().zip(pauses).map(input).collect();
     let review = draft.review.unwrap_or_else(|| shown(REVIEW, [every.days()]));
     let review = REVIEW.iter().zip(review).map(input).collect();
+    let (images_version, images) = draft.images.unwrap_or_else(|| (room_version, shown(IMAGES, room.values())));
+    let images = IMAGES.iter().zip(images).map(input).collect();
     let signatures: Vec<Sign> = SIGNATURES
         .into_iter()
         .zip(signed)
@@ -354,6 +365,7 @@ pub(crate) async fn show(
             offered.join(" · "),
             tr.with("hub-languages", u32::try_from(signed_in).unwrap_or_default()),
             spoken(&tr, &BOT_REVIEW, every.days()),
+            taken(&tr, held, room),
         ];
         render(&SettingsPage {
             tr,
@@ -379,6 +391,8 @@ pub(crate) async fn show(
             signature_max: limits::TEAM_SIGNATURE_MAX_CHARS,
             bot,
             review,
+            images_version,
+            images,
             owner,
             folded,
             unfolded,
@@ -559,6 +573,34 @@ pub(crate) async fn save_bot_review(
         Err(error) => return internal(&error),
     };
     show(&state, &headers, &principal, StatusCode::OK, Some(notice), Draft::default()).await
+}
+
+/// Place des images gardées (P2-T58) : comme les rappels.
+pub(crate) async fn save_images(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
+    let Ok(cap) = can_change_settings(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let seen = field(&form, "images_version").parse().unwrap_or(-1);
+    let typed = typed(IMAGES, &form);
+    let new = match numbers(IMAGES, &typed).and_then(ImageRoom::from_values) {
+        Ok(new) => new,
+        Err(error) => {
+            let draft = Draft { images: Some((seen, typed)), ..Draft::default() };
+            let (code, notice) = (StatusCode::UNPROCESSABLE_ENTITY, Some(Notice::Wrong(error)));
+            return show(&state, &headers, &principal, code, notice, draft).await;
+        }
+    };
+    let saved = async { save_image_room(&mut *state.pool.acquire().await?, &cap, new, seen).await };
+    let (code, notice) = match saved.await {
+        Ok(Saved::Changed) => (StatusCode::OK, Notice::Saved),
+        Ok(Saved::Unchanged) => (StatusCode::OK, Notice::Unchanged),
+        Err(SaveError::Stale) => (StatusCode::CONFLICT, Notice::Stale),
+        Err(error) => return internal(&error),
+    };
+    show(&state, &headers, &principal, code, Some(notice), Draft::default()).await
 }
 
 /// La signature des réponses (P2-T32b) : enregistrée d'un geste, comme le reste du quotidien.

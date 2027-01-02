@@ -35,7 +35,9 @@ pub enum Refusal {
     Image(String, ImageFileError),
     #[error("lien vers l'article « {0} », absent du fichier ou refusé à la lecture")]
     UnknownArticle(String),
-    #[error("plus de place pour les images en attente de copie : attendre quelques minutes, puis relancer")]
+    #[error(
+        "plus de place pour les images en attente de copie : attendre quelques minutes, puis relancer ; si cela continue, relever « Images gardées en tout » dans les réglages, sauf si le poids total (2 Gio) est atteint"
+    )]
     ImagesFull,
     #[error("affichage impossible : {0}")]
     Render(#[from] RenderError),
@@ -399,7 +401,7 @@ impl<F: Fn(&ImportKey) -> Option<Vec<u8>>> Import<'_, F> {
                                 Ok(file) => file,
                                 Err(why) => return Ok(Err(why)),
                             };
-                            match article_images::add(&mut tx, &self.cap.add_images(), &file, self.now).await {
+                            match article_images::add_imported(&mut tx, &self.cap.add_images(), &file, self.now).await {
                                 Ok(id) => id,
                                 Err(ArticlesError::TooMany) => return Ok(Err(Refusal::ImagesFull)),
                                 Err(error) => return own(error).map(Err),

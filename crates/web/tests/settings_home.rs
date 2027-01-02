@@ -533,7 +533,7 @@ async fn ac_p1_t27_seldom_sections_say_their_value_when_folded() -> R {
         .filter_map(|f| f.split_once("</details>"))
         .map(|f| f.0)
         .collect();
-    let [reminders, pauses, signature, review, archives] = folds.as_slice() else {
+    let [reminders, pauses, signature, review, images, archives] = folds.as_slice() else {
         return Err(format!("{} replis", folds.len()).into());
     };
     for (fold, said, field) in [
@@ -542,6 +542,7 @@ async fn ac_p1_t27_seldom_sections_say_their_value_when_folded() -> R {
         (signature, "Aucune", "signature_fr"),
         // P1-T29.
         (review, "30 jours", "bot_review_days"),
+        (images, "0 image gardée · place pour 1000", "person_images"),
         (archives, "archives de la boîte mail", "mailbox_archive_months"),
     ] {
         let (summary, inside) = fold.split_once("</summary>").ok_or("repli")?;
@@ -550,5 +551,35 @@ async fn ac_p1_t27_seldom_sections_say_their_value_when_folded() -> R {
             assert!(!fold.contains(name), "{name}");
         }
     }
+    Ok(())
+}
+
+/// P2-T58 : la place des images est rangée tant qu'il en reste ; presque pleine, elle passe dans « À regarder ».
+#[tokio::test]
+async fn ac_p2_t58_nearly_full_image_room_said_first() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    sqlx::query("UPDATE service_settings SET library_images = 100").execute(&pool).await?;
+    let first = async || -> R<String> {
+        let html = get(&app, HOME, &owner, "fr").await?.1;
+        assert!(html.contains("/admin/settings#images"), "{html}");
+        let top = html.split_once(r#"class="a-regarder""#).ok_or("bloc absent")?.1;
+        Ok(top.split("</section>").next().ok_or("fin")?.to_owned())
+    };
+    let send = async |count: i32| {
+        sqlx::query(
+            "INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
+             SELECT 'refused', 'unreadable', (SELECT id FROM agents), now(), now() FROM generate_series(1, $1)",
+        )
+        .bind(count)
+        .execute(&pool)
+        .await
+    };
+    send(89).await?;
+    assert!(!first().await?.contains("#images"));
+    send(1).await?;
+    let top = first().await?;
+    assert!(top.contains("/admin/settings#images") && top.contains("90 images gardées · place pour 100"), "{top}");
     Ok(())
 }

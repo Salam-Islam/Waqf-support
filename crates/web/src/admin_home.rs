@@ -15,7 +15,9 @@ use domain::outgoing::Sending;
 use domain::profile::Profile;
 use domain::routing::Routing;
 use domain::search::{SearchText, Words, normalize};
-use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule};
+use domain::service_settings::{
+    BOT_REVIEW, Everyday, Field, ImageRoom, Lasting, Reminders, ServiceSettings, SessionRule,
+};
 use domain::team_hours::TeamHours;
 use domain::time_zone::TimeZone;
 use domain::updates::{UpdateMode, Waiting};
@@ -132,6 +134,8 @@ struct Read {
     review: u32,
     /// Fuseau de l'organisation.
     zone: TimeZone,
+    /// Images gardées, et la place qu'elles ont.
+    images: (u32, ImageRoom),
     hours: TeamHours,
     /// Profil que suivent les réglages.
     profile: Option<Profile>,
@@ -173,6 +177,8 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
     let profile = admin_profiles::current(state).await?;
     let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
     let review = store::bot_reviews::every(&mut conn).await?.days();
+    let images =
+        (store::article_images::held(&mut *conn).await?, store::service_settings::image_room(&mut *conn).await?.0);
     let ai = match (
         store::service_settings::ai_drafts(&mut conn).await?.0.on(),
         state.ai.is_some() || state.voice.is_some(),
@@ -204,6 +210,7 @@ async fn read(state: &AppState, principal: &Principal) -> Result<Read, ReadError
         bot: bot(state).await,
         rules,
         review,
+        images,
         zone,
         hours,
         profile,
@@ -249,9 +256,15 @@ pub(crate) fn spoken(tr: &i18n::Tr<'_>, field: &Field, value: u32) -> String {
         name if name.ends_with("_secs") => "settings-seconds",
         name if name.ends_with("_hours") => "settings-hours",
         name if name.ends_with("_months") => "settings-months",
+        name if name.ends_with("_images") => "settings-images-count",
         _ => "settings-days",
     };
     tr.with(unit, value)
+}
+
+/// Images gardées, et la place qu'elles ont.
+pub(crate) fn taken(tr: &i18n::Tr<'_>, held: u32, room: ImageRoom) -> String {
+    format!("{} · {}", tr.with("settings-images-held", held), tr.with("settings-images-room", room.total()))
 }
 
 /// Durées qu'on ne change presque jamais. Une durée qui protège un compte ou
@@ -324,6 +337,9 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
     let sessions: Vec<_> =
         SessionRule::FIELDS.iter().zip(read.sessions.values()).map(|(field, value)| spoken(tr, field, value)).collect();
     let active = |count| tr.with("hub-active", count);
+    let (held, room) = read.images;
+    let images = link(everyday, "/admin/settings#images", "settings-images", taken(tr, held, room));
+    let images = if room.nearly_full(held) { watched(images, true) } else { rare(images) };
     let kept = Lasting::FIELDS.iter().map(|field| duration(field.name));
     let copy = link(can_export_everything(principal).is_ok(), "/admin/export", "whole-title", String::new());
     let offered: Vec<_> = tr.languages().iter().map(|language| language.name).collect();
@@ -440,7 +456,7 @@ fn topics(state: &AppState, principal: &Principal, tr: &i18n::Tr<'_>, read: &Rea
                 duration("translation_late_days"),
             ],
         ),
-        ("hub-data", kept.chain([copy]).collect()),
+        ("hub-data", kept.chain([images, copy]).collect()),
     ];
     let topics = groups.map(|(title, items)| Topic {
         key: title,

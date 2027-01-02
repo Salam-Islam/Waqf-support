@@ -1165,10 +1165,15 @@ async fn ac_p2_t35_logo_upload_refused_when_full() -> R {
         "INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
          SELECT 'refused', 'unreadable', (SELECT id FROM agents), now(), now() FROM generate_series(1, $1)",
     )
-    .bind(i32::try_from(limits::ARTICLE_IMAGES_STORED_MAX)?)
+    .bind(i32::try_from(limits::ARTICLE_IMAGES_STORED_USUAL)?)
     .execute(&pool)
     .await?;
-    assert_eq!(upload_logo(&app, &admin, "GIF89a".to_owned()).await?.0, StatusCode::CONFLICT);
+    let full = upload_logo(&app, &admin, "GIF89a".to_owned()).await?;
+    assert_eq!((full.0, full.2), (StatusCode::CONFLICT, String::new()));
+    // P2-T58 : de la place en tout, mais plus pour cette personne.
+    sqlx::query("UPDATE service_settings SET library_images = 3000").execute(&pool).await?;
+    let own = upload_logo(&app, &admin, "GIF89a".to_owned()).await?;
+    assert_eq!((own.0, own.2), (StatusCode::CONFLICT, "person".to_owned()));
     Ok(())
 }
 

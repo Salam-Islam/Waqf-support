@@ -39,6 +39,8 @@ pub(crate) async fn upload(State(state): State<AppState>, Signed { principal, ..
     match added.await {
         Ok(id) => no_store((StatusCode::CREATED, id.as_uuid().to_string()).into_response()),
         Err(ArticlesError::TooMany) => StatusCode::CONFLICT.into_response(),
+        // La raison, pour le script de la page.
+        Err(ArticlesError::TooManyOwn) => (StatusCode::CONFLICT, "person").into_response(),
         Err(ArticlesError::Busy) => StatusCode::TOO_MANY_REQUESTS.into_response(),
         Err(error) => internal(&error),
     }

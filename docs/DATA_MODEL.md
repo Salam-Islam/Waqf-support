@@ -827,6 +827,10 @@ CREATE TABLE service_settings (
   mailbox_archive_months  integer NOT NULL DEFAULT 24,   -- emails de la boîte rangés aux archives (0185, P2-T16) ; 0 : jamais ; sinon 3 à 120
   anonymise_months        integer NOT NULL DEFAULT 0,    -- vieilles demandes rendues anonymes (0190, P2-T8b5) ; 0 : jamais, au départ ; sinon 6 à 120
   bot_review_days    integer,                        -- 0 : jamais ; sinon 7 à 366 (migration 0160) ; NULL : 30
+  -- Place des images gardées (migration 0220, P2-T58), avec sa propre version.
+  images_version     bigint NOT NULL DEFAULT 0,
+  library_images     integer NOT NULL DEFAULT 1000,  -- en tout, 100 à 3 000
+  person_images      integer NOT NULL DEFAULT 100,   -- par personne, hors articles et bot, 10 à 3 000
   -- Rappels et seuils (migration 0165, P2-T40a), avec leur propre version. Toujours une valeur.
   reminders_version     bigint NOT NULL DEFAULT 0,
   sla_soon_hours        integer NOT NULL DEFAULT 4,    -- « bientôt en retard », 1 à 168
@@ -1087,7 +1091,7 @@ CREATE INDEX ON outbound_emails (message_id);
 --                    refusée ne change plus (déclencheur). app_rw : SELECT, INSERT, DELETE, UPDATE sauf auteur et date d'envoi.
 -- article_version_images : (article_id, number, image_id) PK, écrites avec la version. [DB] clé étrangère : l'image d'une version,
 --                    visible ou non, ne s'efface pas. app_rw : SELECT, INSERT seulement. app_ro : aucun droit sur les deux.
--- [DOM] Au plus 20 images par article, 1 000 images et 2 Gio en tout, bot compris (P5-T15f) ; 3 essais de copie sans réponse, puis `unreadable` ; une image
+-- [DOM] Au plus 20 images par article, 1 000 images en tout et 100 par personne hors articles et bot (réglables, P2-T58), 2 Gio en tout, bot compris (P5-T15f) ; 3 essais de copie sans réponse, puis `unreadable` ; une image
 -- que rien ne cite (ni article, ni réponse type, ni version, changement en attente ou geste annulable du bot) est effacée 30 jours après son envoi
 -- (`purge_unused`). Aucune donnée d'un contact : l'effacement ne les touche pas.
 

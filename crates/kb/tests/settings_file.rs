@@ -7,7 +7,7 @@ use domain::limits;
 use domain::organisation::{Organisation, Typed};
 use domain::pause::Pauses;
 use domain::routing::{FollowUps, Routing};
-use domain::service_settings::{Everyday, Lasting, Reminders, SessionRule};
+use domain::service_settings::{Everyday, ImageRoom, Lasting, Reminders, SessionRule};
 use domain::settings_copy::SettingsCopy;
 use domain::signature::Signatures;
 use domain::team_hours::TeamHours;
@@ -37,6 +37,7 @@ fn plain() -> R<SettingsCopy> {
         reminders: Reminders::default(),
         pauses: Pauses::default(),
         bot_review: ReviewEvery::default(),
+        images: ImageRoom::default(),
         lasting: Lasting::from_values(LASTING)?,
         sessions: SessionRule::default(),
     })
@@ -71,6 +72,7 @@ fn full() -> R<SettingsCopy> {
         reminders: Reminders::from_values([2, 0, 40, 20, 48])?,
         pauses: Pauses::from_values([12, 0, 2, 3, 0])?,
         bot_review: ReviewEvery::from_days(0)?,
+        images: ImageRoom::from_values([2_000, 50])?,
         lasting: Lasting::from_values([400, 0, 400, 100, 12, 24, 100, 90, 36, 48])?,
         sessions: SessionRule::from_values([8, 2])?,
     })
@@ -142,6 +144,8 @@ fn ac_p2_t42_settings_file_refused_value_named() -> R {
         (json!({"reminders": {"sla_soon_hours": 0}}), "sla_soon_hours"),
         (json!({"pauses": {"pause_usual_hours": 0}}), "pause_usual_hours"),
         (json!({"bot_review_days": 1}), "bot_review_days"),
+        (json!({"images": {"library_images": 99}}), "library_images"),
+        (json!({"images": {"secret": 1}}), "images"),
         (json!({"lasting": {"raw_days": 1}}), "raw_days"),
         (json!({"sessions": {"signed_in_max_days": 8}}), "signed_in_max_days"),
         (json!({"bot_review_days": -1}), "bot_review_days"),

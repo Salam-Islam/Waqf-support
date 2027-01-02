@@ -16,7 +16,7 @@ use domain::limits;
 use domain::organisation::Organisation;
 use domain::pause::Pauses;
 use domain::routing::{FollowUps, Routing};
-use domain::service_settings::{BOT_REVIEW, Everyday, Field, Lasting, Reminders, SessionRule};
+use domain::service_settings::{BOT_REVIEW, Everyday, Field, ImageRoom, Lasting, Reminders, SessionRule};
 use domain::settings_copy::SettingsCopy;
 use kb::settings_file::{self, FileError};
 use serde::Deserialize;
@@ -170,6 +170,7 @@ fn values(tr: &i18n::Tr<'_>, copy: &SettingsCopy) -> Vec<(&'static str, String)>
     all.extend(numbers(tr, &Reminders::FIELDS, copy.reminders.values()));
     all.extend(numbers(tr, &Pauses::FIELDS, copy.pauses.values()));
     all.push((BOT_REVIEW.name, spoken(tr, &BOT_REVIEW, copy.bot_review.days())));
+    all.extend(numbers(tr, &ImageRoom::FIELDS, copy.images.values()));
     all.extend(numbers(tr, &Lasting::FIELDS, copy.lasting.values()));
     all.extend(numbers(tr, &SessionRule::FIELDS, copy.sessions.values()));
     all

@@ -20,7 +20,7 @@
 {%- endif %}
 <nav class="sommaire" aria-label='{{ tr.msg("settings-contents") }}'>
 <ul role="list">
-{%- for (place, title) in [("repartition", "settings-routing"), ("suites", "settings-follow"), ("quotidien", "settings-everyday"), ("objectifs", "settings-targets"), ("rappels", "settings-reminders"), ("pauses", "settings-pauses"), ("signature", "settings-signature"), ("bot", "bot-rules-title"), ("revue", "bot-review-title"), ("durable", "settings-lasting")] %}
+{%- for (place, title) in [("repartition", "settings-routing"), ("suites", "settings-follow"), ("quotidien", "settings-everyday"), ("objectifs", "settings-targets"), ("rappels", "settings-reminders"), ("pauses", "settings-pauses"), ("signature", "settings-signature"), ("bot", "bot-rules-title"), ("revue", "bot-review-title"), ("images", "settings-images"), ("durable", "settings-lasting")] %}
 <li><a href="#{{ place }}">{{ tr.msg(title) }}</a></li>
 {%- endfor %}
 </ul>
@@ -159,6 +159,26 @@
 {% call fields::hint(f) %}{% endcall %}
 {%- endfor %}
 <p><button class="button-neutral">{{ tr.msg("settings-save-review") }}</button></p>
+</form>
+</details>
+</div>
+</section>
+<section class="reglage-bloc">
+<div>
+<h2 id="images">{{ tr.msg("settings-images") }}</h2>
+</div>
+<div>
+<details class="plus"{% if unfolded %} open{% endif %}>
+<summary>{{ folded[4] }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
+<p class="hint" id="aide-images">{{ tr.msg("settings-images-help") }}</p>
+<form class="reglages-form" hx-post="/admin/settings/images" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="images_version" value="{{ images_version }}">
+{%- for f in images %}
+<label>{{ tr.msg(f.label) }}
+{% call fields::number(f, "aide-images aide-" ~ f.field.name) %}{% endcall %}></label>
+{% call fields::hint(f) %}{% endcall %}
+{%- endfor %}
+<p><button class="button-neutral">{{ tr.msg("settings-save-images") }}</button></p>
 </form>
 </details>
 </div>

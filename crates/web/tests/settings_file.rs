@@ -335,3 +335,19 @@ async fn ac_p2_t42_settings_file_refusal_explained() -> R {
     }
     Ok(())
 }
+
+/// P2-T58 : la place des images reprise d'un fichier se lit en images, pas en jours.
+#[tokio::test]
+async fn ac_p2_t58_settings_file_counts_in_images() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let (_, html) = review(&app, &owner, &file(r#""images":{"library_images":2000}"#)).await?;
+    let row = rows(&html).into_iter().next().ok_or("aucune ligne")?;
+    assert_eq!(
+        row.get(..3),
+        Some(&["Images gardées en tout", "1000 images", "2000 images"].map(String::from)[..]),
+        "{html}"
+    );
+    Ok(())
+}

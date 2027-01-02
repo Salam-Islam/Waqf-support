@@ -1193,6 +1193,7 @@ fn build(
         .route("/admin/settings/reminders", post(admin_settings::save_reminders))
         .route("/admin/settings/pauses", post(admin_settings::save_pauses))
         .route("/admin/settings/bot-review", post(admin_settings::save_bot_review))
+        .route("/admin/settings/images", post(admin_settings::save_images))
         .route("/admin/routing", get(admin_routing::page))
         .route("/admin/routing/rules/new", get(admin_rules::new_page))
         .route(

@@ -26,6 +26,7 @@ const SET: &str = "UPDATE service_settings SET tool_name = 'Aide Exemple', accen
   everyday_version = 1, auto_resolve_hours = 200, reply_cancel_secs = 5, sla_low_first_hours = 1, sla_low_resolution_hours = 2,
   sla_normal_first_hours = 3, sla_normal_resolution_hours = 4, sla_high_first_hours = 5, sla_high_resolution_hours = 6,
   sla_urgent_first_hours = 7, sla_urgent_resolution_hours = 8, sla_soon_hours = 2, pause_usual_hours = 12, bot_review_days = 60,
+  library_images = 2000, person_images = 50,
   lasting_version = 1, auto_close_hours = 400, raw_days = 100, sent_file_days = 400, received_file_days = 120,
   bot_list_email_months = 12, bot_list_settled_months = 24, bot_report_days = 100, article_feedback_days = 90, mailbox_archive_months = 36, anonymise_months = 48,
   signed_in_idle_hours = 8, signed_in_max_days = 2, help_version = 1, help_center = 'public', mail_version = 1,
@@ -90,7 +91,7 @@ async fn ac_p2_t42_settings_file_has_no_secret() -> R {
     let json: serde_json::Value = serde_json::from_str(&text)?;
     let keys: BTreeSet<&str> = json.as_object().ok_or("objet")?.keys().map(String::as_str).collect();
     let expected = "kind format tool_name accent languages time_zone team_hours organisation signatures routing everyday reminders pauses \
-                    bot_review_days lasting sessions follow_ups";
+                    bot_review_days images lasting sessions follow_ups";
     assert_eq!(keys, expected.split_whitespace().collect());
     for hidden in [
         "repere",
@@ -169,6 +170,8 @@ async fn ac_p2_t42_settings_file_taken_by_another_installation() -> R {
         "sla_soon_hours",
         "pause_usual_hours",
         "bot_review_days",
+        "library_images",
+        "person_images",
         "raw_days",
         "signed_in_max_days",
     ] {
@@ -200,6 +203,7 @@ async fn ac_p2_t42_settings_file_writes_only_changes() -> R {
         (r#""reminders":{"sla_soon_hours":9}"#, vec!["sla_soon_hours"], "reminders_version"),
         (r#""pauses":{"pause_usual_hours":9}"#, vec!["pause_usual_hours"], "pauses_version"),
         (r#""bot_review_days":9"#, vec!["bot_review_days"], "0"),
+        (r#""images":{"person_images":20}"#, vec!["person_images"], "images_version"),
         (r#""sessions":{"signed_in_max_days":3}"#, vec!["signed_in_max_days"], "signed_in_version"),
         (
             r#""lasting":{"raw_days":300}"#,

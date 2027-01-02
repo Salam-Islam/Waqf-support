@@ -1,14 +1,16 @@
 //! P5-T15f : images du bot dans la bibliothèque du centre d'aide (F-BOT-15) : prêtes avant la mise en ligne,
 //! gardées pour les changements en attente et leurs gestes, publiques avec la version en marche. Textes inventés.
 
-use domain::authz::{CanEditBot, can_edit_bot};
+use domain::article_image::ArticleImageFile;
+use domain::authz::{CanEditBot, can_add_images, can_edit_bot};
 use domain::bot::graph::{BlockId, BlockKind, GraphDraft, GraphOp};
 use domain::bot::graph_ready::{GraphCode, GraphPlace};
 use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, ArticleImageId, BotOpId, Locale, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
-use store::article_images::{Open, for_public, is_public, purge_unused};
+use store::article_images::{self, Open, for_public, is_public, purge_unused};
+use store::articles::ArticlesError;
 use store::bot::{self, BotStoreError};
 use store::{bot_live, bot_review};
 
@@ -170,5 +172,44 @@ async fn ac_p5_t15_image_public_with_the_running_version() -> R {
         is_public(&mut conn, shown, bot, now()?).await.err(),
         Some(store::articles::ArticlesError::Database { code: Some("42P01".to_owned()) })
     );
+    Ok(())
+}
+
+/// P2-T58 : les images du bot (changements en attente, geste annulable, version) ne comptent pas pour la personne qui les a envoyées.
+#[tokio::test]
+async fn ac_p2_t58_bot_images_not_counted_for_their_author() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    sqlx::query("UPDATE service_settings SET person_images = 10").execute(&pool).await?;
+    let cap = can_add_images(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?;
+    let file = ArticleImageFile::parse(b"GIF89a".to_vec())?;
+    // `OTHER` et `others` images que rien ne montre, puis un envoi.
+    let sent = async |others: i32| -> R<Result<ArticleImageId, ArticlesError>> {
+        sqlx::query("DELETE FROM article_images WHERE state <> 'ready'").execute(&pool).await?;
+        sqlx::query(
+            "INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
+             SELECT 'refused', 'unreadable', $1::uuid, now(), now() FROM generate_series(1, $2)",
+        )
+        .bind(KB)
+        .bind(others)
+        .execute(&pool)
+        .await?;
+        Ok(article_images::add(&mut *pool.acquire().await?, &cap, &file, now()?).await)
+    };
+    assert!(sent(8).await?.is_ok(), "changements en attente");
+    assert_eq!(sent(9).await?, Err(ArticlesError::TooManyOwn));
+    let text = testkit::bot::message(&fr()?, "Sans image")?;
+    let swap =
+        GraphOp::SetBlock { id: BlockId::new(2)?, kind: BlockKind::Message { text, next: Some(BlockId::new(3)?) } };
+    bot::apply(&mut *pool.acquire().await?, &editor()?, op(2)?, 0, swap, now()?).await?;
+    assert!(sent(8).await?.is_ok(), "geste annulable");
+    sqlx::query("DELETE FROM bot_draft_ops").execute(&pool).await?;
+    assert_eq!(sent(8).await?, Err(ArticlesError::TooManyOwn));
+    assert_eq!(first(&mut *pool.acquire().await?).await?, Ok(1));
+    sqlx::query("INSERT INTO bot_version_images (version, image_id) VALUES (1, $1::uuid)")
+        .bind(SHOWN)
+        .execute(&pool)
+        .await?;
+    assert!(sent(8).await?.is_ok(), "version mise en ligne");
     Ok(())
 }

@@ -9,7 +9,9 @@ use domain::reply::CancelWindow;
 use domain::retention::{RetentionMode, RetentionPolicy};
 use domain::rights::Extras;
 use domain::role_rights::RoleRights;
-use domain::service_settings::{Everyday, Field, Kept, Lasting, Reminders, ServiceSettings, SessionRule, SettingError};
+use domain::service_settings::{
+    Everyday, Field, ImageRoom, Kept, Lasting, Reminders, ServiceSettings, SessionRule, SettingError,
+};
 use domain::sla::{AutoClose, AutoDelays, SlaPolicy, SlaTargets};
 use domain::{AgentId, Role, Timestamp};
 
@@ -294,5 +296,25 @@ fn ac_p2_t40_session_rule_only_shortens() -> R {
     ] {
         assert_eq!(SessionRule::from_values(refused), Err(SettingError::OutOfRange(name)));
     }
+    Ok(())
+}
+
+/// P2-T58 : place des images, en tout puis par personne ; bornes, départ et seuil de l'alerte.
+#[test]
+fn ac_p2_t58_image_room_is_bounded() -> R {
+    let start = ImageRoom::default();
+    assert_eq!((start.total(), start.per_person(), start.values()), (1_000, 100, [1_000, 100]));
+    for admitted in [[100, 10], [3_000, 3_000], [100, 3_000]] {
+        assert_eq!(ImageRoom::from_values(admitted)?.values(), admitted);
+    }
+    for (refused, name) in [
+        ([99, 10], "library_images"),
+        ([3_001, 10], "library_images"),
+        ([100, 9], "person_images"),
+        ([100, 3_001], "person_images"),
+    ] {
+        assert_eq!(ImageRoom::from_values(refused), Err(SettingError::OutOfRange(name)));
+    }
+    assert_eq!([0, 899, 900, 1_200].map(|held| start.nearly_full(held)), [false, false, true, true]);
     Ok(())
 }

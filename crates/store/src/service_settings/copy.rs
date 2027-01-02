@@ -7,10 +7,10 @@ use sha2::{Digest, Sha256};
 use super::team_hours::{team_hours, write_team_hours};
 use super::{
     CanChangeSensitiveSettings, Live, Loaded, PgConnection, RepoError, SaveError, Saved, SettingsReauth, Timestamp,
-    accent, languages, load, load_locked, organisation, owner_confirmed, session_rule, signatures, time_zone,
-    tool_name, write_accent, write_bot_review, write_everyday, write_follow_ups, write_languages, write_lasting,
-    write_organisation, write_pauses, write_reminders, write_routing, write_session_rule, write_signatures,
-    write_time_zone, write_tool_name,
+    accent, image_room, languages, load, load_locked, organisation, owner_confirmed, session_rule, signatures,
+    time_zone, tool_name, write_accent, write_bot_review, write_everyday, write_follow_ups, write_image_room,
+    write_languages, write_lasting, write_organisation, write_pauses, write_reminders, write_routing,
+    write_session_rule, write_signatures, write_time_zone, write_tool_name,
 };
 use domain::settings_copy::SettingsCopy;
 use domain::time_zone::TimeZone;
@@ -53,6 +53,7 @@ async fn beside(conn: &mut PgConnection, loaded: &Loaded) -> Result<SettingsCopy
         reminders: settings.reminders,
         pauses: settings.pauses,
         bot_review: crate::bot_reviews::every(conn).await?,
+        images: image_room(&mut *conn).await?.0,
         lasting: settings.lasting(),
         sessions: session_rule(conn).await?.0,
     })
@@ -123,6 +124,9 @@ pub async fn apply(
     }
     if new.bot_review != old.bot_review {
         write_bot_review(&mut tx, agent, (old.bot_review, new.bot_review)).await?;
+    }
+    if new.images != old.images {
+        write_image_room(&mut tx, agent, (old.images, new.images)).await?;
     }
     if new.lasting != old.lasting {
         let first = loaded.versions.1 == 0;
