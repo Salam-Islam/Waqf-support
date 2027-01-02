@@ -89,6 +89,7 @@ pub mod recovery;
 pub mod reply;
 pub mod reply_files;
 pub mod report;
+pub mod response_images;
 pub mod response_import;
 pub mod responses;
 pub mod retention;

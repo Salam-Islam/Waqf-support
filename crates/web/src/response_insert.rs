@@ -3,7 +3,8 @@
 //! langue du contact, sinon l'anglais, sinon la langue d'origine de la réponse (`fallback` pour l'avertissement), le texte d'email s'il
 //! existe, variables remplacées (`empty` : variables restées vides). Rien n'est écrit : l'agent relit le texte dans
 //! le champ de réponse avant d'envoyer. `actions` : les actions de la macro (P1-T12e4), champs du formulaire de réponse
-//! libellés dans la langue de l'agent, montrés sous le champ et retirables avant l'envoi. Une réponse que cite le bot en ligne garde
+//! libellés dans la langue de l'agent, montrés sous le champ et retirables avant l'envoi. `images` : ses captures, que le script joint
+//! ensuite une à une (`response_images::join`). Une réponse que cite le bot en ligne garde
 //! son texte en ligne, même archivée, jusqu'à la mise en ligne suivante (F-MACRO-4).
 
 use axum::Json;
@@ -16,6 +17,7 @@ use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
 use domain::{ConversationNumber, Locale, ResponseId};
 use serde_json::{Value, json};
 use store::agents::Assignable;
+use store::response_images;
 use store::responses::{self, InsertContext, ResponseState, ResponsesError, Summary};
 use store::tags::{CatalogueTag, TagState};
 
@@ -185,9 +187,10 @@ pub(crate) async fn insert(
         })?;
         let agents = store::agents::assignable(&mut conn).await?;
         let unknown = responses::team_unknown_lang(&mut conn).await?;
-        Ok((context, macro_of, agent, catalogue, agents, unknown))
+        let images = response_images::list(&mut conn, id).await?;
+        Ok((context, macro_of, agent, catalogue, agents, unknown, images))
     };
-    let (context, (response, late), agent, catalogue, agents, unknown) = match read.await {
+    let (context, (response, late), agent, catalogue, agents, unknown, images) = match read.await {
         Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
@@ -234,6 +237,7 @@ pub(crate) async fn insert(
                 "text": rendered.text,
                 "empty": rendered.empty,
                 "actions": queued_actions(&response.actions, &catalogue, &agents, &state.i18n.negotiate(&headers)),
+                "images": images.iter().map(|i| json!({ "id": i.id.as_uuid().to_string(), "name": i.name })).collect::<Vec<_>>(),
             }))
             .into_response(),
         ),
