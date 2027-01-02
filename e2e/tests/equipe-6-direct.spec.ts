@@ -154,7 +154,7 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
       await other.tab.reload();
       await other.tab.locator("#onglet-note").click();
       await other.tab.locator("#note-body").fill(text);
-      await other.tab.locator(".note-form .note-bas button").click();
+      await other.tab.locator(".note-form .note-bas > button").click();
       await expect(other.tab.locator("#note-status")).toHaveText("Note ajoutée.");
       await expect(tab.locator("article.message.note", { hasText: text })).toHaveCount(1, { timeout: 2000 });
     };
@@ -392,7 +392,7 @@ test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
     // Note : elle paraît dans le fil, son champ est vidé, la réponse en cours reste.
     await tab.locator("#onglet-note").click();
     await tab.locator("#note-body").fill(`Note sans rechargement ${language}`);
-    await tab.locator(".note-form button").click();
+    await tab.locator(".note-form .note-bas > button").click();
     await expect(tab.locator("article.note").filter({ hasText: `Note sans rechargement ${language}` })).toHaveCount(1);
     await expect(tab.locator("#note-status")).toHaveText(added);
     await expect(tab.locator("#note-body")).toHaveValue("");
@@ -600,7 +600,7 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
       await expect(banner).toBeVisible();
     };
     const note = tab.locator("#note-body");
-    const add = tab.locator(".note-form button");
+    const add = tab.locator(".note-form .note-bas > button");
     await tab.goto(`/c/WS-${number}`);
     await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
     await expect(banner).toBeHidden();
@@ -1062,7 +1062,7 @@ test("ac_p1_t11_own_note_never_hides_a_colleague_change_e2e", async ({ browser }
     if (changed) sql(`UPDATE conversations SET version = version + 1 WHERE number = ${number}`);
     await tab.locator("#onglet-note").click();
     await tab.locator("#note-body").fill("Je m'en occupe");
-    await tab.locator(".note-form .note-bas button").click();
+    await tab.locator(".note-form .note-bas > button").click();
     await expect(tab.locator("#note-status")).toHaveText("Note ajoutée.");
     await tab.locator("#onglet-reponse").click();
     const answer = tab.waitForResponse((r) => r.url().endsWith("/reply"));
@@ -1311,7 +1311,7 @@ test("ac_p1_t11_gestures_in_a_row_keep_the_draft_e2e", async ({ browser }, info)
     const note = async (text: string) => {
       const asked = tab.waitForRequest(reread);
       await tab.locator("#note-body").fill(text);
-      await tab.locator(".note-form .note-bas button").click();
+      await tab.locator(".note-form .note-bas > button").click();
       await asked;
     };
     const shown = (text: string) => expect(tab.locator("#main article", { hasText: text })).toHaveCount(1);

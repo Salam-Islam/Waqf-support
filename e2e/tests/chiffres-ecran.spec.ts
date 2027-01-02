@@ -103,7 +103,7 @@ test("ac_p5_t8_figures_screen_e2e", async ({ page, context }, info) => {
     await page.keyboard.press("Enter");
     await expect(page.locator("#fiche-2")).toBeFocused();
     // Les mêmes nombres sur le dessin, et dans le panneau du bloc choisi.
-    await page.locator('a[href$="version=live&layer=figures"]').click();
+    await page.locator('.bascule a[href$="version=live&layer=figures"]').click();
     await expect(page.locator(".bloc-couche")).toHaveCount(8);
     for (const lang of ["fr", "ar"]) {
       await speak(lang);

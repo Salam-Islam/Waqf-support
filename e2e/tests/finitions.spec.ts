@@ -350,3 +350,58 @@ test("ac_p1_t30_settings_pages_lead_back_and_line_up_e2e", async ({ browser }) =
   await expect(page.locator("main p.back a")).toHaveAttribute("href", "/admin/audit");
   await context.close();
 });
+
+test("ac_p1_t31_note_has_the_format_buttons_e2e", async ({ browser }, info) => {
+  for (const [language, width, scheme] of [["fr", 1440, "light"], ["ar", 390, "dark"], ["fr", 320, "light"]] as const) {
+    const where = `${language} ${width}`;
+    const number = request(1);
+    const { context, page, problems } = await enter(browser, language, width, scheme);
+    await page.goto(`/c/WS-${number}`);
+    await page.locator("#reply-body").fill("Réponse à garder");
+    await page.locator("#onglet-note").click();
+    const note = page.locator("#note-body");
+    const tools = page.locator(".note-form .reply-tools");
+    const select = (text: string) => note.evaluate((area: HTMLTextAreaElement, chosen) => area.setSelectionRange(area.value.indexOf(chosen), area.value.indexOf(chosen) + chosen.length), text);
+    await expect(tools.locator("button"), where).toHaveCount(3);
+    await note.fill("Vu avec le bureau\nappeler\nle guide");
+    // Chaque bouton écrit dans la note, jamais dans la réponse cachée, et rend le clavier au champ.
+    await select("bureau");
+    await tools.locator('[data-format="bold"]').click();
+    await expect(note, where).toHaveValue("Vu avec le **bureau**\nappeler\nle guide");
+    await expect(note, where).toBeFocused();
+    await note.press("Control+b");
+    await expect(note, where).toHaveValue("Vu avec le bureau\nappeler\nle guide");
+    await note.press("Control+b");
+    await select("appeler");
+    await tools.locator('[data-format="list"]').press("Enter");
+    await select("le guide");
+    await tools.locator('[data-format="link"]').press("Enter");
+    await page.keyboard.type("https://example.org/aide");
+    const written = "Vu avec le **bureau**\n- appeler\n[le guide](https://example.org/aide)";
+    await expect(note, where).toHaveValue(written);
+    // Curseur ailleurs, note écrite : les boutons restent en vue, même si la réponse est vide.
+    await page.locator("#reply-body").evaluate((area: HTMLTextAreaElement) => (area.value = ""));
+    await note.blur();
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
+    await expect(tools, where).toHaveCSS("opacity", "1");
+    await sound(page, where);
+    await page.locator(".saisie").screenshot({ path: info.outputPath(`note-${language}-${width}.png`) });
+    // Une note à sa limite : mettre en gras n'en coupe pas la fin.
+    const full = "a".repeat(4998) + " b";
+    await note.fill(full);
+    await note.press("Control+a");
+    await note.press("Control+b");
+    await expect(note, where).toHaveValue(full);
+    const refused = await tools.getAttribute("data-full");
+    await expect(page.locator("#note-status"), where).toHaveText(refused!);
+    await note.fill(written);
+    await note.press("Control+Enter");
+    const added = page.locator(".message.note").last();
+    await expect(added.locator(".rich strong"), where).toHaveText("bureau");
+    await expect(added.locator(".rich ul li"), where).toHaveText(["appeler"]);
+    await expect(added.getByRole("link", { name: "le guide" }), where).toHaveAttribute("href", "https://example.org/aide");
+    expect(problems, where).toEqual([]);
+    await context.close();
+  }
+});
