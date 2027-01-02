@@ -726,11 +726,13 @@ test("ac_p1_t22_long_cut_keeps_the_last_text_e2e", async ({ browser }, info) => 
       return sent.includes(`Coupure ${n}`);
     }).toBe(true);
   }
-  await tab.unroute(`**/c/WS-${number}/draft`);
+  // Le réseau revient après le rechargement seulement : rétabli avant, le dernier texte partirait parfois aussitôt.
   expect(saved()).toBe("Coupure 1");
   await tab.reload();
   await expect(field).toHaveValue("Coupure 7");
   await expect(status).toHaveText("");
+  expect(saved()).toBe("Coupure 1");
+  await tab.unroute(`**/c/WS-${number}/draft`);
   await expect.poll(saved, { timeout: 15000 }).toBe("Coupure 7");
   await context.close();
 });
