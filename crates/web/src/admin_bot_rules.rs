@@ -146,6 +146,7 @@ struct ConfirmPage<'a> {
     replaces: bool,
     /// Le délai apparaît ou s'allonge : il vaut aussi pour qui le coche.
     longer: bool,
+    /// L'accord devient plus souple, au point qu'une personne pourra publier seule un changement à risque.
     alone: bool,
     always: bool,
     version: i64,
@@ -212,7 +213,7 @@ pub(crate) async fn confirm(
             from: new.next.map(|(_, at)| moment(at)),
             replaces: old.next.is_some(),
             longer: wanted.lockout > old.current.lockout,
-            alone: wanted.second < SecondPersonPolicy::Risky,
+            alone: wanted.second < SecondPersonPolicy::Risky.min(old.current.second),
             always: wanted.second == SecondPersonPolicy::Always,
             version,
             on: if wanted.lockout.is_some() { "on" } else { "off" },

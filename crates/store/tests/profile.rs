@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::authz::can_change_sensitive_settings;
-use domain::bot_rules::SecondPersonPolicy::{self, Always, Never, Risky, RiskyAgents};
+use domain::bot_rules::SecondPersonPolicy::{self, Always, Never, Risky};
 use domain::profile::Profile::{self, Controlled, SmallTeam, Solo};
 use domain::routing::Routing::{self, Off, On};
 use domain::{AgentId, Role, Timestamp};
@@ -95,16 +95,16 @@ async fn ac_p2_t36_profile_applies_its_settings() -> R {
     assert_eq!(state(&pool, NOW).await?, (true, Always, None, 1));
 
     assert_eq!(applied(&pool, SmallTeam, (1, On), NOW).await?, Saved::Changed);
-    assert_eq!(state(&pool, NOW).await?, (false, Always, Some(RiskyAgents), 2));
-    assert_eq!(state(&pool, NOW + DAY).await?, (false, RiskyAgents, None, 2));
+    assert_eq!(state(&pool, NOW).await?, (false, Always, Some(Never), 2));
+    assert_eq!(state(&pool, NOW + DAY).await?, (false, Never, None, 2));
     assert_eq!(applied(&pool, Solo, (2, Off), NOW + DAY).await?, Saved::Changed);
-    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 3));
+    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 2), "même accord : seule la répartition change");
 
     // Seule la répartition diffère : les protections du bot ne sont ni réécrites, ni annoncées.
     sqlx::query("UPDATE service_settings SET routing_on = false").execute(&pool).await?;
     let (before, told) = traces(&pool).await?;
-    assert_eq!(applied(&pool, Solo, (3, Off), NOW + 2 * DAY).await?, Saved::Changed);
-    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 3));
+    assert_eq!(applied(&pool, Solo, (2, Off), NOW + 2 * DAY).await?, Saved::Changed);
+    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 2));
     let (after, still) = traces(&pool).await?;
     assert_eq!((after.strip_prefix(before.as_slice()), still), (Some(["routing".to_owned()].as_slice()), told));
     Ok(())

@@ -23,16 +23,13 @@ fn ac_p2_t36_solo_asks_nobody() {
             assert!(Controlled.second().asks(role, risky), "{role:?} {risky}");
         }
     }
-    assert!(SmallTeam.second().asks(Role::Agent, true) && !SmallTeam.second().asks(Role::Admin, true));
+    assert!(!SmallTeam.second().asks(Role::Agent, true), "seul « avec contrôle » demande un accord");
 }
 
 #[test]
 fn ac_p2_t36_profile_values_and_names() {
-    let expected: [(Profile, &str, Routing, SecondPersonPolicy); 3] = [
-        (Solo, "solo", On, Never),
-        (SmallTeam, "small-team", Off, RiskyAgents),
-        (Controlled, "controlled", On, Always),
-    ];
+    let expected: [(Profile, &str, Routing, SecondPersonPolicy); 3] =
+        [(Solo, "solo", On, Never), (SmallTeam, "small-team", Off, Never), (Controlled, "controlled", On, Always)];
     assert_eq!(Profile::ALL, expected.map(|(profile, ..)| profile));
     for (profile, name, routing, second) in expected {
         assert_eq!((profile.as_str(), Profile::parse(name)), (name, Some(profile)));
@@ -40,8 +37,8 @@ fn ac_p2_t36_profile_values_and_names() {
         assert_eq!(Profile::of(routing, schedule(second)), Some(profile));
     }
     assert_eq!((Profile::parse("Solo"), Profile::parse("")), (None, None));
-    // Les réglages de départ ne suivent aucun profil, ni un mélange de deux.
-    for (routing, second) in [(On, Risky), (Off, Risky), (Off, Never), (Off, Always), (On, RiskyAgents)] {
+    // Un mélange de deux profils n'en est pas un.
+    for (routing, second) in [(On, Risky), (Off, Risky), (Off, RiskyAgents), (Off, Always), (On, RiskyAgents)] {
         assert_eq!(Profile::of(routing, schedule(second)), None, "{routing:?} {second:?}");
     }
 }
@@ -55,7 +52,7 @@ fn ac_p2_t36_profile_leaves_the_lockout() -> R {
     let waiting = BotRules { lockout: Some(hours(2)?), second: Never };
     let schedule = Schedule { current, next: Some((waiting, Timestamp::from_unix_micros(1)?)) };
     assert_eq!(schedule.asked(), waiting);
-    assert_eq!(SmallTeam.rules(schedule), BotRules { lockout: Some(hours(2)?), second: RiskyAgents });
+    assert_eq!(SmallTeam.rules(schedule), BotRules { lockout: Some(hours(2)?), second: Never });
     assert_eq!(Profile::of(On, schedule), Some(Solo), "ce qui attend compte");
     Ok(())
 }

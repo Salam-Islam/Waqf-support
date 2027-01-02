@@ -45,18 +45,28 @@ struct Read {
     version: i64,
     schedule: Schedule,
     routing: Routing,
+    /// Un profil a déjà été appliqué.
+    applied: bool,
+}
+
+impl Read {
+    /// Le profil suivi. Les réglages de départ n'en suivent aucun : personne n'a encore choisi.
+    fn profile(&self) -> Option<Profile> {
+        (self.applied || self.version > 0).then(|| Profile::of(self.routing, self.schedule)).flatten()
+    }
 }
 
 async fn read(state: &AppState) -> Result<Read, BotStoreError> {
     let StoredRules { version, schedule } = stored(state).await?;
-    let routing = store::routing::state(&mut *state.pool.acquire().await?).await?;
-    Ok(Read { version, schedule: schedule.settled(state.clock.now()), routing })
+    let mut conn = state.pool.acquire().await?;
+    let routing = store::routing::state(&mut conn).await?;
+    let applied = store::first_setup::profile_applied(&mut *conn).await?;
+    Ok(Read { version, schedule: schedule.settled(state.clock.now()), routing, applied })
 }
 
 /// Le profil que suivent les réglages.
 pub(crate) async fn current(state: &AppState) -> Result<Option<Profile>, BotStoreError> {
-    let read = read(state).await?;
-    Ok(Profile::of(read.routing, read.schedule))
+    Ok(read(state).await?.profile())
 }
 
 #[derive(Template)]
@@ -87,7 +97,7 @@ async fn show(
         Err(error) => return internal(&error),
     };
     let owner = can_change_sensitive_settings(principal).is_ok();
-    let (current, waits) = (Profile::of(read.routing, read.schedule), read.schedule.next.is_some());
+    let (current, waits) = (read.profile(), read.schedule.next.is_some());
     let mut res = with_nav(state, headers, principal, "/admin/profiles", |tr, csrf_token, nav| {
         let choices = Profile::ALL.map(|p| (p.as_str(), name(Some(p)), current == Some(p)));
         render(&Page { tr, nav, csrf_token, notice, owner, current: name(current), choices, waits })
@@ -157,7 +167,7 @@ pub(crate) async fn confirm(
         let answer = (StatusCode::UNPROCESSABLE_ENTITY, Some(("profile-choose", true)));
         return show(&state, &headers, &principal, answer).await;
     };
-    let Read { version, schedule: old, routing } = match read(&state).await {
+    let Read { version, schedule: old, routing, applied } = match read(&state).await {
         Ok(read) => read,
         Err(error) => return internal(&error),
     };
@@ -166,7 +176,8 @@ pub(crate) async fn confirm(
         Ok(new) => new,
         Err(error) => return internal(&error),
     };
-    if new == old && routing == profile.routing() {
+    // Jamais appliqué, un profil déjà suivi s'applique quand même : le guide de mise en route attend ce choix (P2-T42a).
+    if applied && new == old && routing == profile.routing() {
         return show(&state, &headers, &principal, (StatusCode::OK, Some(("profile-same", false)))).await;
     }
     // Le blocage d'un compte qui vient de changer ne concerne que les protections du bot.

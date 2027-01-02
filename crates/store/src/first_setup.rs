@@ -61,6 +61,11 @@ pub async fn is_ended(db: impl PgExecutor<'_>) -> Result<bool, RepoError> {
     Ok(sqlx::query_scalar("SELECT setup_ended FROM service_settings").fetch_one(db).await?)
 }
 
+/// Un profil a déjà été appliqué.
+pub async fn profile_applied(db: impl PgExecutor<'_>) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT setup_profile FROM service_settings").fetch_one(db).await
+}
+
 /// Un profil vient d'être appliqué, même s'il n'avait rien à changer.
 pub(crate) async fn profile_chosen(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE service_settings SET setup_profile = true WHERE NOT setup_profile").execute(conn).await?;

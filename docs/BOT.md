@@ -416,7 +416,7 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage du compte, deu
 
 | N° | Décision |
 |---|---|
-| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, réponse marquée « procédure officielle » touchée ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. Depuis le 27 déc. 2026, chaque association règle cette règle et le délai de sécurité, éteint par défaut (P5-T17) |
+| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, réponse marquée « procédure officielle » touchée ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. Depuis le 27 déc. 2026, chaque association règle cette règle et le délai de sécurité, éteint par défaut (P5-T17) ; depuis le 2 janv. 2027, l'accord n'est demandé que si l'association le choisit (P5-T17c) |
 | V2 | Paliers 1 et 2 construits ; le palier 3 se décide après l'essai du palier 2 |
 | V3 | Une traduction en retard est un avertissement daté ; un texte manquant bloque |
 | V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs (relance délégable par le droit D12 depuis l'ADR 0020, sauf après un arrêt « compte à risque » ; une personne qui publie seule relance seule, P5-T17) |
@@ -457,7 +457,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   de la version en ligne. Un bot trop lourd le dit. Avant la première version, la page donne la commande du serveur à lancer. L'accord d'une deuxième
   personne se donne ici (P5-T6e, `POST /bot/approve`) : qui a D11 donne le sien, signé pour ce contenu ; une autre met en ligne. La page dit qui
   l'a donné et quand, et pourquoi il ne compte pas pour vous si vous avez invité son auteur. Quand il est demandé se règle dans « Délais et conservation »
-  (P5-T17, `/admin/settings#bot`) ; avant le premier réglage, `bot_second_person` du serveur vaut. La page suit le rôle de qui la lit. Accord et retour envoient
+  (P5-T17, `/admin/settings#bot`) ; avant le premier réglage, `bot_second_person` du serveur vaut (absent : jamais, P5-T17c). La page suit le rôle de qui la lit. Accord et retour envoient
   aussi la version en ligne montrée : si une autre l'a remplacée, le geste est refusé.
   « Annuler ce changement » (`POST /bot/changes/{bloc ou parcours}`, `web::bot_take_back`, `domain::bot::graph::take_back`) : la ligne d'un bloc ou d'un
   parcours reprend en un geste ce que la version en ligne en dit ; un bloc ajouté ou retiré emporte ou retrouve ses liens, le chemin restant fermé autant que possible. S'il reste à corriger, la page le dit. Pas de bouton pour les blocs d'un parcours ajouté ou retiré (le parcours s'annule entier), ni pour un nombre de sorties qu'un import a changé. Le geste s'annule comme un autre geste. Refusé si la page est
