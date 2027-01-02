@@ -49,6 +49,7 @@ La vue d'ensemble ci-dessus montre l'essentiel. En détail :
 | `app` | la boîte mail | IMAP chiffré, 993 | relever les emails, marquer lu, contrôler et compléter « Envoyés » |
 | `app` | la boîte mail, ou un service d'envoi séparé | SMTP chiffré, 465 ou 587 | envoyer réponses, accusés et avis à l'équipe |
 | `app` | un modèle d'IA local | HTTP, réseau `internal` | préparer un brouillon (données personnelles masquées), si `[ai]` est configurée et l'IA allumée ; aucun service de modèle n'est fourni dans la pile, et `app` n'atteint pas la machine elle-même (`waqf-egress.sh`) |
+| `app` | un modèle de voix local | HTTP, réseau `internal` | mettre par écrit un ordre dit par l'équipe (son gardé en mémoire le temps de l'appel), si `[voice]` est configurée, l'IA et la voix allumées ; aucun service de voix n'est fourni dans la pile |
 | Caddy | l'autorité de certification | HTTPS, réseau `edge` | obtenir et renouveler le certificat (non dessiné) |
 | la machine (`offsite.sh`, pas un conteneur) | un stockage d'un autre fournisseur | HTTPS | y déposer chaque nuit la copie déjà chiffrée, si `/srv/waqf/offsite.env` existe (non dessiné) |
 | le propriétaire du serveur | la machine | SSH, par clé | installer, livrer, dépanner |
@@ -150,7 +151,7 @@ flowchart TD
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder en PNG une image ou la première page d'un PDF, avec sa vignette JPEG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `import-all`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `contact-export`, `articles-import`, `responses-import`, `bot-first-version`, `audit-check`, `audit-file`, `images-retry`, `update-due`, `update-seen` | tout |
-| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateur HTTP | réseau (vers le modèle de `[ai]`, un service de la pile, par la tâche `brouillons_ia`) |
+| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, sommaire des fiches et choix par le modèle (ADR 0029, P6-T2b1), assemblage du contexte (sources entre marqueurs, P6-T2a), contrat de sortie et vérifications (P6-T5a), faux modèle, adaptateurs HTTP du texte et de la voix (`ai::speech`, P1-T25d) | réseau (vers les modèles de `[ai]` et de `[voice]`, services de la pile) |
 | `relay` | Relais de sortie vers les services d'IA (ADR 0031, P6-T11c) : proxy `CONNECT` à liste fermée, sans secret ni déchiffrement ; troisième programme de l'image, option de la pile (§2) | réseau |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; rendu d'un article en HTML sûr (`article_html`), ses sections pour l'IA (`article_sections`, P6-T2b2) | aucun |

@@ -8,9 +8,11 @@
 <header class="page-tete">
 <div>
 <h1>{{ tr.msg("ai-title") }}</h1>
+{%- if reads || !model %}
 <p>{{ place.say(tr, "ai-intro") }}</p>
+{%- endif %}
 </div>
-{%- if model %}
+{%- if reads %}
 <a class="btn-2" href="/admin/ai/sandbox">{{ tr.msg("ai-sandbox-title") }}</a>
 {%- endif %}
 </header>
@@ -61,7 +63,7 @@
 {%- endif %}
 {%- endif %}
 {%- endfor %}
-<p class="hint">{{ tr.msg("ai-use-bot") }} {{ tr.msg("ai-use-voice") }}</p>
+<p class="hint">{{ tr.msg("ai-use-bot") }}{% if !self.voice() %} {{ tr.msg("ai-use-voice") }}{% endif %}</p>
 </fieldset>
 {%- endif %}
 {%- if let Some(least) = too_few %}

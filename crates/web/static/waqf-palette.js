@@ -601,6 +601,7 @@
       // Écran étroit : le panneau couvre la demande. L'ordre fait, il se retire.
       const narrow = window.matchMedia("(max-width: 61.9375rem)");
       const hide = () => {
+        quiet();
         bar.hidden = true;
         opener.setAttribute("aria-expanded", "false");
       };
@@ -618,11 +619,21 @@
       let spoken;
       // Ce que le champ de réponse portait à ce moment.
       let written;
+      // La phrase a été dite à voix haute (`waqf-voix.js`) : un mot peut être mal entendu, donc même aller quelque part attend « Valider ».
+      let aloud = false;
+      // La demande affichée quand l'agent a commencé à parler, et la phrase entendue, gardée dans le champ pour être corrigée.
+      let seen;
+      let dictated = "";
       // Abandonner la phrase en cours, sans attendre le modèle.
-      const drop = () => {
+      const forget = () => {
         asked++;
         reading?.abort();
         busy = false;
+      };
+      const quiet = () => bar.dispatchEvent(new Event("voix-abandon"));
+      const drop = () => {
+        forget();
+        quiet();
       };
       // Le même texte deux fois de suite est annoncé de nouveau : la zone est vidée, puis remplie à l'image suivante.
       const settle = (text) => {
@@ -637,7 +648,7 @@
         if (said.value) said.dir = "auto";
         else said.removeAttribute("dir");
       });
-      function prepare(words) {
+      function prepare(words, aloud) {
         if (!responses || aside()) return settle(bar.dataset.absent ?? "");
         load().then(() => {
           if (inserting) return; // une réponse arrive déjà dans le champ
@@ -648,9 +659,16 @@
               wanted.every((word) => fold(`${label(option)} ${option.dataset.search ?? ""}`).includes(word)),
           );
           if (hits.length === 1 && !inserting) {
+            const { response } = hits[0].dataset;
+            const put = () => {
+              if (inserting) return false;
+              fromField = false;
+              insert(response);
+              return true;
+            };
+            if (aloud) return propose(label(hits[0]), put, "aloud");
             settle(`${bar.dataset.prepared} ${label(hits[0])}`);
-            fromField = false;
-            insert(hits[0].dataset.response);
+            put();
             return;
           }
           // Plusieurs réponses, ou aucune : la palette montre les candidates sous ces mots ; rien n'est inséré.
@@ -660,12 +678,12 @@
           filter();
         });
       }
-      // `guess` : le modèle l'a choisi, la page le dit.
+      // `guess` : le modèle l'a choisi, la page le dit (`true`) ; ou la phrase a été dite (`"aloud"`).
       // `over` : le geste ne change rien de lui-même, il place le curseur ; la suite est à la personne.
       // `besides` : ce que la phrase disait de plus, laissé de côté.
       function propose(says, act, guess, over, besides = "") {
         settle("");
-        const what = `${guess ? bar.dataset.guess : bar.dataset.understood} ${says}`;
+        const what = `${guess === true ? bar.dataset.guess : bar.dataset.understood} ${says}`;
         requestAnimationFrame(() => (heard.textContent = besides ? `${what}. ${besides}` : what));
         confirm.hidden = false;
         awaiting = { says, act, over };
@@ -705,10 +723,10 @@
       }
       // `text` : la phrase envoyée. Comprise, elle quitte le champ (sauf si l'agent l'a déjà changée) ; pas comprise,
       // elle y reste pour être reformulée.
-      function understood(data, text) {
-        const guess = data?.guess === true;
+      function understood(data, text, aloud) {
+        const guess = data?.guess === true || (aloud && "aloud");
         const done = () => {
-          if (said.value.trim() === text) {
+          if (!aloud && said.value.trim() === text) {
             said.value = "";
             said.removeAttribute("dir");
           }
@@ -726,8 +744,9 @@
             return true;
           };
           done();
-          // La personne a repris sa réponse pendant ce temps : rien ne se glisse sous sa frappe, ni sous « Envoyer ». Le texte attend Valider.
-          if (inserting || field.value !== written || !bar.contains(document.activeElement)) return propose(words, place, true);
+          // La personne a repris sa réponse pendant ce temps : rien ne se glisse sous sa frappe, ni sous « Envoyer ». Le texte attend Valider,
+          // comme tout ce qui a été dit à voix haute.
+          if (aloud || inserting || field.value !== written || !bar.contains(document.activeElement)) return propose(words, place, true);
           place();
           settle(bar.dataset.told ?? "");
           if (narrow.matches) hide();
@@ -742,7 +761,7 @@
         if (data?.kind === "refused") return settle(bar.dataset.refused ?? "");
         if (data?.kind === "prepare") {
           done();
-          return prepare(String(data.words ?? ""));
+          return prepare(String(data.words ?? ""), aloud);
         }
         if (data?.kind === "pass") return pass(String(data.words ?? ""), done, guess);
         // L'adresse vient de notre serveur ; elle reste sur ce site quoi qu'il arrive.
@@ -751,7 +770,7 @@
             window.location.assign(data.href);
             return true;
           };
-          if (guess) return done(), propose(String(data.name ?? ""), leave, guess);
+          if (guess) return done(), propose(String(data.name || text), leave, guess);
           settle(""); // la phrase reste : l'agent peut refuser de quitter une page non enregistrée
           leave();
           return;
@@ -782,12 +801,14 @@
         event.preventDefault();
         const text = said.value.trim();
         if (!text || busy) return;
+        quiet(); // un ordre tapé l'emporte sur une voix en cours
         settle(""); // la proposition d'avant ne vaut pas pour la page d'aujourd'hui
         busy = true;
         const mine = ++asked;
-        spoken = version();
+        spoken = aloud ? seen : version();
         written = field?.value;
         const stop = (reading = new AbortController());
+        const spokenAloud = aloud || text === dictated; // renvoyée telle quelle, elle peut porter la même erreur
         const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
         let late;
         const ask = (url, number) =>
@@ -817,7 +838,7 @@
             return tells ? ask(`${bar.dataset.url}/ecrire`, number) : ask(`${bar.dataset.url}/ia`);
           })
           .then((data) => {
-            if (mine === asked) understood(data, text);
+            if (mine === asked) understood(data, text, spokenAloud);
           })
           .catch(() => {
             if (mine === asked) settle(bar.dataset.failed ?? "");
@@ -828,9 +849,26 @@
             if (reading === stop) busy = false;
           });
       });
+      // `waqf-voix.js` : ce qu'il fait (`state`), puis la phrase entendue (`said`), lue comme une phrase tapée.
+      bar.addEventListener("voix", (event) => {
+        const { state, said: words, begins } = event.detail;
+        forget();
+        if (begins) seen = version();
+        if (words === undefined) return settle(state);
+        said.value = dictated = words.trim();
+        said.dir = "auto";
+        aloud = true;
+        bar.requestSubmit();
+        aloud = false;
+      });
       validate.addEventListener("click", () => {
         const order = awaiting;
         if (!order) return;
+        quiet();
+        if (said.value.trim() === dictated) {
+          said.value = "";
+          said.removeAttribute("dir");
+        }
         said.focus(); // Valider disparaît : le focus revient au champ avant que le geste agisse
         // Le geste a pu disparaître entre-temps ; et c'est la page qui dit s'il est fait (il peut demander une confirmation).
         // Quelqu'un d'autre a touché la demande depuis : l'agent la relit et redit son ordre.

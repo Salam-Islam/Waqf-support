@@ -12,10 +12,12 @@ pub enum AiUse {
     Summary,
     /// Lire une phrase de « Demander » que l'outil ne reconnaît pas (P1-T25b).
     Orders,
+    /// Mettre par écrit un ordre dit à voix haute (P1-T25d).
+    Voice,
 }
 
 impl AiUse {
-    pub const ALL: [Self; 4] = [Self::Drafts, Self::Translate, Self::Summary, Self::Orders];
+    pub const ALL: [Self; 5] = [Self::Drafts, Self::Translate, Self::Summary, Self::Orders, Self::Voice];
 
     /// Son nom en base et au journal.
     #[must_use]
@@ -25,10 +27,11 @@ impl AiUse {
             Self::Translate => "translate",
             Self::Summary => "summary",
             Self::Orders => "orders",
+            Self::Voice => "voice",
         }
     }
 
-    /// Traduire et résumer lisent le message, et un ordre tapé peut porter un nom : ils restent chez nous (ADR 0026). Proposer une réponse se partage : le modèle du serveur
+    /// Traduire et résumer lisent le message, et un ordre tapé peut porter un nom : ils restent chez nous (ADR 0026). Une voix ne se masque pas : chez nous aussi (ADR 0021). Proposer une réponse se partage : le modèle du serveur
     /// lit la demande, le service n'a qu'une fiche.
     #[must_use]
     pub const fn accepts(self, model: UseModel) -> bool {
@@ -43,6 +46,7 @@ impl AiUse {
             Self::Translate => "ai_use_translate",
             Self::Summary => "ai_use_summary",
             Self::Orders => "ai_use_orders",
+            Self::Voice => "ai_use_voice",
         }
     }
 }
@@ -103,6 +107,7 @@ pub struct AiUses {
     translate: UseModel,
     summary: UseModel,
     orders: UseModel,
+    voice: UseModel,
 }
 
 impl AiUses {
@@ -113,6 +118,7 @@ impl AiUses {
             AiUse::Translate => self.translate,
             AiUse::Summary => self.summary,
             AiUse::Orders => self.orders,
+            AiUse::Voice => self.voice,
         }
     }
 
@@ -125,6 +131,7 @@ impl AiUses {
             AiUse::Translate => self.translate = model,
             AiUse::Summary => self.summary = model,
             AiUse::Orders => self.orders = model,
+            AiUse::Voice => self.voice = model,
         }
         self
     }

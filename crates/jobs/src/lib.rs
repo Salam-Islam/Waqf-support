@@ -5,6 +5,7 @@ pub mod ack;
 pub mod ai_drafts;
 pub mod ai_orders;
 mod ai_texts;
+pub mod ai_voice;
 pub mod anonymise;
 pub mod antivirus;
 pub mod article_images;

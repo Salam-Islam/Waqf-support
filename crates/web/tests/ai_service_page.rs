@@ -348,7 +348,7 @@ async fn ac_p6_t11_external_not_turned_on_before_its_conditions() -> R {
     let on = "/admin/ai/confirm?ai_on=1&ai_calls_a_day=40&ai_fresh_days=";
     assert_eq!(get(&app, on, &owner).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     key(&pool).await?;
-    let body = r#"{"version":0,"ai_on":1,"ai_calls_a_day":40,"ai_fresh_days":0,"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1,"ai_use_orders":1}"#;
+    let body = r#"{"version":0,"ai_on":1,"ai_calls_a_day":40,"ai_fresh_days":0,"ai_use_drafts":1,"ai_use_translate":1,"ai_use_summary":1,"ai_use_orders":1,"ai_use_voice":1}"#;
     assert_eq!(post(&app, "/admin/ai/confirm", &owner, body).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }

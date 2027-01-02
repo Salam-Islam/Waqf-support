@@ -144,7 +144,7 @@ mod search_articles;
 mod search_bulk;
 pub use admin_ai_service::{AiService, TrialFailure, TryService};
 pub use os_rng::{probe_token, secret_rng, tracking_token};
-pub use parole::{ReadOrder, WriteTold};
+pub use parole::{HearVoice, ReadOrder, WriteTold};
 mod passkeys;
 pub mod pending;
 mod preferences;
@@ -287,6 +287,7 @@ struct AppState {
     ai_service: Option<AiService>,
     ai_orders: Option<ReadOrder>,
     ai_told: Option<WriteTold>,
+    voice: Option<HearVoice>,
     version: Version,
     /// Dossier des secrets du serveur, pour dire si le mot de passe d'une boîte y est (P2-T38c).
     mail_secrets: Option<Arc<std::path::Path>>,
@@ -410,6 +411,8 @@ pub struct Options {
     pub ai_orders: Option<ReadOrder>,
     /// Écrit une réponse dictée dans « Demander » (P1-T25c) ; même modèle, même budget.
     pub ai_told: Option<WriteTold>,
+    /// Met par écrit un ordre dit à voix haute (P1-T25d) ; son modèle est à part, l'IA éteinte il n'écoute rien.
+    pub voice: Option<HearVoice>,
     /// Version en service (P2-T51).
     pub version: Version,
     /// Dossier des secrets du serveur (P2-T38c) ; sans lui, aucune boîte n'entre en service depuis l'écran.
@@ -611,6 +614,7 @@ fn build(
         ai_service: options.ai_service,
         ai_orders: options.ai_orders,
         ai_told: options.ai_told,
+        voice: options.voice,
         version: options.version,
         mail_secrets: options.mail_secrets.map(Arc::from),
         cluster: options.cluster.map(Arc::new),
@@ -678,6 +682,7 @@ fn build(
         .route("/search/bulk", post(search_bulk::post).layer(DefaultBodyLimit::max(limits::BULK_FORM_MAX_BYTES)))
         .route("/parole", post(parole::understand).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/parole/ia", post(parole::read_by_model).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
+        .route("/parole/voix", post(parole::hear).layer(DefaultBodyLimit::max(limits::VOICE_CLIP_MAX_BYTES)))
         .route("/parole/ecrire", post(parole::write_told).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))
@@ -1333,6 +1338,21 @@ async fn readyz(State(state): State<AppState>) -> Response {
     }
 }
 
+/// Page qui porte le bouton « Parler » (P1-T25d) : elle seule, et jamais un cadre d'un autre site, peut demander le micro.
+#[derive(Clone, Copy)]
+struct Microphone;
+
+/// Ouvre le micro à la page si sa navigation porte « Parler » (`speaks`).
+pub(crate) fn speaking(speaks: bool, mut res: Response) -> Response {
+    if speaks {
+        res.extensions_mut().insert(Microphone);
+    }
+    res
+}
+
+const MICROPHONE_POLICY: &str =
+    "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(self), payment=(), usb=()";
+
 async fn security_headers(mut res: Response) -> Response {
     // L'iframe d'un email (P1-T6c) et la page du formulaire (P3-T2a) gardent leur CSP et leur politique de Referer ; le reste s'applique.
     let own = res.extensions().get::<frame::OwnPolicy>().is_some();
@@ -1340,6 +1360,10 @@ async fn security_headers(mut res: Response) -> Response {
         if !(own && matches!(name, "content-security-policy" | "referrer-policy")) {
             res.headers_mut().insert(HeaderName::from_static(name), HeaderValue::from_static(value));
         }
+    }
+    if res.extensions().get::<Microphone>().is_some() {
+        let open = HeaderValue::from_static(MICROPHONE_POLICY);
+        res.headers_mut().insert("permissions-policy", open);
     }
     // Le script du bouton (P3-T2b) est le seul fichier qu'un autre site peut charger sans CORS ; `/static/`, public, l'admet avec (`assets`).
     if res.extensions().get::<contact_page::ForOtherSites>().is_some() {
@@ -1404,7 +1428,7 @@ pub(crate) async fn with_nav(
     page: impl FnOnce(i18n::Tr<'_>, String, Nav) -> Response,
 ) -> Response {
     match Nav::load(state, principal, here).await {
-        Ok(nav) => with_csrf(state, headers, |tr, csrf_token| page(tr, csrf_token, nav)),
+        Ok(nav) => speaking(nav.speaks, with_csrf(state, headers, |tr, csrf_token| page(tr, csrf_token, nav))),
         Err(code) => code.into_response(),
     }
 }
