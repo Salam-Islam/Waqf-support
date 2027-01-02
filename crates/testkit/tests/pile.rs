@@ -212,6 +212,24 @@ fn ac_p6_t11_waqf_compose_adds_the_relay_only_when_asked() -> TestResult {
     Ok(())
 }
 
+/// P1-T25e : `[voice]` vers le service de la pile l'ajoute, comme dans `deploy.sh` ; un autre serveur de voix n'ajoute rien.
+#[test]
+fn ac_p1_t25_waqf_compose_adds_the_voice_only_when_asked() -> TestResult {
+    for (name, url, added) in [
+        ("ours", "url = \"http://voice:8080/v1\"", true),
+        ("literal", "  url='http://voice:8080/v1' # essai", true),
+        ("off", "# url = \"http://voice:8080/v1\"", false),
+        ("theirs", "url = \"http://transcription:8000/v1\"", false),
+        ("near", "url = \"http://voice:8080/v10\"", false),
+    ] {
+        let stack =
+            Stack::new(&format!("voice-{name}"), Some(DIGEST), &format!("[voice]\n{url}\nmodel = \"small\"\n"))?;
+        assert!(stack.run(&["ps"])?.status.success());
+        assert_eq!(stack.calls().contains("/compose.voice.yaml ps"), added, "{name} : {}", stack.calls());
+    }
+    Ok(())
+}
+
 /// P2-T38a : l'option du fournisseur d'envoi suit `WAQF_SEND_SECRET` de `waqf.env` ; une faute de frappe arrête tout, au
 /// lieu de démarrer sans le secret.
 #[test]

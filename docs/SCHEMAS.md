@@ -49,7 +49,7 @@ La vue d'ensemble ci-dessus montre l'essentiel. En détail :
 | `app` | la boîte mail | IMAP chiffré, 993 | relever les emails, marquer lu, contrôler et compléter « Envoyés » |
 | `app` | la boîte mail, ou un service d'envoi séparé | SMTP chiffré, 465 ou 587 | envoyer réponses, accusés et avis à l'équipe |
 | `app` | un modèle d'IA local | HTTP, réseau `internal` | préparer un brouillon (données personnelles masquées), si `[ai]` est configurée et l'IA allumée ; aucun service de modèle n'est fourni dans la pile, et `app` n'atteint pas la machine elle-même (`waqf-egress.sh`) |
-| `app` | un modèle de voix local | HTTP, réseau `internal` | mettre par écrit un ordre dit par l'équipe (son gardé en mémoire le temps de l'appel), si `[voice]` est configurée, l'IA et la voix allumées ; aucun service de voix n'est fourni dans la pile |
+| `app` | un modèle de voix local | HTTP, réseau `internal` | mettre par écrit un ordre dit par l'équipe (son gardé en mémoire le temps de l'appel), si `[voice]` est configurée, l'IA et la voix allumées ; le service `voice` de la pile (option, §2), sur son propre réseau sans sortie, ou un autre serveur de l'organisation |
 | Caddy | l'autorité de certification | HTTPS, réseau `edge` | obtenir et renouveler le certificat (non dessiné) |
 | la machine (`offsite.sh`, pas un conteneur) | un stockage d'un autre fournisseur | HTTPS | y déposer chaque nuit la copie déjà chiffrée, si `/srv/waqf/offsite.env` existe (non dessiné) |
 | le propriétaire du serveur | la machine | SSH, par clé | installer, livrer, dépanner |
@@ -81,6 +81,7 @@ Le dessin ne montre que les briques et leurs liens. C'est la même pile chez tou
 | `clamd` (option) | aucun | aucun | signatures en lecture seule (volume), socket en mémoire (0750) | 2 Gio (environ 1 utilisé), 1 processeur ; utilisateur 1000 ; aucune capacité |
 | `freshclam` (option) | `signatures` (sortie filtrée) | aucun | signatures (volume) | 512 Mio ; utilisateur 1000 ; aucune capacité |
 | `relay` (option) | `relay` (sans sortie, avec `app` seul), `ai` (sortie filtrée) | aucun | aucun | 128 Mio, 0,5 processeur ; utilisateur 65532 ; aucune capacité |
+| `voice` (option) | `voice` (sans sortie, avec `app` seul) | aucun | modèle en lecture seule (`WAQF_STATE/voice`) | 768 Mio (0,4 utilisé), après les autres pour le processeur ; utilisateur 65532 ; aucune capacité |
 | `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
 | `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
 | `read-only-role` | aucun | `superuser_password`, `db_ro_password` | socket de la base | lancé par `deploy.sh` après `migrate` : donne au rôle de lecture seule son mot de passe, puis s'arrête |
@@ -97,6 +98,8 @@ Points à retenir :
   socket Unix ; `freshclam` a son pont à lui, d'où ne sortent que HTTPS et DNS. Absente du dessin.
 - **Option relais d'IA** (`compose.relay.yaml`, ajoutée de même si la configuration règle `ai_relay = "http://relay:3128"`, P6-T11c2) : `app` le joint par
   un réseau sans sortie ; lui seul a le pont `waqf-ai`, d'où ne sortent que HTTPS et DNS. Dans un cluster, c'est un pod à part. Absente du dessin.
+- **Option voix** (`compose.voice.yaml`, ajoutée de même si `[voice]` règle `url = "http://voice:8080/v1"`, P1-T25e) : `app` seul joint le serveur
+  whisper.cpp, image tierce sans secret ni sortie, qui ne garde aucun son. Pas proposée dans un cluster. Absente du dessin.
 - **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
   réseau interne : Caddy les refuse de l'extérieur. Caddy écrase aussi l'en-tête `X-Waqf-Client-Ip`.
 - **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, exercice de restauration

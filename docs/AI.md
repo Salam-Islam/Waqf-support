@@ -326,6 +326,20 @@ brouillon suivant le relit (environ 5 minutes sur un petit serveur). Donner deux
 est lu ensuite comme un ordre tapé, et tout attend Valider. Un modèle à part, petit (whisper small, environ 0,4 Go) : la voix marche sans `[ai]`. Une voix à la fois, 30 s au plus (`VOICE_TIMEOUT`), hors des
 appels du jour. Avec le son partent la langue de la page et des mots attendus : les noms affichés de l'équipe et nos ordres, jamais un contact. Ni le son ni le texte ne sont écrits ou journalisés.
 Mesuré en conteneur (4 cœurs, voix de synthèse) : 2 à 3 s par phrase avec `-ac 768` ; les mots attendus corrigent plusieurs erreurs, pas toutes (« 1010 » entendu « 110 »).
+**Service fourni, éteint au départ (P1-T25e)** : option `compose.voice.yaml` de la pile (OPERATIONS §2), whisper.cpp et whisper small (`q5_1`). Un autre modèle GGML est un nom de fichier, un autre serveur une adresse.
+**Nombres, mesurés le 2 janv. 2027** (même conteneur de 4 cœurs, voix de synthèse : quatre en français, une en anglais, une en arabe ; numéro rendu exact, sur 32 phrases « ouvre la demande … ») :
+
+| Réglage | Exacts sur 32 | Temps par phrase | Mémoire |
+|---|---|---|---|
+| small `q5_1`, retenu | 23 | 2,2 s | 0,37 Gio |
+| small `q8_0` | 23 | non mesuré à part | 0,43 Gio |
+| small, deux numéros en exemple dans les mots attendus | 21 | inchangé | inchangée |
+| small, recherche en faisceau (5) | 21 | non mesuré à part | inchangée |
+| small, fenêtre entière (sans `-ac 768`) | 22 | 4,3 s | inchangée |
+| medium `q5_0` | 24 | 6,6 s, jusqu'à 40 s | 0,82 Gio |
+
+Aucun réglage ne corrige « 1010 » en français ni l'arabe ; le numéro reste à relire avant « Valider ». En revanche, le modèle écrit les numéros de cinq chiffres par groupes (« 10.482 », « 31 200 »), qui
+n'ouvraient rien : `domain::voice::heard` les remet d'un bloc. Sur 24 phrases à cinq chiffres, 11 étaient exactes telles quelles et 20 le sont ainsi ; dans le tableau, small passe de 23 à 24 et medium de 24 à 27 (calculé sur les textes rendus).
 
 **Essai avec un vrai modèle (2 janv. 2027, P6-T13)** : Gemma 4 E4B (Q4_K_M) dans llama.cpp, sur quatre cœurs sans carte graphique, phrases inventées de `crates/ai/tests/reel`. À refaire après
 tout changement de consigne, de menu ou de modèle : `cargo run -p ai --example vrai_modele` (la marche à suivre est en tête du fichier) ; le brouillon par `/admin/ai/sandbox`.

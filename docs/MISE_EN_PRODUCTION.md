@@ -41,6 +41,7 @@ Une seule pile sert partout, pour l'essai comme pour la production : `deploy/sta
 |---|---|---|
 | L'outil seul | 0,7 Gio | 4 Go au moins, 8 Go conseillés |
 | avec l'antivirus des pièces jointes | 1,9 Gio | 8 Go |
+| avec la voix de « Demander » | 1,1 Gio | 8 Go |
 | avec un modèle d'IA local (Gemma 4 E4B) | 8,3 Gio | 16 Go |
 | avec l'antivirus et l'IA locale | 9,5 Gio | 16 Go, sans rien d'autre dessus |
 
@@ -55,6 +56,7 @@ demandes, 60 pages par seconde, 300 emails reçus d'un coup. La première ligne 
 | `render` | 2 Mio | 0,1 Gio ; 0,77 Gio lors d'une mesure plus ancienne, avec une image plus lourde | 1,5 Gio |
 | `caddy` | 12 Mio | 14 Mio | 0,25 Gio |
 | `clamd` et `freshclam` (antivirus) | 1 Gio | 1,2 Gio (fichiers de 25 Mo) | 2,5 Gio |
+| `voice` (voix de « Demander », whisper small ; mesuré à part le même jour) | 0,37 Gio | 0,37 Gio | 0,75 Gio |
 | modèle local (llama.cpp, fichier de 4,6 Gio) | 7,3 Gio | 7,6 Gio | aucun : il n'est pas dans la pile |
 
 - Les plafonds de l'outil seul font 3,75 Gio, et 6,25 Gio avec l'antivirus : la taille conseillée garde cette marge.
