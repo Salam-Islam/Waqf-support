@@ -1,9 +1,8 @@
 # Journal des décisions
 
-Une ligne par décision, pour que le projet (ou un autre projet de l'association) retrouve **pourquoi** une chose a été choisie.
-Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture ; ce journal les complète avec les décisions de méthode, de produit, de sécurité et de livraison.
+**Journal figé le 2 janvier 2027 : ne plus rien ajouter ici.** Toute nouvelle décision est un fichier dans [`docs/decisions/`](decisions/README.md) (P2-T57) ; un test refuse tout changement de ce fichier-ci.
 
-**Règles** : une nouvelle ligne à chaque décision (la plus récente en bas de **sa section**, jamais en fin de fichier : la dernière section est « Hébergement »). Pas de donnée personnelle, de nom de serveur, d'adresse IP, de secret ni de chiffre de budget. « Décidé par » : `propriétaire` (le responsable de l'association), `architecte` (Claude, par délégation, voir `docs/ARCHITECTE.md`) ou `relecture` (issue d'une relecture indépendante). Un renversement de décision ajoute une ligne qui cite l'ancienne.
+Une ligne par décision prise avant cette date, rangée par sujet, pour retrouver **pourquoi** une chose a été choisie. Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture. « Décidé par » : `propriétaire` (le responsable de l'association), `architecte` (Claude, par délégation, voir `docs/ARCHITECTE.md`) ou `relecture` (issue d'une relecture indépendante). Un renversement de décision est une ligne plus récente qui cite l'ancienne.
 
 ## Produit et périmètre
 
