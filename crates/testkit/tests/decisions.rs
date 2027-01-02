@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Taille du journal figé, en octets. À changer seulement pour retirer un texte qui n'aurait jamais dû être publié.
-const FROZEN_BYTES: usize = 566_318;
+/// Empreinte du journal figé. À changer seulement pour retirer un texte qui n'aurait jamais dû être publié.
+const FROZEN: u64 = 0x8056_570e_a39d_336d;
 
 const SECTIONS: [&str; 7] = [
     "Produit et périmètre",
@@ -25,6 +25,11 @@ const MAX_BYTES: usize = 3 * 1024;
 
 fn docs() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs")
+}
+
+/// Empreinte FNV-1a : elle repère un changement par mégarde, pas une fraude (le dépôt et la relecture s'en chargent).
+fn fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// `2027-01-02-p2-t57-un-sujet.md` : une date, puis des mots en minuscules sans accent, séparés par un tiret.
@@ -67,9 +72,10 @@ fn faults(name: &str, text: &str) -> Vec<String> {
 
 #[test]
 fn ac_p2_t57_old_journal_is_frozen() -> TestResult {
-    let size = fs::read(docs().join("DECISIONS.md"))?.len();
+    let journal = fs::read(docs().join("DECISIONS.md"))?;
     assert_eq!(
-        size, FROZEN_BYTES,
+        fingerprint(&journal),
+        FROZEN,
         "docs/DECISIONS.md est figé : remettre celui de main et écrire la décision dans docs/decisions/ (voir son README)"
     );
     Ok(())
