@@ -288,3 +288,12 @@ async fn ac_p6_t4_proposal_forgotten_with_the_other_ai_texts() -> R {
     assert_eq!(b.proposed().await?, None);
     Ok(())
 }
+
+/// Une demande à lire ne montre ni son texte ni son contact dans une trace.
+#[tokio::test]
+async fn ac_p6_t4_job_trace_hides_the_request() -> R {
+    let b = bench().await?;
+    let job = claim(&mut *b.app.acquire().await?, PLAN, at(0)?).await?.ok_or("aucune demande")?;
+    assert_eq!(format!("{job:?}"), format!("Job({}, {} octets)", b.conversation, job.text.len()));
+    Ok(())
+}

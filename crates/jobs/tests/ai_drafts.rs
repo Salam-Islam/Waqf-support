@@ -1663,6 +1663,12 @@ async fn ac_p6_t4_task_reads_nothing_without_leave() -> R {
     Ok(())
 }
 
+/// Combien de lignes du journal disent exactement chacun de ces textes (la lecture vide le journal).
+fn journaled<const N: usize>(capture: &support::Capture, texts: [&str; N]) -> [usize; N] {
+    let lines = capture.all();
+    texts.map(|text| lines.iter().filter(|line| line.get("message").is_some_and(|m| m == text)).count())
+}
+
 /// Un modèle en panne, trop lent ou qui répond n'importe quoi ne laisse aucune proposition, et la demande reste telle quelle.
 #[tokio::test]
 async fn ac_p6_t4_failed_reading_suggests_nothing() -> R {
@@ -1672,7 +1678,13 @@ async fn ac_p6_t4_failed_reading_suggests_nothing() -> R {
         let b = bench().await?;
         arrived(&b).await?;
         let shown = format!("{answer:?}");
+        let breakdown = matches!(answer, Err(LlmError::Timeout));
+        let (capture, _guard) = support::Capture::install();
         assert!(!b.pass(vec![answer]).await.is_empty(), "{shown}");
+        let told = journaled(&capture, ["aucune étiquette proposée par l'IA", "étiquette de l'IA impossible"]);
+        // « 0 » veut dire « aucune ne convient » : ce n'est pas un échec.
+        let failed = !shown.contains("[0]");
+        assert_eq!(told, [usize::from(failed && !breakdown), usize::from(breakdown)], "{shown}");
         assert_eq!(suggested(&b).await?, Some(None), "{shown}");
         let status: String = sqlx::query_scalar("SELECT status::text FROM conversations").fetch_one(&b.pool).await?;
         assert_eq!(status, "open", "{shown}");
@@ -1710,7 +1722,9 @@ async fn ac_p6_t4_task_drops_a_reading_no_longer_wanted() -> R {
     tokio::time::timeout(Duration::from_secs(60), both).await?.1?;
     assert_eq!(suggested(&b).await?, Some(None));
     b.sql("UPDATE ai_tags SET finished_at = NULL").await?;
+    let (capture, _guard) = support::Capture::install();
     assert_eq!(b.pass(Vec::new()).await, []);
+    assert_eq!(journaled(&capture, ["brouillons de l'IA interrompus par un arrêt ou une panne"]), [1]);
     assert_eq!(suggested(&b).await?, Some(None));
     Ok(())
 }

@@ -246,15 +246,21 @@ async function settings(page: Page, context: BrowserContext, info: TestInfo, lan
     await look(page, info, `reglages-${lang}-${width}-${colorScheme}`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  // Une limite hors bornes, son repli refermé : la page le dit et rouvre le repli, au lieu d'un bouton qui ne fait rien (P1-T27d).
+  // Une limite hors bornes ou illisible, son repli refermé : le repli se rouvre sur le champ et rien ne part. « 1e » partait vide (P1-T30).
   const fold = page.locator("#limites > summary");
-  await fold.press("Enter");
-  await page.locator('input[name="ai_calls_a_day"]').fill("5000");
-  await fold.press("Enter");
-  await page.locator("form[action='/admin/ai/confirm'] button").press("Enter");
-  await expect(page.locator("#reglage-erreur")).toBeFocused();
-  await expect(page.locator('input[name="ai_calls_a_day"]')).toBeVisible();
-  await expect(page.locator('input[name="ai_calls_a_day"]')).toHaveAttribute("aria-invalid", "true");
+  for (const wrong of ["5000", "1e"]) {
+    const field = page.locator('input[name="ai_calls_a_day"]');
+    await fold.press("Enter");
+    await field.fill("");
+    await field.pressSequentially(wrong);
+    await fold.press("Enter");
+    await expect(field).toBeHidden();
+    await page.locator("form[action='/admin/ai/confirm'] button").press("Enter");
+    await expect(field, wrong).toBeVisible();
+    await expect(field, wrong).toBeFocused();
+    expect(new URL(page.url()).pathname, wrong).toBe("/admin/ai");
+    await fold.press("Enter");
+  }
   await page.goto("/admin/ai");
   const stored = () => sql("SELECT ai_on::text || ' ' || ai_calls_a_day FROM service_settings");
   for (const [press, state, calls] of [["Space", t.off, "40"], ["Space", t.back, "60"]] as const) {

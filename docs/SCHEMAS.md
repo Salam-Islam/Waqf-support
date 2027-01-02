@@ -255,8 +255,8 @@ Surveillance, en trois étages :
 - **Dossier des indésirables introuvable** : `/tasksz` rend `indesirables_introuvables`.
 - **Effacement** : `/tasksz` rend `effacement_en_panne` (dernier passage en échec, ou liste perdue puis refaite il y a moins d'une heure) ou `efface_revenu` (message d'un contact en service venu d'un email effacé).
 
-Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
-lit à la main sur le serveur. L'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
+**Qui lit `/tasksz`** : sur une machine, `waqf-watch.timer` toutes les 5 minutes (`waqf status --local`), qui dit à un outil posé sur une autre machine que tout va bien, ou non, une fois
+réglé par `sudo waqf watch` (P2-T7c, OPERATIONS §4). Dans un cluster, rien encore. L'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
 déclare la commande ponctuelle `audit-check`. De même, `compose.send.yaml` (ajoutée si `waqf.env` contient `WAQF_SEND_SECRET=oui`, P2-T38a) monte dans `app` le secret `mailbox-send` d'un fournisseur d'envoi séparé.
 
 ## 5. Réception d'un email
@@ -1490,7 +1490,7 @@ Sources : `.github/workflows/ci.yml`, `deploy/version.sh`, `deploy/stack/deploy.
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte externe qui lit `/tasksz` (P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), réponse de l'IA au public (P7).
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : stockage objet, alerte extérieure dans un cluster (suite de P2-T7c), ajout d'une boîte mail à l'écran (P2-T38c), réponse de l'IA au public (P7).
 
 Présent, avec ses limites :
 

@@ -1,0 +1,15 @@
+[Unit]
+Description=Dit à une autre machine que Waqf va bien (P2-T7c)
+After=docker.service network-online.target
+Wants=network-online.target
+# Écrit par « waqf watch » : sans réglage, aucun passage.
+ConditionPathExists=/srv/waqf/watch.env
+
+[Service]
+Type=oneshot
+User=deploy
+ExecStart=/srv/waqf/stack/watch.sh --pass
+TimeoutStartSec=5min
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true

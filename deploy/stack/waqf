@@ -5,7 +5,9 @@
 #   sudo waqf rollback   revenir à la version d'avant la dernière livraison
 #   sudo waqf backup     sauvegarder maintenant, et copier hors du serveur si c'est réglé
 #   sudo waqf offsite    régler la copie chiffrée hors du serveur : questions, essai, première copie (offsite-setup.sh)
-#   sudo waqf restore    remettre une sauvegarde ; « --from <dossier> » : la copie d'un autre serveur (restore.sh)
+#   sudo waqf watch      être prévenu par une autre machine quand celle-ci va mal : questions, essai, fausse alerte (watch.sh)
+#   sudo waqf restore    remettre une sauvegarde ; « --from <dossier> » : la copie d'un autre serveur (restore.sh) ;
+#                        « --exercise --from <dossier> » : pour s'exercer sur une machine jetable, sans relever ni envoyer d'email
 #   sudo waqf resume     rallumer l'envoi après une restauration, une fois les demandes relues
 #   sudo waqf domain     changer l'adresse web : « sudo waqf domain support.mon-association.org » (domain.sh)
 #   sudo waqf logs       les derniers messages de l'application
@@ -45,7 +47,8 @@ usage() {
 	sed -n 's/^#   sudo waqf /  sudo waqf /p' "$TARGET/waqf" >&2
 	exit 1
 }
-as_deploy() { runuser -u deploy -- env HOME="$PREFIX/home/deploy" "$@"; }
+# Le passage de l'alerte extérieure (watch.sh) tourne déjà sous `deploy`.
+as_deploy() { if [[ ${as_self:-} == oui ]]; then "$@"; else runuser -u deploy -- env HOME="$PREFIX/home/deploy" "$@"; fi; }
 compose() { as_deploy "$TARGET/waqf-compose" "$@"; }
 # newer <a> <b> : a est strictement plus récente que b.
 newer() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
@@ -54,6 +57,7 @@ label() {
 	docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE@$1" 2>/dev/null | sed -n 's/^WAQF_VERSION=//p' || true
 }
 
+# status [--local] : « --local », lu toutes les 5 minutes par watch.sh, ne sort pas du serveur et ne parle pas de l'alerte elle-même.
 status() {
 	local bad=0 last code=0 free waiting
 	ok() { echo "   ok        $1"; }
@@ -73,7 +77,7 @@ status() {
 	# Le site par le Caddy de cette machine, puis par son nom : le premier dit si l'application va bien, le second si on la trouve.
 	if [[ $(curl --silent --max-time 10 --resolve "$WAQF_DOMAIN:${WAQF_HTTPS_PORT:-443}:127.0.0.1" "https://$WAQF_DOMAIN/healthz") == ok ]]; then
 		ok "l'application répond en HTTPS"
-		[[ $(curl --silent --max-time 10 "https://$WAQF_DOMAIN/healthz") == ok ]] ||
+		[[ ${1:-} == --local || $(curl --silent --max-time 10 "https://$WAQF_DOMAIN/healthz") == ok ]] ||
 			note "le nom $WAQF_DOMAIN ne mène pas ici vu du serveur : normal chez certains hébergeurs, sinon voir le DNS"
 	else
 		bad "pas de réponse en HTTPS" "vérifier que $WAQF_DOMAIN mène à cette machine et que les ports 80 et 443 sont ouverts"
@@ -91,8 +95,21 @@ status() {
 	fi
 	last=$(head -n 1 "$BACKUPS/restore-check.last" 2>/dev/null | tr -d '\000-\037\177') || last=""
 	case $last in
-	OK\ *) ok "restauration essayée le $(cut -d' ' -f2 <<<"$last")" ;;
-	"") note "restauration pas encore essayée : elle l'est seule chaque dimanche" ;;
+	OK\ *)
+		# Chaque dimanche : deux manqués de suite, l'exercice ne tourne plus.
+		if [[ -n $(find "$BACKUPS/restore-check.last" -mtime +15) ]]; then
+			bad "restauration plus essayée depuis le $(cut -d' ' -f2 <<<"$last")" "sudo systemctl start waqf-restore-check"
+		else
+			ok "restauration essayée le $(cut -d' ' -f2 <<<"$last")"
+		fi
+		;;
+	"")
+		if [[ -n $(find "$TARGET/waqf.env" -mtime +15) ]]; then
+			bad "restauration jamais essayée" "sudo systemctl start waqf-restore-check"
+		else
+			note "restauration pas encore essayée : elle l'est seule chaque dimanche"
+		fi
+		;;
 	*) bad "l'essai de restauration a échoué" "$last" ;;
 	esac
 	# Demandé même sans réglage : offsite.sh sait dire qu'un réglage a disparu.
@@ -112,14 +129,36 @@ status() {
 	else
 		bad "moins de 2 Gio libres" "agrandir le disque : ni sauvegarde ni mise à jour ne passeraient"
 	fi
+	[[ ! -e $WAQF_STATE/exercise ]] || note "machine d'exercice : n'y mettre aucune boîte mail en service, l'effacer après usage"
 	[[ ! -s $WAQF_STATE/send-held ]] || bad "aucune réponse ne part depuis la restauration" "relire les demandes, puis sudo waqf resume"
 	local unit
 	for unit in waqf-egress.service waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer waqf-offsite.timer waqf-update.timer; do
 		systemctl is-active --quiet "$unit" || bad "$unit arrêté" "relancer setup-server.sh (docs/OPERATIONS.md §2)"
 	done
-	waiting=$(bash "$TARGET/update.sh" --check 2>/dev/null) || code=$?
-	waiting=$(sed -nE "s/^Nouvelle version : ($NUMBER)\$/\1/p" <<<"$waiting")
+	if [[ ${1:-} != --local ]]; then
+		if [[ ! -e $ROOT/watch.env ]]; then
+			note "personne n'est prévenu si cette machine tombe ou va mal : sudo waqf watch"
+		elif ! systemctl is-active --quiet waqf-watch.timer; then
+			bad "alerte extérieure arrêtée" "sudo systemctl start waqf-watch.timer"
+		elif grep -qx 'SEEN=non' "$ROOT/watch.env"; then
+			bad "l'alerte extérieure n'arrive à personne" "régler qui est prévenu, puis sudo waqf watch"
+		elif ((bad == 0)) && systemctl is-failed --quiet waqf-watch.service; then
+			# Rien d'autre à voir : c'est l'appel lui-même qui échoue, ou un point réglé depuis moins de 5 minutes.
+			bad "dernier appel à l'autre machine en échec" "sudo journalctl -u waqf-watch -n 20"
+		elif grep -qx 'SEEN=jamais' "$ROOT/watch.env"; then
+			note "alerte extérieure réglée, mais jamais essayée : sudo waqf watch dit comment"
+		else
+			ok "alerte extérieure réglée"
+		fi
+	fi
+	if [[ ${1:-} == --local ]]; then
+		code=local
+	else
+		waiting=$(bash "$TARGET/update.sh" --check 2>/dev/null) || code=$?
+	fi
+	waiting=$(sed -nE "s/^Nouvelle version : ($NUMBER)\$/\1/p" <<<"${waiting:-}")
 	case $code in
+	local) ;;
 	0) ok "dernière version de $repo" ;;
 	10)
 		if [[ -n $waiting && $(cat "$WAQF_STATE/update-tried" 2>/dev/null) == "$waiting" ]]; then
@@ -264,6 +303,7 @@ backup() {
 # resume : une boîte coupée exprès avant la restauration n'est pas dans la liste, et le reste.
 resume() {
 	local address mode
+	[[ ! -e $WAQF_STATE/exercise ]] || die "machine d'exercice : rien ne doit partir d'ici"
 	[[ -s $WAQF_STATE/send-held ]] || die "aucune restauration n'a coupé l'envoi sur ce serveur"
 	echo "Les réponses écrites depuis la restauration ne partiront pas : elles sont à renvoyer. Les suivantes partiront vers de vraies personnes."
 	read -r -p "Écrivez « oui » pour rallumer l'envoi : " address || address=""
@@ -284,15 +324,17 @@ resume() {
 	echo "Envoi rallumé."
 }
 
-[[ $EUID -eq 0 || -n $PREFIX ]] || die "à lancer avec sudo : sudo waqf ${1:-status}"
+as_self=""
+if [[ "$*" == "status --local" ]]; then as_self=oui; fi
+[[ $EUID -eq 0 || ${as_self:-} == oui || -n $PREFIX ]] || die "à lancer avec sudo : sudo waqf ${1:-status}"
 [[ -r $TARGET/waqf.env ]] || die "application pas installée ici ($TARGET/waqf.env absent) : docs/INSTALLER.md"
 command=${1:-}
 shift || usage
-[[ $# -eq 0 || $command == update || $command == logs || $command == restore || $command == domain ]] || usage
+[[ $# -eq 0 || $command == update || $command == logs || $command == restore || $command == domain || $command == watch || ${as_self:-} == oui ]] || usage
 # `deploy` garde le dossier courant : lancé depuis un dossier personnel fermé (0700), Docker Compose échouerait.
 cd "$TARGET"
 case $command in
-update | restore | domain) exec bash "$TARGET/$command.sh" "$@" ;;
+update | restore | domain | watch) exec bash "$TARGET/$command.sh" "$@" ;;
 offsite) exec bash "$TARGET/offsite-setup.sh" ;;
 esac
 set -a
@@ -302,7 +344,7 @@ set +a
 digest=$(<"${WAQF_STATE:?dossier WAQF_STATE exigé (waqf.env)}/current-digest") || die "aucune version en service"
 [[ $digest =~ ^$DIGEST$ ]] || die "digest en service illisible"
 case $command in
-status | rollback | backup | resume) "$command" ;;
+status | rollback | backup | resume) "$command" "$@" ;;
 logs) compose logs --tail 200 "$@" app ;;
 *) usage ;;
 esac

@@ -294,11 +294,7 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting() -> R<()> {
     let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
     let (la, lb, lc, ld) =
         (row(&html, "sujet-a")?, row(&html, "sujet-b")?, row(&html, "sujet-c")?, row(&html, "sujet-d")?);
-    assert!(
-        la.contains("<bdi>Salam, l&#39;écran affiche mal</bdi>")
-            || la.contains("<bdi>Salam, l'écran affiche mal</bdi>"),
-        "{la}"
-    );
+    assert!(la.contains("<bdi>l&#39;écran affiche mal</bdi>") || la.contains("<bdi>l'écran affiche mal</bdi>"), "{la}");
     assert!(!la.contains("ancien") && !la.contains('\u{202E}'), "{la}");
     assert!(lb.contains("réponse-publique"), "{lb}");
     assert!(lc.contains("texte-reçu-c") && !html.contains("note-secrète-interne"), "{lc}");

@@ -326,6 +326,7 @@ brouillon suivant le relit (environ 5 minutes sur un petit serveur). Donner deux
 est lu ensuite comme un ordre tapé, et tout attend Valider. Un modèle à part, petit (whisper small, environ 0,4 Go) : la voix marche sans `[ai]`. Une voix à la fois, 30 s au plus (`VOICE_TIMEOUT`), hors des
 appels du jour. Avec le son partent la langue de la page et des mots attendus : les noms affichés de l'équipe et nos ordres, jamais un contact. Ni le son ni le texte ne sont écrits ou journalisés.
 Mesuré en conteneur (4 cœurs, voix de synthèse) : 2 à 3 s par phrase avec `-ac 768` ; les mots attendus corrigent plusieurs erreurs, pas toutes (« 1010 » entendu « 110 »).
+
 **Essai avec un vrai modèle (2 janv. 2027, P6-T13)** : Gemma 4 E4B (Q4_K_M) dans llama.cpp, sur quatre cœurs sans carte graphique, phrases inventées de `crates/ai/tests/reel`. À refaire après
 tout changement de consigne, de menu ou de modèle : `cargo run -p ai --example vrai_modele` (la marche à suivre est en tête du fichier) ; le brouillon par `/admin/ai/sandbox`.
 

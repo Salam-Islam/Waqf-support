@@ -233,6 +233,12 @@ bdi { overflow-wrap: anywhere; }
 .mark-warn { color: var(--warn-text); }
 .back { margin-block: 0 0.5rem; font-size: 0.875rem; }
 .back a { display: inline-block; min-block-size: 1.5rem; }
+/* Un seul signe de retour (P1-T30) : un chevron vers le début de la ligne, retourné en arabe. */
+.seule .back { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--u5); font-size: var(--t-13); }
+.seule .back a { color: var(--encre-2); text-decoration: none; }
+.seule .back a:hover { color: var(--action); text-decoration: underline; }
+.seule .back a::before { content: ""; display: inline-block; inline-size: 6px; block-size: 6px; margin-inline: 1px 7px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: translateY(-1px) rotate(45deg); }
+[dir="rtl"] .seule .back a::before { border-width: 1.5px 1.5px 0 0; }
 .count { margin-inline-start: auto; font-size: 0.8125rem; font-weight: var(--gras-texte); font-variant-numeric: tabular-nums; }
 .zone .button { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: var(--gras-texte); }
 
@@ -350,6 +356,16 @@ bdi { overflow-wrap: anywhere; }
 .conv-subject { overflow: hidden; }
 .preview { color: var(--encre-3); font-size: var(--t-12); }
 .conv-marks { display: flex; flex-wrap: wrap; gap: var(--u1) 6px; padding-block-start: 2px; }
+/* Une marque et l'aperçu sur la même ligne (P1-T30) : une demande en retard ne prend pas une ligne de plus. Sans place, l'aperçu passe dessous. */
+.conv-bas { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.conv-bas .conv-marks { padding-block-start: 0; }
+.conv-bas .preview { flex: 1 1 5rem; min-inline-size: 0; }
+/* Filtre des réponses types (P1-T30). */
+.liste-filtre { margin: 0; padding: 0 var(--u3) var(--u2); }
+.liste-filtre input { box-sizing: border-box; inline-size: 100%; min-block-size: var(--bouton); font-size: var(--t-13); }
+.liste-filtre .hint { display: block; }
+.liste-filtre .hint:empty { display: none; }
+.reponses .conversation[hidden] { display: none; }
 .mark { display: inline-flex; align-items: center; gap: var(--u1); min-block-size: 20px; padding: 0 6px; border-radius: var(--angle-signe); background: var(--trait-doux); color: var(--encre-2); font-size: var(--t-12); font-weight: var(--gras-nom); }
 .mark .icon { inline-size: 12px; block-size: 12px; }
 .mark:is(.mark-priority, .mark-late) { background: var(--alerte-fond); color: var(--alerte); }
@@ -884,6 +900,16 @@ input:not([type="checkbox"], [type="radio"]), select, textarea, button, .button 
 }
 input[type="checkbox"], input[type="radio"] { inline-size: 1.5rem; block-size: 1.5rem; vertical-align: middle; }
 label > input:not([type="checkbox"], [type="radio"]) { display: block; margin-block-start: 0.25rem; inline-size: min(100%, 24rem); }
+/* Un formulaire de page (P1-T30) : le nom au-dessus du champ, toujours ; l'aide contre son champ, le champ suivant plus loin. */
+:is(.reglages-form, .response-form, .tag-form) > label:not(:has(> input:is([type="checkbox"], [type="radio"]))) { margin-block-start: var(--u4); }
+:is(.reglages-form, .tag-form) > label > select { display: block; margin-block-start: 0.25rem; }
+:is(.reglages-form, .response-form, .tag-form) .hint { margin-block: var(--u1) 0; }
+:is(.reglages-form, .response-form, .tag-form) > p:has(> button) { margin-block-start: var(--u5); }
+.reglages-form > p > button + a { margin-inline-start: var(--u3); }
+.cles:has(+ .repli) { margin-block-end: 0; }
+.filtres { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--u3) var(--u4); margin-block: var(--u2) var(--u4); }
+form.filtres.filtres > :is(label, p) { margin: 0; }
+form.filtres > .hint { order: 1; flex-basis: 100%; }
 textarea { display: block; inline-size: 100%; max-inline-size: 75ch; margin-block-end: 0.5rem; padding-block: 0.5rem; }
 button, .button {
   display: inline-flex;
@@ -962,7 +988,9 @@ main > .warnings { margin-block: 0.75rem; }
 /* Le contour garde visible une couleur proche du fond (noir en sombre, jaune pâle en clair). */
 .tag-dot circle { stroke: var(--field); stroke-width: 1; }
 .tag-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
-.response-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
+.response-form fieldset { border: 0; padding: 0; margin: 0.75rem 0; }
+.response-form legend { padding: 0; }
+:is(.response-form, .avis-form) input:is([type="checkbox"], [type="radio"]) { margin: 0; }
 .response-form fieldset label { display: inline-flex; align-items: center; gap: 0.375rem; max-inline-size: calc(100% - 1.5rem); margin-inline-end: 1.5rem; }
 .response-form .langue label { display: block; margin-inline-end: 0; }
 .response-form label > select { display: block; min-inline-size: 0; margin-block-start: 0.25rem; }
@@ -971,7 +999,7 @@ main > .warnings { margin-block: 0.75rem; }
 .regles > li { margin-block: 1rem; }
 .regle-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 /* Mon compte, emails d'avis (P2-T12f1) : une case par ligne. */
-.avis-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }
+.avis-form fieldset { border: 0; padding: 0; margin: 0.75rem 0; }
 .avis-form legend { padding: 0; }
 .avis-form fieldset p { margin-block: 0.25rem; }
 .avis-form label { display: inline-flex; align-items: center; gap: 0.375rem; min-block-size: 24px; }
@@ -1017,6 +1045,7 @@ main > .warnings { margin-block: 0.75rem; }
 .cote-a-cote { display: flex; flex-wrap: wrap; gap: 0 var(--u4); }
 .cote-a-cote > label { flex: 1 1 12rem; }
 .cles .article > .repli { flex: 1 0 100%; margin: 0; }
+.cles li .repli { border-block: 0; }
 .corps h3 { font-size: var(--t-15); }
 .passages { margin: 0; padding: 0; list-style: none; }
 .passage, .face { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--u1) var(--u6); margin: 0; }
@@ -1049,9 +1078,17 @@ main > .warnings { margin-block: 0.75rem; }
 .ecarts dt { margin-block-start: var(--u3); color: var(--encre-3); font-size: var(--t-13); }
 .ecarts dd { margin: 0; max-inline-size: var(--texte); }
 .ecarts :is(ins, del) { display: block; padding-inline: var(--u2); white-space: pre-line; }
-.repli { margin-block-start: var(--u3); border: 1px solid var(--trait-doux); border-radius: var(--angle-ligne); }
-.repli > summary { padding-inline: var(--u3); font-size: var(--t-13); font-weight: var(--gras-nom); }
-.repli > :not(summary) { margin: 0 var(--u4) var(--u4); }
+/* Un repli a partout la même allure que `.plus` (P1-T30) : une ligne nommée, un chevron à la fin, un trait, pas de cadre. */
+.repli { margin-block-start: var(--u3); border-block: 1px solid var(--trait-doux); }
+.repli + .repli { margin-block-start: -1px; }
+/* Le trait d'une liste juste au-dessus suffit : jamais deux traits de suite (P1-T30). */
+:is(.passages, .cles) + .repli, .passages + .face > .repli:first-child { margin-block-start: -1px; }
+.repli > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--u2); padding: var(--u2) 2px; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); list-style: none; }
+.repli > summary::-webkit-details-marker { display: none; }
+.repli > summary:hover { color: var(--encre); }
+.repli > summary::after { content: ""; flex: none; inline-size: 6px; block-size: 6px; margin-inline: auto var(--u1); border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+.repli[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+.repli > :not(summary) { margin: 0 0 var(--u4); }
 .face .repli { margin: 0; }
 @media (forced-colors: active) {
   .liste-langues a { border-color: Canvas; }
@@ -1667,7 +1704,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
 .parcours-gestes { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); }
 .parcours-liste .repli { margin-block-start: 0; }
 .parcours-liste form p { margin-block-end: var(--u3); }
-.parcours-liste .repli > p { margin: 0 var(--u4) var(--u4); }
+.parcours-liste .repli > p { margin: 0 0 var(--u4); }
 .parcours-tete h3 { margin: 0; font-size: var(--t-15); }
 .parcours-liste .fautes h3 { margin: 0; font-size: var(--t-13); }
 .parcours-liste .fautes ul { margin: 0; padding-inline-start: var(--u4); list-style: disc; }
@@ -1880,7 +1917,10 @@ main > .droits-revue { max-inline-size: var(--texte); }
 /* Une ligne par nombre : son nom reste près de lui. Le texte d'une case reste à côté d'elle quand il passe à la ligne. */
 .reglage-bloc :is(.reglages-form, .champs, .usages, .plus) > :is(label, .hint) { max-inline-size: 34rem; }
 .reglages-form label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; align-items: flex-start; gap: var(--u2); }
-.reglages-form label > input:is([type="checkbox"], [type="radio"]) { flex: none; }
+.reglages-form label > input:is([type="checkbox"], [type="radio"]) { flex: none; margin: 0; }
+/* Une ligne de texte tient au milieu de sa case, et l'aide d'un choix commence sous son nom (P1-T30). */
+.reglages-form label:has(> input:is([type="checkbox"], [type="radio"])) { line-height: 1.5rem; }
+.reglages-form label:has(> input:is([type="checkbox"], [type="radio"])) + .hint { margin: 0; margin-inline-start: calc(1.5rem + var(--u2)); }
 .reglages-form > .plus { margin-block: var(--u4); }
 .reglages-form td > input + .hint { margin-inline-start: var(--u2); }
 /* Au téléphone, tout ce qu'on touche dans un réglage fait 44 px, et 16 px de texte évitent le zoom de l'iPhone (P1-T27e). */

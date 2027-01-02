@@ -229,3 +229,124 @@ test("ac_p1_t29_folded_mistake_is_said_and_shown_e2e", async ({ browser }) => {
   expect(problems).toEqual([]);
   await context.close();
 });
+
+// P1-T30 : des écrans plus légers.
+test("ac_p1_t30_list_row_says_the_point_on_one_line_e2e", async ({ browser }) => {
+  const number = request(1);
+  sql(`UPDATE messages SET body_text = E'Salam aleykoum,\\n\\nLe boîtier redémarre tout seul depuis hier soir, sans raison visible.' WHERE conversation_id = (SELECT id FROM conversations WHERE number = ${number});
+    UPDATE conversations SET priority = 'urgent' WHERE number = ${number}`);
+  for (const [language, width, scheme] of [["fr", 1440, "light"], ["ar", 390, "dark"]] as const) {
+    const { context, page, problems } = await enter(browser, language, width, scheme);
+    await page.goto("/inbox?view=open");
+    const row = page.locator(`.conversation:has(a[href*="WS-${number}"])`).first();
+    await expect(row.locator(".preview"), language).toHaveText(/^Le boîtier redémarre/);
+    // La marque et l'aperçu sur la même ligne.
+    const middles = await row.locator(".conv-bas > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map(({ y, height }) => y + height / 2));
+    expect(middles.length, language).toBe(2);
+    expect(Math.abs(middles[0] - middles[1]), language).toBeLessThan(4);
+    await sound(page, language);
+    expect(problems, language).toEqual([]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t30_reply_titles_filter_as_you_type_e2e", async ({ browser }) => {
+  const mark = `filtre${randomUUID().slice(0, 6)}`;
+  for (const title of [`${mark} Écran noir`, `${mark} Écran figé`, `${mark} Changer l'heure`]) {
+    sql(`WITH r AS (INSERT INTO responses (title, scope, owner_id, source_lang, verified_at, created_at) VALUES ('${title.replaceAll("'", "''")}', 'agents', '${OWNER}', 'fr', now(), now()) RETURNING id)
+      INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at) SELECT id, 'fr', 1, 'Texte.', '${OWNER}', now() FROM r`);
+  }
+  for (const [language, scheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const { context, page, problems } = await enter(browser, language, 1440, scheme);
+    await page.goto("/responses");
+    const field = page.locator("#reponses-filtre");
+    const shown = page.locator(".file .conversation:visible");
+    const all = await shown.count();
+    // Sans accent ni ordre des mots ; le nombre trouvé est dit.
+    await field.fill(`ecran ${mark}`);
+    await expect(shown, language).toHaveCount(2);
+    await expect(page.locator("#reponses-trouvees"), language).toContainText("2");
+    await sound(page, language);
+    // Entrée ouvre la première ; la liste filtrée reste, et « Réponses types » repart de la liste entière depuis un autre écran.
+    await field.press("Enter");
+    await expect(page.locator("main h1"), language).toContainText(`${mark} Écran`);
+    await expect(field, language).toHaveValue(`ecran ${mark}`);
+    await expect(shown, language).toHaveCount(2);
+    await field.fill("zzzz");
+    await expect(shown, language).toHaveCount(0);
+    await expect(page.locator("#reponses-trouvees"), language).not.toBeEmpty();
+    await page.goto("/admin");
+    await page.goto("/responses");
+    await expect(shown, language).toHaveCount(all);
+    // Revenir en arrière rend la liste telle qu'on l'avait laissée.
+    await field.fill(mark);
+    await shown.first().locator(".conv-name").click();
+    await expect(page.locator("main h1"), language).toContainText(mark);
+    await page.goBack();
+    await expect(shown, language).toHaveCount(3);
+    expect(problems, language).toEqual([]);
+    await context.close();
+  }
+  sql(`UPDATE responses SET archived_at = now() WHERE title LIKE '${mark}%'`);
+});
+
+test("ac_p1_t30_code_is_proposed_from_the_label_e2e", async ({ browser }) => {
+  const { context, page, problems } = await enter(browser, "fr", 1440);
+  await page.goto("/admin/tags");
+  const [label, english, code] = ["fr", "en", "slug"].map((name) => page.locator(`main form input[name="${name}"]`).last());
+  await label.pressSequentially("Écran d'accueil  (été) — n°2");
+  await expect(code).toHaveValue("ecran-d-accueil-ete-n-2");
+  // Un libellé sans lettre latine ne propose rien ; l'anglais prend alors la suite.
+  await label.fill("شاشة");
+  await expect(code).toHaveValue("");
+  await english.pressSequentially("Home screen");
+  await expect(code).toHaveValue("home-screen");
+  // Écrit par la personne : il ne bouge plus. Vidé : la proposition revient.
+  await code.fill("");
+  await code.pressSequentially("mon-code");
+  await label.fill("Autre chose");
+  await expect(code).toHaveValue("mon-code");
+  await code.press("ControlOrMeta+a");
+  await code.press("Delete");
+  await label.press("End");
+  await label.pressSequentially(" ici");
+  await expect(code).toHaveValue("autre-chose-ici");
+  await sound(page, "étiquettes");
+  // Repris d'un brouillon, ce que la personne a écrit reste aussi.
+  await page.goto("/admin/tags");
+  await code.evaluate((e: HTMLInputElement) => { e.value = "repris"; });
+  await label.pressSequentially("Titre");
+  await expect(code).toHaveValue("repris");
+  expect(problems).toEqual([]);
+  await context.close();
+});
+
+test("ac_p1_t30_settings_pages_lead_back_and_line_up_e2e", async ({ browser }) => {
+  for (const [language, width, scheme] of [["fr", 1440, "light"], ["ar", 390, "dark"]] as const) {
+    const { context, page, problems } = await enter(browser, language, width, scheme);
+    for (const at of ["tags", "catalogue", "audit", "routing", "profiles", "updates", "role-rights", "sessions", "ai", "ai/topics", "ai/sandbox", "settings"]) {
+      const where = `${at} ${language}`;
+      await page.goto(`/admin/${at}`);
+      // Une seule ligne de retour, et elle mène aux réglages.
+      await expect(page.locator("main p.back"), where).toHaveCount(1);
+      await expect(page.locator(`main p.back a[href="${at.startsWith("ai/") ? "/admin/ai" : "/admin"}"]`), where).toBeVisible();
+      // Aucun autre lien juste au-dessus du titre.
+      await expect(page.locator("main .page-tete p:not(.back):has(a):has(+ h1)"), where).toHaveCount(0);
+      // Une case ou un choix est au milieu de la première ligne de son texte.
+      const off = await page.locator('main .reglages-form label > input:is([type="checkbox"], [type="radio"]):visible').evaluateAll((all) => all.map((e) => {
+        const [box, label] = [e.getBoundingClientRect(), e.parentElement!.getBoundingClientRect()];
+        return label.height < 50 ? Math.abs(box.y + box.height / 2 - label.y - label.height / 2) : 0;
+      }));
+      for (const gap of off) expect(gap, where).toBeLessThan(3);
+      await sound(page, where);
+    }
+    expect(problems, language).toEqual([]);
+    await context.close();
+  }
+  // Une page de second rang garde son seul retour, vers la page qui y mène.
+  const { context, page } = await enter(browser, "fr", 1440);
+  await page.goto("/admin/audit/export");
+  await expect(page.locator("main p.back a")).toHaveCount(1);
+  await expect(page.locator("main p.back a")).toHaveAttribute("href", "/admin/audit");
+  await context.close();
+});

@@ -98,6 +98,10 @@ impl Server {
                       'BEGIN; ALTER DATABASE waqf RENAME TO waqf_restauration;'*) sed -i 's/^waqf /waqf_restauration /; s/^waqf_avant /waqf /' '{bases}' ;;
                       *_sqlx_migrations*) if [ \"${{*: -1}}\" = waqf ]; then echo 190; else echo \"${{FAKE_VERSION:-180}}\"; fi ;;
                       *verify_chain*) echo \"${{FAKE_CHAIN:-intact}}\" ;;
+                      *'EXISTS (SELECT FROM public.conversations)'*) echo \"${{FAKE_FILLED:-}}\" ;;
+                      *'count(*) FROM public.mailboxes WHERE enabled') echo \"${{FAKE_USED:-0}}\" ;;
+                      *smtp_secret_ref*) printf 'mailbox-a\\nmailbox-b\\n' ;;
+                      *'SET enabled = false'*) echo \"${{FAKE_LEFT:-0}}\" ;;
                       *mailboxes*) [ -z \"${{FAKE_CUT:-}}\" ] || exit 1; echo \"${{FAKE_LIVE-a@example.org}}\" ;;
                       *) echo '12 demande(s)' ;;
                       esac ;;
@@ -393,5 +397,90 @@ fn ac_p2_t54_restore_from_another_server() -> TestResult {
     std::os::unix::fs::symlink("/etc/passwd", from.join("blobs/sha256/lien"))?;
     let said = server.run(&args, &yes, &[])?;
     assert!(said.code == Some(1) && said.text.contains("autre chose que des fichiers"), "{}", said.text);
+    Ok(())
+}
+
+/// Exercice : la même restauration, boîtes hors service avant que la base serve, aucun mot de passe posé, rien à rallumer.
+#[test]
+fn ac_p2_t7_exercise_restores_without_any_mailbox() -> TestResult {
+    let server = Server::new("exercice")?;
+    let from = server.carried()?;
+    fs::create_dir_all(from.join("secrets/mailboxes"))?;
+    fs::write(from.join("secrets/mailboxes/mailbox-a"), "secret-a")?;
+    fs::write(from.join("secrets/ip_hash_key"), "cle")?;
+    let path = from.display().to_string();
+    let args = ["--exercise", "--from", path.as_str()];
+    let said = server.run(&args, &format!("{DOMAIN}\n"), &[])?;
+    // Code 2 : réussi, mais le coffre ne contient pas tout.
+    assert_eq!(said.code, Some(2), "{}", said.text);
+    assert!(said.text.contains("EXERCICE RÉUSSI") && !said.text.contains("RESTAURÉ"), "{}", said.text);
+    assert!(said.text.contains("MANQUE dans") && said.text.contains(": mailboxes/mailbox-b."), "{}", said.text);
+    assert_eq!(server.bases()?, "waqf ailleurs\n");
+    let order =
+        |what: &str| said.calls.lines().position(|l| l.contains(what)).ok_or(format!("{what} : {}", said.calls));
+    let off = order("sql waqf_restauration UPDATE public.mailboxes SET enabled = false WHERE enabled;")?;
+    assert!(
+        order("smtp_secret_ref")? < off && off < order("ALTER DATABASE waqf RENAME TO waqf_avant")?,
+        "{}",
+        said.calls
+    );
+    let secrets = server.root().join("secrets");
+    assert_eq!(server.read("secrets/reply_key")?, "ancienne");
+    assert!(!secrets.join("mailboxes/mailbox-a").exists(), "aucun mot de passe de boîte sur une machine d'exercice");
+    assert!(server.root().join("state/exercise").exists() && !server.root().join("state/send-held").exists());
+
+    // Rangé à la racine, une vraie restauration ne le reprendrait pas : il manque toujours.
+    fs::write(from.join("secrets/mailbox-b"), "secret-b")?;
+    let said = server.run(&args, &format!("{DOMAIN}\n"), &[])?;
+    assert!(said.code == Some(2) && said.text.contains(": mailboxes/mailbox-b."), "{}", said.text);
+    // Le mois suivant, sur la même machine, pleine de l'exercice d'avant, coffre complété.
+    fs::rename(from.join("secrets/mailbox-b"), from.join("secrets/mailboxes/mailbox-b"))?;
+    let said = server.run(&args, &format!("{DOMAIN}\n"), &[("FAKE_FILLED", "demandes")])?;
+    assert!(said.code == Some(0) && said.text.contains("Le coffre est complet"), "{}", said.text);
+    assert!(!secrets.join("mailboxes/mailbox-b").exists());
+    // Elle devient la vraie : dit avant la question, et ce n'est plus une machine d'exercice.
+    let said = server.run(&["--from", &path], &format!("{DOMAIN}\n"), &[])?;
+    assert!(said.code == Some(0) && said.text.contains("servait à un exercice"), "{}", said.text);
+    assert!(!server.root().join("state/exercise").exists() && secrets.join("mailboxes/mailbox-a").exists());
+    assert_eq!(server.read("state/send-held")?, "a@example.org\n");
+    Ok(())
+}
+
+/// Jamais sur un serveur qui sert, jamais si une boîte reste en service ; un échec n'en fait pas une machine d'exercice.
+#[test]
+fn ac_p2_t7_exercise_refuses_a_serving_machine() -> TestResult {
+    let server = Server::new("exercice-refus")?;
+    let path = server.carried()?.display().to_string();
+    let yes = format!("{DOMAIN}\n");
+    let args = ["--exercise", "--from", path.as_str()];
+    for (args, env, expected) in [
+        (&args[..], ("FAKE_USED", "1"), "cette machine sert"),
+        (&args[..], ("FAKE_FILLED", "demandes"), "cette machine sert"),
+        (&args[..], ("FAKE_LEFT", "1"), "impossibles à mettre hors service"),
+        (&args[..1], ("FAKE_USED", "0"), "usage"),
+        (&["--exercise", NIGHT][..], ("FAKE_USED", "0"), "usage"),
+    ] {
+        let said = server.run(args, &yes, &[env])?;
+        assert!(said.code == Some(1) && said.text.contains(expected), "{expected} : {}", said.text);
+        assert!(!said.calls.contains("compose"), "{expected} : {}", said.calls);
+        assert_eq!(server.bases()?, "waqf service\n", "{expected}");
+    }
+    for name in ["offsite.env", "watch.env"] {
+        fs::write(server.root().join(name), "")?;
+        let said = server.run(&args, &yes, &[])?;
+        assert!(said.code == Some(1) && said.text.contains("cette machine sert"), "{name} : {}", said.text);
+        fs::remove_file(server.root().join(name))?;
+    }
+    let said = server.run(&args, &yes, &[("FAKE_FAIL", "run --rm migrate")])?;
+    assert!(said.code == Some(1) && said.text.contains("restauration annulée"), "{}", said.text);
+    assert!(!server.root().join("state/exercise").exists());
+    // L'inverse : une vraie restauration ratée laisse la machine d'exercice telle quelle.
+    fs::write(server.root().join("state/exercise"), "")?;
+    let said = server.run(&["--from", &path], &yes, &[("FAKE_FAIL", "run --rm migrate")])?;
+    assert!(said.code == Some(1) && server.root().join("state/exercise").exists(), "{}", said.text);
+    // Un mot de passe de boîte déjà posé ici : la seconde barrière n'existerait pas.
+    fs::write(server.root().join("secrets/mailbox-support"), "secret")?;
+    let said = server.run(&args, &yes, &[])?;
+    assert!(said.code == Some(1) && said.text.contains("cette machine sert"), "{}", said.text);
     Ok(())
 }

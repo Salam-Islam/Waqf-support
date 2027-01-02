@@ -250,9 +250,11 @@ async fn ac_p2_t18_task_publishes_its_verdict_until_stop() -> TestResult {
     assert_eq!((verdict.missing(), verdict.broken()), (1, false));
     // Base fermée : passage impossible, publié comme une panne ; le dernier écart connu reste.
     ro.close().await;
-    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    let mut pause = Scripted { delays: Vec::new(), answers: vec![true; 7] };
     run(&rw, &ro, open, &to, &clock, &verdict, &mut pause).await;
     assert_eq!((verdict.missing(), verdict.broken()), (1, true));
+    // Serveur redémarré : la base arrive après. Une base qui reste en panne est redemandée de moins en moins souvent.
+    assert_eq!(pause.delays, [1, 2, 4, 8, 16, 32, 60, 60].map(Duration::from_mins));
     assert!(Pass { missing: 1, ..Pass::default() }.gap() && !Pass { sent: true, send_failed: true, missing: 0 }.gap());
     Ok(())
 }

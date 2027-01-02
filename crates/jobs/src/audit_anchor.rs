@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use domain::EmailAddress;
-use domain::limits::{AUDIT_ANCHOR_PERIOD, AUDIT_ANCHOR_POLL_INTERVAL};
+use domain::limits::{AUDIT_ANCHOR_PERIOD, AUDIT_ANCHOR_POLL_INTERVAL, DATABASE_RETRY_INTERVAL};
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
@@ -150,9 +150,10 @@ pub async fn run<S, F, C, P>(
     C: Clock,
     P: Pause,
 {
+    let mut retry = DATABASE_RETRY_INTERVAL;
     loop {
         let (timed, done) = pass_log::watch(Task::AuditAnchor, pass(rw, ro, &open, to, clock)).await;
-        match done {
+        let wait = match done {
             Ok(done) => {
                 if done.gap() {
                     tracing::error!(
@@ -162,14 +163,19 @@ pub async fn run<S, F, C, P>(
                 }
                 verdict.set(done.missing, done.send_failed);
                 timed.done(u64::from(done.sent));
+                retry = DATABASE_RETRY_INTERVAL;
+                AUDIT_ANCHOR_POLL_INTERVAL
             }
             Err(error) => {
                 tracing::error!(%error, "empreinte d'audit : passage impossible, nouvel essai");
                 verdict.set_broken();
                 timed.failed(0);
+                let wait = retry;
+                retry = retry.saturating_mul(2).min(AUDIT_ANCHOR_POLL_INTERVAL);
+                wait
             }
-        }
-        if !pause.pause(AUDIT_ANCHOR_POLL_INTERVAL).await {
+        };
+        if !pause.pause(wait).await {
             return;
         }
     }

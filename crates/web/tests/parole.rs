@@ -610,5 +610,15 @@ async fn ac_p1_t25_voice_has_its_own_model(pool: PgPool) -> R<()> {
         assert_eq!(confirm.contains("L’IA lira un message"), drafts);
         assert_eq!(html.contains("propose une réponse d’après"), drafts || !speaks);
     }
+    ai_on(&pool, "{}").await?;
+    for (app, missing) in [
+        (at(None, None)?, true),
+        (at(None, hear())?, false),
+        (at(model(), None)?, false),
+        (at(model(), hear())?, false),
+    ] {
+        let html = get(&app, "/admin", &owner).await?.1;
+        assert_eq!(html.contains("Allumé, mais sans modèle"), missing, "accueil de l'administration");
+    }
     Ok(())
 }

@@ -165,8 +165,15 @@ pub(crate) const LOGO_SCRIPT: Asset = Asset {
 /// Petites aides des pages de réglages (P1-T27e) : des heures dites en jours, nom du fichier choisi, repli ouvert par un lien direct.
 pub(crate) const SETTINGS_SCRIPT: Asset = Asset {
     name: "waqf-reglages.js",
-    integrity: "sha384-LQ0sm7A94o/7XR5ldSG6/UJwcEAMSLJmIisS2O9IL+d4ITBjZ6xaQ69DEZeC9PFv",
+    integrity: "sha384-6nQzxmrycO4ek0jefuAkG30NlQEYdPoLT4L1T3I05SRO0TaQ/s35qI2+DJUt7afM",
     body: include_bytes!("../static/waqf-reglages.js"),
+};
+
+/// Filtre de la liste des réponses types (P1-T30).
+pub(crate) const RESPONSES_SCRIPT: Asset = Asset {
+    name: "waqf-reponses.js",
+    integrity: "sha384-0t5ajCb4nxxfj7VhHuyLQU03a3bYP3Au9vbZHInZ9ZeBeXaCVGSek9NSdJjjXPq8",
+    body: include_bytes!("../static/waqf-reponses.js"),
 };
 
 /// Script de l'accueil du cadre (P3-T5) : transmet Échap au bouton du site, rien d'autre.
@@ -180,7 +187,7 @@ pub(crate) const HOME_SCRIPT: Asset = Asset {
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-AzKJQYXDI0E8j/9cpccX4DfccWLXEUO6l1gDbQFWivgwrtqOvRneIe+JSIZAJ4OQ",
+    integrity: "sha384-9BEd/6cRMjB5zX4x2BTfXxqw97qfra+E5ny430OaKjEtSQKa9Z1PDNS03X+34jSs",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -342,6 +349,7 @@ fn file_of(file: &str) -> Response {
             &HOME_SCRIPT,
             &LOGO_SCRIPT,
             &SETTINGS_SCRIPT,
+            &RESPONSES_SCRIPT,
             &SITE_SCRIPT,
             &RIGHTS_SCRIPT,
         ])
