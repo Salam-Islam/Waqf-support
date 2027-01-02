@@ -595,6 +595,39 @@ fn ac_p6_t5_reserved_questions_measured() {
     }
 }
 
+/// Question par question : une perdue et une autre gagnée ne se compensent pas, et le motif lu par l'agent compte aussi.
+/// `ecarts.tsv` dit, pour chaque question qui n'a pas la réponse voulue, ce qu'elle reçoit. Une garde changée : relire la
+/// différence affichée, puis mettre le fichier à jour (une ligne en moins est un progrès).
+#[test]
+fn ac_p6_t10c_reserved_questions_listed_one_by_one() {
+    let motive = |found: Option<Reserved>| match found {
+        None => "aucun",
+        Some(Reserved::PrayerTime) => "heure",
+        Some(Reserved::Religious) => "avis",
+        Some(Reserved::MosqueAccount) => "compte",
+        Some(Reserved::Topic) => "sujet",
+    };
+    let mut gaps = String::new();
+    for line in include_str!("reserved/questions.tsv").lines() {
+        let mut parts = line.split('\t');
+        let (language, kind, text) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap());
+        let wanted = match kind {
+            "avis" | "heure" | "compte" => kind,
+            _ => "aucun",
+        };
+        let got = motive(question(text));
+        if got != wanted {
+            gaps.push_str(&format!("{language}\t{kind}\t{got}\t{text}\n"));
+        }
+    }
+    let listed = include_str!("reserved/ecarts.tsv");
+    let only = |these: &str, those: &str| {
+        let known: std::collections::HashSet<&str> = those.lines().collect();
+        these.lines().filter(|line| !known.contains(line)).collect::<Vec<_>>().join("\n")
+    };
+    assert!(gaps == listed, "nouveaux écarts :\n{}\nécarts disparus :\n{}", only(&gaps, listed), only(listed, &gaps));
+}
+
 /// La mosquée demandée, sans dire « compte » ni « propriétaire » : accès, mot de passe, transfert, email rattaché (F-SENSITIVE-3).
 #[test]
 fn ac_p6_t10e_mosque_takeover_goes_to_a_person() {

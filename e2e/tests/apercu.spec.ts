@@ -83,6 +83,15 @@ test("ac_p5_t5_preview_stays_in_its_frame_e2e", async ({ page }) => {
   await inner().evaluate(() => { for (const said of ["de", "/bot/import", { lang: "ar" }]) parent.postMessage(said, "*"); });
   await page.evaluate(() => window.postMessage("ar", "*"));
   await expect(frame.locator("html")).toHaveAttribute("lang", "en");
+  // Les blocs éclairés ne viennent que du cadre : la même phrase dite par la page n'éteint rien.
+  const lit = page.locator(".bloc[data-vu]");
+  await expect(lit).not.toHaveCount(0);
+  const count = await lit.count();
+  await page.evaluate(() => new Promise((done) => {
+    addEventListener("message", () => setTimeout(done), { once: true });
+    window.postMessage({ blocs: "", langue: "fr" }, "*");
+  }));
+  await expect(lit).toHaveCount(count);
   await page.locator('.visiteur a[lang="ar"]').click();
   await expect(frame.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
