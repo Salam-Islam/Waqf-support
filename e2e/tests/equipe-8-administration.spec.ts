@@ -1399,3 +1399,46 @@ test("ac_p2_t52_updates_screen_e2e", async ({ browser }, info) => {
   }
   sql("UPDATE service_settings SET updates_checked_at = NULL, updates_found = NULL, updates_security = NULL, updates_by_hand = NULL");
 });
+
+test("ac_p5_t6_give_publishing_from_the_team_page_e2e", async ({}) => {
+  // Revue des tests du 31 déc. : « Mettre le bot en ligne » n'était coché par aucun essai. La case qu'il exige suit (cochée,
+  // puis décochée avec l'autre), et la clé enregistre les deux.
+  const agent = sql("INSERT INTO agents (email, display_name, role) VALUES ('en-ligne@example.org', 'Nadia', 'agent') RETURNING id");
+  const held = () => sql(`SELECT coalesce(string_agg(grant_name::text, ',' ORDER BY grant_name::text), '') FROM agent_grants WHERE agent_id = '${agent}'`);
+  // La clé d'essai vient d'être ajoutée : le compte serait bloqué (G6), cas déjà couvert côté serveur.
+  sql("UPDATE agents SET security_changed_at = now() - interval '30 days' WHERE role = 'owner'");
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')");
+  problems.length = 0;
+  await page.goto(`/admin/team/${agent}`);
+  const box = (value: string) => page.locator(`#team-extras input[value="${value}"]`);
+  const save = page.locator("#team-extras button[type=submit]");
+  const confirmAndSave = async (gesture: () => Promise<void>) => {
+    await page.locator("#reauth button").press("Enter");
+    await expect(save).toBeVisible();
+    await gesture();
+    const saved = page.waitForResponse((r) => r.url().endsWith("/extras"));
+    await save.press("Enter");
+    expect((await saved).status()).toBe(200);
+    await expect(page.locator("#reauth button")).toBeVisible(); // page relue
+  };
+  await confirmAndSave(async () => {
+    await box("bot_publish").press("Space");
+    await expect(box("bot_edit")).toBeChecked();
+    await expect(box("kb_publish")).not.toBeChecked();
+  });
+  expect(held()).toBe("bot_edit,bot_publish");
+  await expect(box("bot_publish")).toBeChecked();
+  // Retirer « Modifier » retire aussi « Mettre en ligne ».
+  await confirmAndSave(async () => {
+    await box("bot_edit").press("Space");
+    await expect(box("bot_publish")).not.toBeChecked();
+  });
+  expect(held()).toBe("");
+  // Le raccourci coche les deux cases du bot, et elles seules.
+  await confirmAndSave(async () => {
+    await page.locator('#team-extras [data-shortcut="bot_edit bot_publish"]').press("Enter");
+    await expect(box("kb_edit")).not.toBeChecked();
+  });
+  expect(held()).toBe("bot_edit,bot_publish");
+  expect(problems).toEqual([]);
+});

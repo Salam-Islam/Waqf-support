@@ -15,7 +15,7 @@ use sqlx::PgPool;
 use testkit::FakeClock;
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
-use web::{ContactForm, CsrfKey, IpHashKey, PrivacyUrls, PublicOrigin, Settings};
+use web::{AiModel, AiPlace, ContactForm, CsrfKey, IpHashKey, Options, PrivacyUrls, PublicOrigin, Settings};
 
 type R<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -398,6 +398,27 @@ async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
             let [reads, keeps] = some;
             assert_eq!((html.contains(reads), html.contains(keeps)), (on, on || kept.is_some()), "{lang} : {html}");
         }
+    }
+    Ok(())
+}
+
+/// P1-T25d : allumée pour la seule voix, aucune IA ne lit un message, et la politique ne dit pas le contraire.
+#[tokio::test]
+async fn ac_p1_t25_voice_alone_reads_no_message() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = account(&pool, "admin", 1).await?;
+    post(&app(&pool)?, &admin, &filled("0", &[])).await?;
+    sqlx::raw_sql("UPDATE service_settings SET ai_on = true").execute(&pool).await?;
+    for (texts, reads) in [(false, false), (true, true)] {
+        let options = Options {
+            voice: Some(Arc::new(|_, _, _| Box::pin(async { Ok(String::new()) }))),
+            ai: texts.then(|| AiModel::new(AiPlace::Ours, |_| 0)),
+            ..Options::default()
+        };
+        let app = web::router_with_options(settings()?, pool.clone(), clock()?, options)?;
+        let html = get(&app, "/privacy/fr", "").await?.2;
+        assert_eq!(html.contains("installée sur nos serveurs"), reads, "{html}");
+        assert_eq!(html.contains("aucune intelligence artificielle ne lit vos messages"), !reads);
     }
     Ok(())
 }

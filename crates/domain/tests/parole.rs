@@ -210,6 +210,7 @@ fn ac_p1_t25_order_opens_a_page_or_a_setting() {
     let cases = [
         ("ouvre le bot", Page::Bot),
         ("Bot", Page::Bot),
+        ("افتح الروبوت", Page::Bot),
         ("va aux chiffres", Page::Reports),
         ("show me the reports", Page::Reports),
         ("ouvre les réponses types", Page::Responses),

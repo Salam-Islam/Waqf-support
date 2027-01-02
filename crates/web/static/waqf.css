@@ -611,9 +611,14 @@ select.calme:focus-visible { border-color: var(--action); background-color: var(
 .pj li:has(img) { flex-basis: 100%; flex-direction: column; align-items: flex-start; }
 .pj bdi { overflow-wrap: anywhere; }
 :is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
-.note-form textarea { max-block-size: 25vh; margin: 0; }
+.note-form { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+.note-form > :is(textarea, .note-mentions, #note-status) { grid-column: 1 / -1; }
+.note-form textarea { grid-row: 1; max-block-size: 25vh; margin: 0; }
+.note-mentions { grid-row: 2; }
+#note-status { grid-row: 5; }
 .note-bas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u2) var(--u4); margin: 0; padding: var(--u2) var(--u3) var(--u3) var(--u4); }
-.note-bas .reply-tools { margin-inline-start: calc(-1 * var(--u2)); }
+.note-form .reply-tools { grid-area: 4 / 1; margin: var(--u2) var(--u2) var(--u3); }
+.note-form:has(> .reply-tools:not([hidden])) .note-bas { grid-area: 4 / 2 / auto / -1; padding-inline-start: 0; }
 .note-bas small { flex: 1; color: var(--encre-2); font-size: var(--t-12); }
 /* Collègues proposés après « @ » (P1-T10b). */
 .note-mentions { margin: 0 var(--u3); padding: var(--u1) 0; list-style: none; border: 1px solid var(--prudence-trait); background: var(--papier); }
@@ -829,6 +834,14 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 .parole-champ:focus-within { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); outline: 2px solid transparent; }
 .parole .parole-champ input { display: block; inline-size: 100%; box-sizing: border-box; min-block-size: 44px; margin: 0; padding: var(--u2) var(--u5); border: 0; border-radius: inherit; background: none; color: var(--encre); font: inherit; }
 .parole-champ input:focus { outline: 0; }
+/* « Parler » (P1-T25d) : au bout du champ ; plein pendant l'écoute, avec un halo qui bat. */
+.parole-champ:has(#parole-parler) { display: flex; align-items: center; }
+.parole .parole-champ:has(#parole-parler) input { flex: 1; min-inline-size: 0; padding-inline-end: 0; text-overflow: ellipsis; }
+#parole-parler { display: inline-flex; align-items: center; inline-size: 44px; block-size: 44px; border-radius: var(--angle-bloc); color: var(--ia); }
+#parole-parler[hidden] { display: none; }
+#parole-parler.ecoute { background: var(--ia); color: var(--papier); }
+@media (prefers-reduced-motion: no-preference) { #parole-parler.ecoute { animation: parole-ecoute 1.2s ease-in-out infinite alternate; } }
+@keyframes parole-ecoute { to { box-shadow: 0 0 0 5px var(--ia-fond); } }
 #bot-cherche::placeholder { color: var(--encre-2); opacity: 1; }
 .composer textarea::placeholder, .parole-champ input::placeholder { color: var(--encre-3); }
 .parole-etat { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
@@ -851,7 +864,10 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
   .fiche[open] { position: fixed; inset: 0; z-index: var(--z-flotte); inline-size: auto; }
   .fiche[open] > summary { position: fixed; }
   .conv-actions { margin-inline: calc(-1 * var(--u2)) 0; }
-  .note-bas small { order: -1; flex-basis: 100%; }
+  /* L'aide a sa ligne, au-dessus des boutons. */
+  .note-form .note-bas { display: contents; }
+  .note-bas small { grid-area: 3 / 1 / auto / -1; padding: var(--u2) var(--u4) 0; }
+  .note-bas button { grid-area: 4 / 3; margin-block: var(--u2) var(--u3); margin-inline-end: var(--u3); }
   /* Un menu prend la largeur des gestes : il ne sort pas de l'écran. */
   .conv-actions { position: relative; }
   .conv-actions .menu { position: static; }

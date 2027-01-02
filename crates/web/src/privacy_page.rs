@@ -65,6 +65,8 @@ async fn read<'a>(
         })
     });
     let (Privacy { organisation: stored, settings, ai_on, ai_kept }, place) = read.await?;
+    // Allumée pour la seule voix (`[voice]` sans `[ai]`), aucune IA ne lit un message.
+    let ai_on = ai_on && (state.ai.is_some() || state.voice.is_none());
     let org = stored.organisation.ok_or(StatusCode::NOT_FOUND)?;
     let tr = state.i18n.of_address(lang);
     let [_, raw, sent, received, list_email, list_settled, _, feedback, _, anonymised] = settings.lasting().values();

@@ -16,11 +16,12 @@ use domain::ai_use::AiUse;
 use domain::authz::{Principal, can_reply};
 use domain::parole::{Gesture, NotUnderstood, Order, Page, interpret, names_a_time};
 use domain::parole_menu::{Unread, menu};
+use domain::voice::{Clip, ClipError, HeardError, heard};
 use domain::{ConversationNumber, Locale, Timestamp};
 use serde_json::{Value, json};
 use store::conversation::RepoError;
 use store::reply::find;
-use store::{ai_orders, service_settings};
+use store::{agents, ai_orders, service_settings};
 
 use crate::admin_home::has_settings;
 use crate::inbox::tool_links;
@@ -48,6 +49,10 @@ type Reading = Pin<Box<dyn Future<Output = Result<Option<usize>, Unread>> + Send
 /// La réponse que le modèle écrit, dans cette langue, avec les mots dictés (P1-T25c).
 pub type WriteTold = Arc<dyn Fn(Locale, String, Timestamp) -> Writing + Send + Sync>;
 type Writing = Pin<Box<dyn Future<Output = Result<String, Unread>> + Send>>;
+
+/// Met une voix par écrit, dans cette langue ; les mots attendus sont les nôtres (P1-T25d).
+pub type HearVoice = Arc<dyn Fn(Clip, Locale, String) -> Hearing + Send + Sync>;
+type Hearing = Pin<Box<dyn Future<Output = Result<String, Unread>> + Send>>;
 
 /// La phrase, une fois et une seule.
 fn phrase(form: &[u8]) -> Option<String> {
@@ -117,17 +122,17 @@ fn told(state: &AppState, principal: &Principal, order: Result<Order, NotUnderst
 /// brouillons), et une phrase dont le menu n'est pas vide.
 async fn reader(state: &AppState, principal: &Principal, text: &str) -> Option<ReadOrder> {
     let reader = state.ai_orders.clone().filter(|_| !menu(text).is_empty())?;
-    lit(state, principal).await.then_some(reader)
+    lit(state, principal, AiUse::Orders).await.then_some(reader)
 }
 
-/// L'IA est allumée, et cette personne répond aux demandes.
-async fn lit(state: &AppState, principal: &Principal) -> bool {
+/// L'IA est allumée pour `of`, et cette personne répond aux demandes.
+async fn lit(state: &AppState, principal: &Principal, of: AiUse) -> bool {
     if can_reply(principal).is_err() {
         return false;
     }
     let read = async { service_settings::ai_drafts(&mut *state.pool.acquire().await?).await };
     match read.await {
-        Ok((settings, _)) => settings.runs(AiUse::Orders),
+        Ok((settings, _)) => settings.runs(of),
         Err(error) => {
             tracing::error!(%error, "« Demander » : réglages de l'IA illisibles");
             false
@@ -145,7 +150,10 @@ pub(crate) async fn understand(
     let body = if order.is_err() && reader(&state, &principal, &text).await.is_some() {
         // La page dit que l'IA lit, puis le lui demande (`read_by_model`) : le modèle peut prendre une minute.
         json!({ "kind": "ask" })
-    } else if matches!(order, Ok(Order::Tell(_))) && state.ai_told.is_some() && lit(&state, &principal).await {
+    } else if matches!(order, Ok(Order::Tell(_)))
+        && state.ai_told.is_some()
+        && lit(&state, &principal, AiUse::Orders).await
+    {
         json!({ "kind": "tell" })
     } else {
         told(&state, &principal, order, &text)
@@ -218,7 +226,7 @@ pub(crate) async fn write_told(
     let Ok(Order::Tell(said)) = interpret(&text) else { return StatusCode::BAD_REQUEST.into_response() };
     let answer = |body: Value| no_store(Json(body).into_response());
     let Some(write) = state.ai_told.clone() else { return answer(unread(Unread::Off)) };
-    if !lit(&state, &principal).await {
+    if !lit(&state, &principal, AiUse::Orders).await {
         return answer(unread(Unread::Off));
     }
     let language = async {
@@ -237,4 +245,51 @@ pub(crate) async fn write_told(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+/// Le bouton « Parler » de « Demander » : la voix installée et allumée, pour qui répond aux demandes.
+pub(crate) async fn speaks(state: &AppState, principal: &Principal) -> bool {
+    state.voice.is_some() && lit(state, principal, AiUse::Voice).await
+}
+
+/// `POST /parole/voix` (P1-T25d, ADR 0021) : une voix de quelques secondes, mise par écrit dans la langue de l'écran. Rien n'est gardé ni
+/// journalisé. La page remet le texte à « Demander » comme un ordre tapé, et tout ce qu'il propose attend « Valider ».
+pub(crate) async fn hear(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    wav: Bytes,
+) -> Response {
+    if can_reply(&principal).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let answer = |body: Value| no_store(Json(body).into_response());
+    let silent = |why| json!({ "kind": "unheard", "why": why });
+    let clip = match Clip::parse(wav.to_vec()) {
+        Ok(clip) => clip,
+        Err(ClipError::Silent) => return answer(silent("silent")),
+        Err(ClipError::Format | ClipError::TooLong) => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let Some(listen) = state.voice.clone() else { return answer(silent("off")) };
+    if !lit(&state, &principal, AiUse::Voice).await {
+        return answer(silent("off"));
+    }
+    let tr = state.i18n.negotiate(&headers);
+    let Ok(lang) = Locale::parse(tr.lang()) else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    // Sans ces mots, « bot » s'écrit « beau » (mesuré). Nos ordres à la fin : un modèle qui coupe garde la fin. Les noms de l'équipe
+    // restent sur nos serveurs, comme la voix.
+    let team = async { agents::assignable(&mut *state.pool.acquire().await?).await };
+    let team = team.await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "voix : noms de l'équipe illisibles");
+        Vec::new()
+    });
+    let names: Vec<String> = team.into_iter().map(|one| one.display_name).collect();
+    let hints = format!("{}. {}", names.join(", "), tr.msg("parole-voice-hints"));
+    answer(match listen(clip, lang, hints).await.map(|text| heard(&text)) {
+        Ok(Ok(text)) => json!({ "kind": "heard", "text": text }),
+        Ok(Err(HeardError::Nothing)) => silent("silent"),
+        Ok(Err(HeardError::TooLong)) => silent("long"),
+        Err(Unread::Busy) => silent("busy"),
+        Err(Unread::Off | Unread::Budget | Unread::Failed | Unread::Refused) => silent("failed"),
+    })
 }

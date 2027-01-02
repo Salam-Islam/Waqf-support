@@ -288,8 +288,7 @@ test("ac_p1_t10_note_keyboard_e2e", async ({ browser }, info) => {
     await tab.keyboard.press("n");
     await expect(tab.locator("#note-body")).toBeFocused();
     await tab.keyboard.type(`Vu avec **Karim** (${language})`);
-    // Les trois boutons de mise en forme, puis « Ajouter la note » (P1-T31).
-    for (let i = 0; i < 4; i++) await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Tab");
     await expect(tab.locator(".note-form .note-bas > button")).toBeFocused();
     await tab.keyboard.press("Enter");
     const note = tab.locator("article.note").filter({ hasText: `(${language})` });

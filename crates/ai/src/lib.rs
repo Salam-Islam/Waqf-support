@@ -19,8 +19,9 @@
 //! - [`trial`] : essai d'un service extérieur, avec une phrase inventée ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
 //! - [`order`] : un ordre tapé par l'équipe, une ligne d'un menu fermé (P1-T25b) ;
+//! - [`speech`] : un ordre dit à voix haute, mis par écrit (P1-T25d, ADR 0021) ;
 //! - [`tell`] : ce que l'équipe dicte, mis en une réponse à relire (P1-T25c) ;
-//! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.), seule I/O de la crate.
+//! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.) ; avec [`speech`], qui passe par lui, seule I/O de la crate.
 
 pub mod budget;
 pub mod context;
@@ -38,6 +39,7 @@ pub mod profile;
 pub mod recap;
 pub mod redact;
 pub mod scripted;
+pub mod speech;
 pub mod summary;
 pub mod tell;
 pub mod translate;

@@ -358,13 +358,15 @@
 {#- Note interne (P1-T10, SPEC F-COLLAB-2) : formulaire à part de la réponse, sans destinataire ; touche N. #}
 <div id="panneau-note"{% if reply_version.is_some() %} role="tabpanel" aria-labelledby="onglet-note" data-morph-keep="hidden" hidden{% endif %}>
 <form class="note-form" hx-post="/c/{{ number }}/note" hx-sync="this:drop" hx-target="#note-status" autocomplete="off">
+{#- Les boutons de la réponse (P1-T31), dessinés sous le champ : avant lui au clavier, pour que Tab puis Entrée rangent toujours la note. #}
+{% include "format_tools.html" %}
 <label class="visually-hidden" for="note-body">{{ tr.msg("note-title") }}</label>
 <textarea id="note-body" name="body" dir="auto" rows="2" required maxlength="{{ domain::limits::NOTE_MAX_CHARS }}" aria-describedby="note-help" aria-controls="note-mention-list" placeholder="{{ tr.msg("note-placeholder") }}"></textarea>
 <ul id="note-mention-list" class="note-mentions" hx-morph-skip role="listbox" aria-label="{{ tr.msg("note-mention-list") }}" hidden></ul>
 <span id="note-mention-status" class="visually-hidden" role="status" data-label="{{ tr.msg("note-mention-list") }}"></span>
 {#- Collègues qu'une note peut nommer (P1-T10b) : waqf-compose.js les propose après « @ ». #}
 <datalist id="note-members">{% for name in note_members %}<option value="{{ name }}"></option>{% endfor %}</datalist>
-<div class="note-bas">{#- Les boutons de la réponse (P1-T31) : waqf-compose.js écrit dans le champ de leur formulaire. #}{% include "format_tools.html" %}<small id="note-help">{{ tr.msg("note-help") }}</small> <button class="btn-2" aria-keyshortcuts="Control+Enter Meta+Enter" title="{{ tr.msg("note-add") }} (Ctrl {{ tr.msg("key-enter") }})">{{ tr.msg("note-add") }}</button></div>
+<p class="note-bas"><small id="note-help">{{ tr.msg("note-help") }}</small> <button class="btn-2" aria-keyshortcuts="Control+Enter Meta+Enter" title="{{ tr.msg("note-add") }} (Ctrl {{ tr.msg("key-enter") }})">{{ tr.msg("note-add") }}</button></p>
 <p id="note-status" role="status" data-saved="{{ tr.msg("note-added") }}"></p>
 </form>
 </div>

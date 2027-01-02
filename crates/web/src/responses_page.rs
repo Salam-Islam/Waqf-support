@@ -22,7 +22,7 @@ use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language};
 use crate::response_list::{self, Beside, Library, reopened};
 use crate::session::{Reread, Signed};
-use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+use crate::{AppState, assets, i18n, no_store, render, speaking, with_csrf};
 
 /// Saisie du formulaire, réaffichée après un refus. Le gabarit échappe tout.
 #[derive(Default)]
@@ -129,6 +129,7 @@ async fn show(
     if draft.origin.is_empty() {
         draft.origin.clone_from(&team_origin);
     }
+    let speaks = lib.nav.speaks;
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
         let (languages, kb_editor) = (LANGUAGES, rights.kb.is_some());
         let writer = rights.agent().as_uuid().hyphenated().to_string();
@@ -137,7 +138,7 @@ async fn show(
     if res.status().is_success() {
         *res.status_mut() = status;
     }
-    res
+    speaking(speaks, res)
 }
 
 /// La liste, ou son onglet « À revoir » (`?view=late`) ; 404 pour une autre vue, comme la file des demandes.
@@ -148,7 +149,10 @@ pub(crate) async fn page(State(state): State<AppState>, rights: Rights, headers:
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     match response_list::load(&state, &headers, &rights, late, Beside::Nothing).await {
-        Ok(lib) => with_csrf(&state, &headers, |tr, csrf_token| render(&ResponsesPage { tr, csrf_token, lib })),
+        Ok(lib) => speaking(
+            lib.nav.speaks,
+            with_csrf(&state, &headers, |tr, csrf_token| render(&ResponsesPage { tr, csrf_token, lib })),
+        ),
         Err(refused) => *refused,
     }
 }
