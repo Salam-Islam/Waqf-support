@@ -117,13 +117,33 @@ impl AiDrafts {
     /// aucune réponse n'est demandée (IA éteinte, ou éteinte pour les réponses).
     #[must_use]
     pub fn calls_wanted(self) -> Option<u32> {
-        let least = match self.uses.get(AiUse::Drafts) {
-            _ if !self.on => return None,
-            UseModel::Off => return None,
-            UseModel::Server => limits::AI_DRAFT_CALLS_MIN,
-            UseModel::Service => limits::AI_SERVICE_CALLS_MIN,
-        };
-        (self.calls() < least).then_some(least)
+        self.draft_calls().filter(|least| self.calls() < *least)
+    }
+
+    /// Appels que demande une réponse proposée. `None` : aucune réponse n'est demandée.
+    fn draft_calls(self) -> Option<u32> {
+        match self.uses.get(AiUse::Drafts) {
+            _ if !self.on => None,
+            UseModel::Off => None,
+            UseModel::Server => Some(limits::AI_DRAFT_CALLS_MIN),
+            UseModel::Service => Some(limits::AI_SERVICE_CALLS_MIN),
+        }
+    }
+
+    /// Une lecture à l'arrivée (P6-T4a) laisse-t-elle assez aux agents, quand il reste `left` appels aujourd'hui ? Leur part du jour, et de
+    /// quoi proposer une réponse.
+    #[must_use]
+    pub fn spares_agents(self, left: u32) -> bool {
+        left.saturating_mul(limits::AI_TAG_CALLS_SHARE) > self.calls()
+            && self.draft_calls().is_none_or(|least| left > least)
+    }
+
+    /// Passer à `new` change-t-il ce que dit la politique de confidentialité ? L'IA allumée ou éteinte, le service extérieur, ou la lecture de
+    /// chaque nouvelle demande.
+    #[must_use]
+    pub fn moves_policy(self, new: Self) -> bool {
+        let read = |set: Self| (set.on && set.outside(), set.runs(AiUse::Tags));
+        self.on != new.on || read(self) != read(new)
     }
 
     #[must_use]

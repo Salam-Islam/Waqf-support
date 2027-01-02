@@ -1,6 +1,7 @@
 //! P1-T25d (ADR 0021) : l'enregistrement reçu, et le texte entendu.
 
 use domain::limits::{PAROLE_MAX_CHARS, VOICE_CLIP_MAX_BYTES};
+use domain::parole::interpret;
 use domain::voice::{Clip, ClipError, HeardError, heard};
 
 /// Un son de `samples` mesures au niveau `level`.
@@ -69,4 +70,57 @@ fn ac_p1_t25_heard_text_is_one_line_or_nothing() {
     }
     assert!(heard(&"a".repeat(PAROLE_MAX_CHARS)).is_ok());
     assert_eq!(heard(&"a".repeat(PAROLE_MAX_CHARS + 1)), Err(HeardError::TooLong));
+}
+
+/// P1-T25e : un modèle écrit les grands nombres par groupes de trois chiffres (« 10.482 », « 31 200 »), qu'aucun numéro de demande ne porte.
+#[test]
+fn ac_p1_t25_a_number_heard_in_groups_is_one_number() {
+    for (said, number) in [
+        ("10.482", "10482"),
+        ("31 200", "31200"),
+        ("10,010", "10010"),
+        ("1\u{202f}107", "1107"),
+        ("40.718.", "40718"),
+        ("١٥٬٠٦٣", "١٥٠٦٣"),
+        ("۱۰،۴۸۲", "۱۰۴۸۲"),
+        ("123.456.789", "123456789"),
+        ("WS-10.482", "WS-10482"),
+        ("10.482 et 31 200", "10482 et 31200"),
+        ("10.482. Merci", "10482. Merci"),
+    ] {
+        assert_eq!(heard(&format!("Ouvre {said}")), Ok(format!("Ouvre {number}")), "{said}");
+    }
+    for kept in [
+        "1.5",
+        "10.48",
+        "10.4821",
+        "1234.567",
+        "1234 567",
+        "0.125",
+        "01 234",
+        "٠٫١٢٥",
+        "٠ ١٢٣",
+        "۰ ۱۲۳",
+        "1-234",
+        "12 h 300",
+        "3 . 200",
+        "1.234.5",
+        "1.234.56",
+        "1,234.567",
+        "10 120 5",
+        "2 1010",
+        "1010 200 3",
+    ] {
+        assert_eq!(heard(&format!("Cherche {kept} ici")), Ok(format!("Cherche {kept} ici")), "{kept}");
+    }
+}
+
+/// L'ordre entendu en groupes ouvre la demande.
+#[test]
+fn ac_p1_t25_a_request_heard_in_groups_is_found() -> Result<(), Box<dyn std::error::Error>> {
+    for said in ["Ouvre la demande 10.482.", "Open request 10,482.", "افتح الطلب 10.482."] {
+        assert_eq!(interpret(&heard(said)?), interpret("ouvre la demande 10482"), "{said}");
+    }
+    assert!(interpret("ouvre la demande 10482").is_ok());
+    Ok(())
 }

@@ -35,7 +35,7 @@
 <p>{{ tr.msg("privacy-sensitive") }}</p>
 <h2>{{ tr.msg("privacy-why") }}</h2>
 <p>{{ tr.msg("privacy-basis") }}</p>
-<p>{% if let Some(place) = ai %}{{ place.say(tr, "privacy-auto-ai") }}{% else %}{{ tr.msg("privacy-auto") }}{% endif %}</p>
+<p>{% if let Some(place) = ai %}{{ place.say(tr, "privacy-auto-ai") }}{% if ai_arrivals %} {{ tr.msg("privacy-auto-ai-arrivals") }}{% endif %}{% else %}{{ tr.msg("privacy-auto") }}{% endif %}</p>
 <h2>{{ tr.msg("privacy-seen") }}</h2>
 <ul>
 <li>{{ tr.msg("privacy-seen-team") }}</li>

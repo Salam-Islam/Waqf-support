@@ -8,6 +8,7 @@ pub mod ai_orders;
 pub mod ai_runs;
 pub mod ai_sandbox;
 pub mod ai_service;
+pub mod ai_tags;
 pub mod ai_texts;
 pub mod ai_topics;
 pub mod anonymise;

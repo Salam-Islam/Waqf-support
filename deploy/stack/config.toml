@@ -20,3 +20,7 @@ render_dir = "/var/lib/waqf/render"
 # ai_relay = "http://relay:3128"
 # Délai d'annulation d'une réponse, en secondes (P1-T9c5, de 0 à 30 ; 10 sans réglage).
 reply_cancel_secs = 5
+# Voix de « Demander » (P1-T25e), facultative, environ 0,4 Gio de mémoire : OPERATIONS §2 avant de retirer les « # ». Toujours à la fin.
+# [voice]
+# url = "http://voice:8080/v1"
+# model = "small"

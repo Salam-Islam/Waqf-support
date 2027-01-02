@@ -535,6 +535,22 @@
 </ul>
 {%- endif %}
 {%- if let Some(t) = triage %}
+{%- if let Some(tg) = suggested %}
+{#- Proposée par l'IA (P6-T4) : rien n'est posé tant qu'un agent ne l'ajoute pas. #}
+<div class="tag-ia" role="group" aria-labelledby="tag-ia-dit tag-ia-nom">
+<p id="tag-ia-dit">{{ tr.msg("ai-tag-suggested") }}</p>
+<span class="tag-name" id="tag-ia-nom"{% if !tg.description.is_empty() %} title="{{ tg.description }}"{% endif %}><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ tg.color }}"/></svg> <bdi>{{ tg.label }}</bdi></span>
+<form hx-post="/c/{{ number }}/tag" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ tg.id }}" autocomplete="off">
+<button class="button-neutral" aria-describedby="tag-ia-nom">{{ tr.msg("triage-tag-add") }}</button>
+</form>
+<form hx-post="/c/{{ number }}/tag/dismiss" hx-sync="this:drop" hx-target="#triage-status">
+<input type="hidden" name="value" value="{{ tg.id }}" autocomplete="off">
+<button class="button-link" aria-describedby="tag-ia-nom">{{ tr.msg("ai-tag-dismiss") }}</button>
+</form>
+</div>
+{%- endif %}
 {%- if !addable.is_empty() %}
 <form class="tag-add" hx-post="/c/{{ number }}/tag" hx-sync="this:drop" autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">

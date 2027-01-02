@@ -46,7 +46,7 @@ pub async fn read<C: LlmClient>(
 }
 
 /// `{"fiches": [3]}` et rien d'autre.
-fn chosen(reply: &str, last: usize) -> Option<Option<usize>> {
+pub(crate) fn chosen(reply: &str, last: usize) -> Option<Option<usize>> {
     let Ok(Value::Object(map)) = serde_json::from_str::<Value>(reply) else { return None };
     let numbers = map.get("fiches")?.as_array().filter(|_| map.len() == 1)?;
     let at = |number: &Value| usize::try_from(number.as_u64()?).ok()?.checked_sub(1).filter(|at| *at < last);

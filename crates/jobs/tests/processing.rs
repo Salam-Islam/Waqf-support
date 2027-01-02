@@ -126,6 +126,78 @@ fn email(from: &str, id: &str, extra: &str, body: &str) -> String {
     )
 }
 
+/// Un modèle qui ne répond jamais ; il dit quand il est appelé.
+struct Silent(std::sync::Arc<tokio::sync::Notify>);
+
+impl ai::llm::LlmClient for Silent {
+    async fn complete(&self, _: &ai::llm::ChatRequest) -> Result<ai::llm::ChatReply, ai::llm::LlmError> {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+}
+
+/// Le passage en cours n'est jamais interrompu.
+struct Never;
+
+impl jobs::reception::Pause for Never {
+    async fn pause(&mut self, _: std::time::Duration) -> bool {
+        std::future::pending().await
+    }
+}
+
+/// AC-COLLAB-6 : pendant que le modèle tarde à lire une demande pour proposer une étiquette (P6-T4a), la suivante arrive et la règle la donne.
+#[tokio::test]
+async fn ac_p6_t4_slow_model_never_blocks_routing() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::raw_sql(
+        "INSERT INTO agents (email, display_name, role) VALUES ('aisha@example.org', 'Aïsha', 'agent');
+         INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"É\",\"ar\":\"ش\",\"en\":\"S\"}', '#336699');
+         WITH r AS (INSERT INTO routing_rules (name, position) VALUES ('Tout', 1) RETURNING id)
+         INSERT INTO routing_shares (rule_id, agent_id, percent) SELECT r.id, a.id, 100 FROM r, agents a;
+         UPDATE service_settings SET routing_on = true, ai_on = true, ai_uses = '{tags:server}';",
+    )
+    .execute(&pool)
+    .await?;
+    let mut f = Fixture::new(pool.clone(), "slow-model").await?;
+    // Sans date : un email de plus de sept jours n'est pas réparti.
+    let undated = |from: &str, id: &str, text: &str| {
+        email(from, id, "", text)
+            .lines()
+            .filter(|line| !line.starts_with("Date:"))
+            .map(|line| format!("{line}\r\n"))
+            .collect::<String>()
+    };
+    f.receive(MailFolder::Inbox, undated("nadia@example.net", "un@example.net", "Mon écran est noir.")).await?;
+    let called = std::sync::Arc::new(tokio::sync::Notify::new());
+    let drafter = jobs::ai_drafts::Drafter {
+        pool: pool.clone(),
+        profile: ai::profile::Profile::local(),
+        client: Silent(std::sync::Arc::clone(&called)),
+        model: "modele-essai".to_owned(),
+        allowed: domain::response::AllowedLinks::default(),
+        nonce: || ai::context::Nonce::draw(&mut web::secret_rng()),
+        recheck: std::time::Duration::from_millis(5),
+        service: None,
+    };
+    let clock = testkit::FakeClock::new(now()?);
+    let mut pause = Never;
+    let arrival = async {
+        called.notified().await;
+        f.receive(MailFolder::Inbox, undated("karim@example.net", "deux@example.net", "Je voudrais aider.")).await
+    };
+    tokio::select! {
+        () = jobs::ai_drafts::run(&drafter, &clock, &mut pause) => return Err("le modèle a répondu".into()),
+        done = tokio::time::timeout(std::time::Duration::from_secs(60), arrival) => done??,
+    };
+    let given: (i64, i64) =
+        sqlx::query_as("SELECT count(*), count(assignee_id) FROM conversations").fetch_one(&pool).await?;
+    assert_eq!(given, (2, 2));
+    let reading: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ai_tags WHERE finished_at IS NULL").fetch_one(&pool).await?;
+    assert_eq!(reading, 1, "le modèle lisait encore");
+    Ok(())
+}
+
 /// EMAIL §2 étape 3 : un email que l'analyse refuse (MIME trop profond) est inscrit `refused`, sans message.
 #[tokio::test]
 async fn ac_p1_t5_refused_email_recorded() -> TestResult {

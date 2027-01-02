@@ -436,3 +436,38 @@ fn ac_p6_t11_relay_overlay_isolated() -> TestResult {
     assert!(has_line(&outside, "com.docker.network.bridge.name: waqf-ai") && has_line(&outside, "enable_ipv6: false"));
     Ok(())
 }
+
+/// P1-T25e, ADR 0021 : le service de voix est une option. Il n'a ni secret, ni port publié, ni sortie, et ne voit que `app`, qui n'y gagne
+/// qu'un réseau sans sortie. Le moteur est une image épinglée, le modèle un fichier en lecture seule.
+#[test]
+fn ac_p1_t25_voice_overlay_isolated() -> TestResult {
+    assert!(!read("compose.yaml")?.contains("  voice:"), "la pile ordinaire n'a pas de voix");
+    let overlay = read("compose.voice.yaml")?;
+    let app = service(&overlay, "app")?;
+    let app: Vec<_> = app.lines().filter(|line| !line.trim().is_empty() && !line.trim().starts_with('#')).collect();
+    assert_eq!(app, ["  app:", "    networks: [voice]"], "rien d'autre pour app");
+    let voice = service(&overlay, "voice")?;
+    for line in [
+        "user: \"65532:65532\"",
+        "- /v1/audio/transcriptions",
+        "read_only: true",
+        "cap_drop: [ALL]",
+        "- no-new-privileges:true",
+        "networks: [voice]",
+        "create_host_path: false",
+        "max-size: \"10m\"",
+        "max-file: \"5\"",
+        "mem_limit: ${WAQF_VOICE_MEMORY:-768m}",
+        "memswap_limit: ${WAQF_VOICE_MEMORY:-768m}",
+        "pids_limit: 64",
+    ] {
+        assert!(has_line(&voice, line), "voice : {line}");
+    }
+    assert!(voice.contains("whisper.cpp:main@sha256:"), "image épinglée");
+    for forbidden in ["secrets:", "ports:", "environment:", "group_add:", "tmpfs:", "--convert"] {
+        assert!(!voice.contains(forbidden), "voice : {forbidden}");
+    }
+    let networks = overlay.split("\nnetworks:\n").nth(1).ok_or("clé networks absente")?;
+    assert!(has_line(&block(networks, "voice").ok_or("voice")?, "internal: true"), "aucune sortie");
+    Ok(())
+}

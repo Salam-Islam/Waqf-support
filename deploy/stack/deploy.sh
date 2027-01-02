@@ -9,6 +9,7 @@
 # `WAQF_SEND_SECRET=oui` ajoute compose.send.yaml, qui exige le secret mailbox-send (P2-T38a), et `clamd_socket` dans la
 # configuration ajoute compose.antivirus.yaml (P1-T7c2) : l'antivirus démarre après un succès, et sa panne n'annule rien.
 # De même, `ai_relay` vers le relais de la pile ajoute compose.relay.yaml (P6-T11c2).
+# Et `[voice]` vers le service de la pile ajoute compose.voice.yaml (P1-T25e).
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
 # image tirée ; dès qu'une base existe, sauvegarde (backup.sh --before-migration) juste avant la migration, et sans
 # sauvegarde réussie rien n'est migré (le retour arrière remet l'ancienne image, jamais l'ancien schéma) ;
@@ -74,6 +75,18 @@ if grep -Eq "^[[:space:]]*ai_relay[[:space:]]*=[[:space:]]*[\"']http://relay:312
 	[[ ${WAQF_AI_HOSTS:-} != *[!A-Za-z0-9.\ -]* ]] || die "WAQF_AI_HOSTS : des noms seuls, séparés par des espaces, sans port ni chemin (waqf.env)"
 elif grep -Eq '^[[:space:]]*ai_relay[[:space:]]*=' "$CONFIG"; then
 	echo "deploy.sh : ai_relay n'est pas \"http://relay:3128\" : proxy de l'organisation, relais de la pile non ajouté (OPERATIONS §2)" >&2
+fi
+# Option de la voix (P1-T25e) : de même, seulement si `[voice]` vise le service de la pile. Sans son modèle, elle tournerait en boucle.
+voice=non
+if grep -Eq "^[[:space:]]*url[[:space:]]*=[[:space:]]*[\"']http://voice:8080/v1[\"']" "$CONFIG"; then
+	voice=oui
+	files+=(--file "$DIR/compose.voice.yaml")
+	model=$STATE/voice/${WAQF_VOICE_FILE:-ggml-small-q5_1.bin}
+	# Lisible par tous : le conteneur tourne sous un autre utilisateur.
+	[[ -f $model && $(stat -L -c %A "$model") == ???????r?? && $(stat -L -c %A "$STATE/voice") == ?????????[xt] ]] ||
+		die "modèle de voix absent ou illisible par le conteneur ($model) : lancer voice-model.sh, ou retirer [voice] (OPERATIONS §2)"
+elif grep -Eq '^[[:space:]]*\[voice\]' "$CONFIG"; then
+	echo "deploy.sh : [voice] ne vise pas \"http://voice:8080/v1\" : serveur de l'organisation, service de voix de la pile non ajouté (OPERATIONS §2)" >&2
 fi
 # Option du fournisseur d'envoi séparé (P2-T38a) : un secret de plus pour app. Toute autre valeur est une faute de frappe.
 case ${WAQF_SEND_SECRET:-non} in
@@ -191,6 +204,8 @@ if compose up --detach --wait app caddy render && smoke; then
 		echo "deploy.sh : antivirus non démarré, les originaux des pièces jointes restent fermés (OPERATIONS §7)" >&2
 	[[ $relay == non ]] || { compose up --detach relay && relay_steady; } ||
 		echo "deploy.sh : relais d'IA non démarré, aucun service d'IA extérieur n'est joignable (OPERATIONS §2)" >&2
+	[[ $voice == non ]] || compose up --detach --wait --wait-timeout 120 voice ||
+		echo "deploy.sh : service de voix non démarré, « Parler » répond que la voix n'a pas pu être lue (OPERATIONS §2)" >&2
 	exit 0
 fi
 

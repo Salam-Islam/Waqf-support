@@ -94,6 +94,9 @@ INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested
     ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e8', 'message', 'nadia-traduite-chez-karim'),
     ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e4', 'message', 'karim-traduite'),
     ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e4', 'summary', 'nadia-resumee-chez-karim')) AS text (conversation_id, message_id, kind, body);
+INSERT INTO ai_tags (conversation_id, message_id, started_at, finished_at, calls, input_used, output_used, model, rules_version) VALUES
+  ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000002e1', now(), now(), 1, 1, 1, 'm', 1),
+  ('0190a8f0-0000-7000-8000-0000000000d2', '0190a8f0-0000-7000-8000-0000000002e4', now(), now(), 1, 1, 1, 'm', 1);
 INSERT INTO reply_files (conversation_id, agent_id, message_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at) VALUES
   ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', '0190a8f0-0000-7000-8000-0000000002f1',
    decode(repeat('f1', 32), 'hex'), 'nadia-facture.pdf', 'application/pdf', 10, now());

@@ -387,7 +387,13 @@ async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
         ("ar", "ولا يقرأ أي ذكاء اصطناعي", ["مثبَّت على خوادمنا", "الردود التي يقترحها الذكاء"]),
     ];
     // Éteinte après avoir servi, l'IA ne lit plus rien, mais ses textes gardés restent annoncés (`kept`).
-    for (on, kept) in [(false, None), (true, None), (false, Some(AI_DRAFT_KEPT)), (false, Some(AI_TEXT_KEPT))] {
+    for (on, kept) in [
+        (false, None),
+        (true, None),
+        (false, Some(AI_DRAFT_KEPT)),
+        (false, Some(AI_TEXT_KEPT)),
+        (false, Some(AI_TAG_KEPT)),
+    ] {
         sqlx::query("UPDATE service_settings SET ai_on = $1").bind(on).execute(&pool).await?;
         if let Some(kept) = kept {
             sqlx::raw_sql(kept).execute(&pool).await?;
@@ -397,6 +403,29 @@ async fn ac_p2_t34_no_ai_while_the_policy_says_so() -> R {
             assert_eq!(html.contains(none), !on, "{lang} : {html}");
             let [reads, keeps] = some;
             assert_eq!((html.contains(reads), html.contains(keeps)), (on, on || kept.is_some()), "{lang} : {html}");
+        }
+    }
+    Ok(())
+}
+
+/// P6-T4a : la politique dit que chaque nouvelle demande est lue dès son arrivée, seulement quand c'est le cas.
+#[tokio::test]
+async fn ac_p6_t4_policy_says_when_every_request_is_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let admin = account(&pool, "admin", 1).await?;
+    post(&app(&pool)?, &admin, &filled("0", &[])).await?;
+    let model = Options { ai: Some(AiModel::new(AiPlace::Ours, |_| 0)), ..Options::default() };
+    let app = web::router_with_options(settings()?, pool.clone(), clock()?, model)?;
+    for (set, told) in [
+        ("ai_on = true, ai_uses = '{}'", false),
+        ("ai_on = false, ai_uses = '{tags:server}'", false),
+        ("ai_on = true, ai_uses = '{tags:server}'", true),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE service_settings SET {set}"))).execute(&pool).await?;
+        for (lang, text) in [("fr", "dès son arrivée"), ("en", "as soon as it arrives"), ("ar", "فور وصوله")]
+        {
+            let html = get(&app, &format!("/privacy/{lang}"), "").await?.2;
+            assert_eq!(html.contains(text), told, "{set} {lang} : {html}");
         }
     }
     Ok(())
@@ -442,6 +471,12 @@ const AI_TEXT_KEPT: &str = "
     DELETE FROM ai_runs;
     INSERT INTO ai_texts (kind, conversation_id, message_id, requested_by, requested_at, lang)
       SELECT 'message', '00000000-0000-4000-8000-0000000000c2', '00000000-0000-4000-8000-0000000000c3', id, now(), 'fr' FROM agents LIMIT 1;";
+
+/// Plus de traduction, mais une étiquette proposée (P6-T4a).
+const AI_TAG_KEPT: &str = "
+    DELETE FROM ai_texts;
+    INSERT INTO ai_tags (conversation_id, message_id, started_at, calls, input_used, output_used, model, rules_version)
+      VALUES ('00000000-0000-4000-8000-0000000000c2', '00000000-0000-4000-8000-0000000000c3', now(), 1, 1, 1, 'essai', 1);";
 
 const NAME_PAGE: &str = "/admin/organisation/tool-name";
 
