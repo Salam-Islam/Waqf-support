@@ -100,7 +100,7 @@ Les choix qui comptent :
 | Droits vérifiés par le compilateur | une action sensible exige une preuve de droit que seule la couche d'autorisation sait fabriquer |
 | Base, images et secrets cloisonnés | la base n'a aucun accès réseau ; le service qui ouvre les images reçues n'a ni réseau ni secret |
 
-Chaque choix est argumenté dans un [registre de décisions](docs/adr/) (ADR) et un [journal](docs/DECISIONS.md).
+Chaque choix est argumenté dans un [registre de décisions](docs/adr/) (ADR) et un [dossier de décisions](docs/decisions/) ([celles d'avant 2027](docs/DECISIONS.md)).
 Les autres schémas (chaîne de livraison, réception d'un email, réponse, états d'une demande, tables, droits SQL, droits des personnes)
 sont dans [`docs/SCHEMAS.md`](docs/SCHEMAS.md). Des tests comparent au code les services, les réseaux, les modules, les tâches et les tables dessinés.
 
