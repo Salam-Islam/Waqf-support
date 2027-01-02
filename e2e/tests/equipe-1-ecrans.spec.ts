@@ -533,8 +533,8 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
         uses: uses.length,
         missing: uses.filter((href) => !href.startsWith("/static/waqf-icons.svg#") || !text.includes(`id="${href.split("#")[1]}"`)),
         decorative: [...document.querySelectorAll("svg.icon")].every((s) => s.getAttribute("aria-hidden") === "true"),
-        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b) ; « Demander » est fermé tant qu'on ne l'ouvre pas (P1-T25).
-        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu, #parole")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
+        // « Menu » n'existe à l'écran qu'au téléphone (P2-T12b) ; « Demander » est fermé tant qu'on ne l'ouvre pas (P1-T25) ; la note, derrière son onglet, est vue ensuite.
+        drawn: [...document.querySelectorAll("svg.icon")].filter((s) => !s.closest("#rail-menu, #parole, #panneau-note")).every((s) => (s as SVGSVGElement).getBBox().width > 0),
       };
     });
     expect(found.buttons.length, language).toBeGreaterThanOrEqual(2);
@@ -546,6 +546,10 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
     expect(found.missing, language).toEqual([]);
     expect(found.decorative, language).toBe(true);
     expect(found.drawn, language).toBe(true);
+    // La note interne, une fois son onglet ouvert (P1-T31).
+    await tab.locator("#onglet-note").click();
+    const noted = await tab.locator("#panneau-note svg.icon").evaluateAll((all) => all.map((s) => (s as SVGSVGElement).getBBox().width > 0));
+    expect(noted, language).toEqual([true, true]);
     await context.close();
   }
 });

@@ -596,7 +596,7 @@ async fn ac_p1_t19c_reply_field_has_format_buttons() -> R<()> {
     let tools =
         page.split("<div class=\"reply-tools\"").nth(1).and_then(|s| s.split("</div>").next()).ok_or("boutons")?;
     assert!(
-        tools.starts_with(" data-morph-keep=\"hidden\" role=\"group\" aria-label=\"Mise en forme\" hidden>"),
+        tools.starts_with(" data-morph-keep=\"hidden\" role=\"group\" aria-label=\"Mise en forme\" data-full=\"Plus assez de place dans le texte pour cette mise en forme.\" hidden>"),
         "{tools}"
     );
     for (format, name) in [("bold", "Gras"), ("list", "Liste"), ("link", "Lien")] {
@@ -609,6 +609,27 @@ async fn ac_p1_t19c_reply_field_has_format_buttons() -> R<()> {
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     assert!(!page.contains("reply-tools"), "pas de champ de réponse, pas de boutons");
+    Ok(())
+}
+
+/// P1-T31 : la note interne a les mêmes boutons que la réponse, et l'aide ne montre plus leur syntaxe.
+#[tokio::test]
+async fn ac_p1_t31_note_has_the_format_buttons() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
+    msg(&pool, n, "inbound", "Salam", 120, "none", false).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let (reply, note) = page.split_once("<form class=\"note-form\"").ok_or("note")?;
+    let note = note.split("</form>").next().ok_or("fin")?;
+    let tools = |form: &str| {
+        form.split_once("<div class=\"reply-tools\"").and_then(|(_, s)| Some(s.split_once("</div>")?.0.to_owned()))
+    };
+    assert!(tools(note).is_some_and(|t| t.matches("data-format=").count() == 3), "{note}");
+    assert_eq!(tools(note), tools(reply), "les mêmes boutons");
+    assert!(note.contains("prévient un collègue") && !note.contains("**"), "{note}");
     Ok(())
 }
 

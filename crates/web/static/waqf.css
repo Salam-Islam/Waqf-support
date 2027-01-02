@@ -611,8 +611,14 @@ select.calme:focus-visible { border-color: var(--action); background-color: var(
 .pj li:has(img) { flex-basis: 100%; flex-direction: column; align-items: flex-start; }
 .pj bdi { overflow-wrap: anywhere; }
 :is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
-.note-form textarea { max-block-size: 25vh; margin: 0; }
+.note-form { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+.note-form > :is(textarea, .note-mentions, #note-status) { grid-column: 1 / -1; }
+.note-form textarea { grid-row: 1; max-block-size: 25vh; margin: 0; }
+.note-mentions { grid-row: 2; }
+#note-status { grid-row: 5; }
 .note-bas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u2) var(--u4); margin: 0; padding: var(--u2) var(--u3) var(--u3) var(--u4); }
+.note-form .reply-tools { grid-area: 4 / 1; margin: var(--u2) var(--u2) var(--u3); }
+.note-form:has(> .reply-tools:not([hidden])) .note-bas { grid-area: 4 / 2 / auto / -1; padding-inline-start: 0; }
 .note-bas small { flex: 1; color: var(--encre-2); font-size: var(--t-12); }
 /* Collègues proposés après « @ » (P1-T10b). */
 .note-mentions { margin: 0 var(--u3); padding: var(--u1) 0; list-style: none; border: 1px solid var(--prudence-trait); background: var(--papier); }
@@ -789,7 +795,7 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
 /* Champ vide et sans curseur : la mise en forme et le délai d'annulation attendent, à leur place ; Tab et la souris les montrent
    (P1-T26). */
 :is(.reply-tools, .reply-preview, .gestes small) { transition: opacity var(--vite) var(--courbe); }
-@media (hover: hover) { .composer:not(:focus-within, :hover):has(#reply-body:placeholder-shown) :is(.reply-tools, .reply-preview, .gestes small:not(.reply-parallel)) { opacity: 0; } }
+@media (hover: hover) { .composer:not(:focus-within, :hover) form:has(> textarea:placeholder-shown) :is(.reply-tools, .reply-preview, .gestes small:not(.reply-parallel)) { opacity: 0; } }
 .reply-tools span { font-weight: 600; }
 .reply-bar #reply-status { flex: 1; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
@@ -858,6 +864,10 @@ a:is(.btn, .btn-2, .btn-3, .button-neutral) { text-decoration: none; }
   .fiche[open] { position: fixed; inset: 0; z-index: var(--z-flotte); inline-size: auto; }
   .fiche[open] > summary { position: fixed; }
   .conv-actions { margin-inline: calc(-1 * var(--u2)) 0; }
+  /* L'aide a sa ligne, au-dessus des boutons. */
+  .note-form .note-bas { display: contents; }
+  .note-bas small { grid-area: 3 / 1 / auto / -1; padding: var(--u2) var(--u4) 0; }
+  .note-bas button { grid-area: 4 / 3; margin-block: var(--u2) var(--u3); margin-inline-end: var(--u3); }
   /* Un menu prend la largeur des gestes : il ne sort pas de l'écran. */
   .conv-actions { position: relative; }
   .conv-actions .menu { position: static; }
@@ -1322,6 +1332,11 @@ a.tag-propose { display: inline-flex; align-items: center; font-size: var(--t-13
 .bot-suites > p { margin: 0; }
 .bot-suites .button { min-block-size: 34px; padding-inline: 14px; font-size: var(--t-13); }
 #bot-gerer > summary { gap: 6px; }
+/* Les couches, dans ce menu : au téléphone seulement, où leur rangée s'efface (P1-T31). */
+#bot-gerer .couches { display: none; margin-block-end: 5px; border-block-end: var(--trait-l) solid var(--trait-doux); padding-block-end: 5px; }
+.couches > .ici { display: flex; align-items: center; }
+#bot-gerer .ici { padding: 0 10px; border-radius: var(--angle); background: var(--action-fond); color: var(--action-fort); font-size: var(--t-13); font-weight: var(--gras-nom); }
+@media (forced-colors: active) { #bot-gerer .ici { outline: 2px solid Highlight; outline-offset: -2px; } }
 /* Un choix parmi quelques-uns, tous visibles : la case pleine est celle d'aujourd'hui. */
 .bascule { display: inline-flex; flex-wrap: wrap; flex: none; max-inline-size: 100%; gap: 2px; padding: 2px; border: var(--trait-l) solid var(--trait-doux); border-radius: var(--angle-ligne); background: var(--papier); font-size: var(--t-13); }
 .bascule > :is(a, span, button), .bascule > li > a { display: inline-flex; align-items: center; min-block-size: 28px; padding: 0 10px; border: 0; border-radius: var(--angle); background: none; color: var(--encre-2); font-size: var(--t-13); font-weight: var(--gras-nom); text-decoration: none; white-space: nowrap; }
@@ -1661,6 +1676,10 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .bot-tete:has(.bot-dit) .menu { position: static; }
   .bot-tete:has(.bot-dit) .menu > .menu-choix { inset-block-start: 3rem; inset-inline: var(--u4); }
   .bot-barre { gap: 6px var(--u2); }
+  .atelier:has(#bot-gerer) .bot-barre > .couches { display: none; }
+  #bot-gerer .couches { display: grid; grid-template-columns: 1fr 1fr; }
+  #couches-titre { grid-column: 1 / -1; }
+  #bot-gerer .menu-choix :is(a, .ici) { min-block-size: 44px; }
   .bot-barre > .bascule { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .atelier-gestes { gap: 6px var(--u2); }
   .atelier-gestes input { min-block-size: 36px; }
@@ -1672,6 +1691,7 @@ div[data-boutons] > [data-change=add] { margin-block-start: var(--u3); }
   .page-tete .etat:empty { display: none; }
   .reglage li.suite .icon-button { inline-size: 2.75rem; block-size: 2.75rem; }
   .canevas { block-size: max(60dvh, calc(100dvh - 18.5rem)); }
+  .atelier:has(#bot-gerer .couches) .canevas { block-size: max(60dvh, calc(100dvh - 15.75rem)); }
   .mini-carte { display: none; }
 }
 @media (forced-colors: active) { .liens :is(path, polyline), .mini-carte rect { stroke: CanvasText; } }
