@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::authz::can_change_sensitive_settings;
-use domain::bot_rules::SecondPersonPolicy::{self, Always, Never, Risky, RiskyAgents};
+use domain::bot_rules::SecondPersonPolicy::{self, Always, Never, Risky};
 use domain::profile::Profile::{self, Controlled, SmallTeam, Solo};
 use domain::routing::Routing::{self, Off, On};
 use domain::{AgentId, Role, Timestamp};
@@ -95,16 +95,16 @@ async fn ac_p2_t36_profile_applies_its_settings() -> R {
     assert_eq!(state(&pool, NOW).await?, (true, Always, None, 1));
 
     assert_eq!(applied(&pool, SmallTeam, (1, On), NOW).await?, Saved::Changed);
-    assert_eq!(state(&pool, NOW).await?, (false, Always, Some(RiskyAgents), 2));
-    assert_eq!(state(&pool, NOW + DAY).await?, (false, RiskyAgents, None, 2));
+    assert_eq!(state(&pool, NOW).await?, (false, Always, Some(Never), 2));
+    assert_eq!(state(&pool, NOW + DAY).await?, (false, Never, None, 2));
     assert_eq!(applied(&pool, Solo, (2, Off), NOW + DAY).await?, Saved::Changed);
-    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 3));
+    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 2), "même accord : seule la répartition change");
 
     // Seule la répartition diffère : les protections du bot ne sont ni réécrites, ni annoncées.
     sqlx::query("UPDATE service_settings SET routing_on = false").execute(&pool).await?;
     let (before, told) = traces(&pool).await?;
-    assert_eq!(applied(&pool, Solo, (3, Off), NOW + 2 * DAY).await?, Saved::Changed);
-    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 3));
+    assert_eq!(applied(&pool, Solo, (2, Off), NOW + 2 * DAY).await?, Saved::Changed);
+    assert_eq!(state(&pool, NOW + 2 * DAY).await?, (true, Never, None, 2));
     let (after, still) = traces(&pool).await?;
     assert_eq!((after.strip_prefix(before.as_slice()), still), (Some(["routing".to_owned()].as_slice()), told));
     Ok(())
@@ -120,6 +120,21 @@ async fn ac_p5_t17_profile_does_not_wait_by_default() -> R {
     assert_eq!(state(&pool, NOW).await?, (true, Never, None, 2));
     let on: bool = sqlx::query_scalar("SELECT bot_lockout_on FROM service_settings").fetch_one(&pool).await?;
     assert!(!on);
+    Ok(())
+}
+
+/// P5-T17c : jamais enregistré, un profil qui n'a rien à changer s'enregistre quand même, et le guide sait qu'il est choisi.
+#[tokio::test]
+async fn ac_p5_t17_first_choice_of_a_profile_is_kept() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    sqlx::query("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'never'")
+        .execute(&pool)
+        .await?;
+    assert!(!store::first_setup::profile_applied(&pool).await?);
+    assert_eq!(applied(&pool, Solo, (0, On), NOW).await?, Saved::Changed);
+    assert_eq!(state(&pool, NOW).await?, (true, Never, None, 1));
+    assert!(store::first_setup::profile_applied(&pool).await?);
     Ok(())
 }
 
@@ -196,7 +211,7 @@ async fn ac_p2_t36_profile_deletes_nothing() -> R {
             assert!(after.get(table).is_some_and(|after| after.is_superset(lines)), "{profile:?} {table}");
         }
         assert_eq!(kept().await?, settings, "{profile:?}");
-        (version, routing) = (version + 1, profile.routing());
+        (version, routing) = (state(&pool, NOW).await?.3, profile.routing());
     }
     Ok(())
 }

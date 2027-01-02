@@ -47,7 +47,8 @@ pub async fn apply(
     let wanted = profile.rules(old);
     let asked = old.ask(wanted, now).map_err(|_| RulesError::Bot(BotStoreError::Corrupt))?;
     let mut done = Saved::Unchanged;
-    if asked != old {
+    // Jamais enregistrées, les mêmes valeurs s'enregistrent : ce choix ne suivra plus la configuration du serveur.
+    if seen.0 == 0 || asked != old {
         done = bot_rules::write_asked(&mut tx, cap, (server, wanted), seen.0, now).await?;
     }
     if write_routing(&mut tx, cap.agent(), profile.routing()).await? == Saved::Changed {

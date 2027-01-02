@@ -9,7 +9,7 @@ use crate::routing::Routing;
 pub enum Profile {
     /// Une seule personne : tout lui arrive, rien n'attend un accord.
     Solo,
-    /// Chacun prend ses demandes ; un responsable publie seul.
+    /// Chacun prend ses demandes ; qui a le droit de publier publie seul.
     SmallTeam,
     /// Les demandes sont réparties, et deux personnes voient chaque mise en ligne du bot.
     Controlled,
@@ -44,8 +44,7 @@ impl Profile {
     #[must_use]
     pub fn second(self) -> SecondPersonPolicy {
         match self {
-            Self::Solo => SecondPersonPolicy::Never,
-            Self::SmallTeam => SecondPersonPolicy::RiskyAgents,
+            Self::Solo | Self::SmallTeam => SecondPersonPolicy::Never,
             Self::Controlled => SecondPersonPolicy::Always,
         }
     }

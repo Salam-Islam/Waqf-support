@@ -419,15 +419,33 @@ async fn ac_p2_t38_last_received_and_sent_per_mailbox() -> R {
                   SELECT asked.id, 'public_reply', '00000000-0000-0000-0000-0000000000a1', 'Salam', 'sent' FROM asked, generate_series(1, 3)
                   RETURNING id, conversation_id),
          line AS (SELECT *, row_number() OVER () AS n FROM said)
-         INSERT INTO outbox (kind, idempotency_key, payload, message_id, sent_at)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id)
          SELECT (CASE n WHEN 3 THEN 'sent_copy' ELSE 'send_email' END)::outbox_kind, CASE n WHEN 3 THEN 'sent_copy:' ELSE 'send_email:' END || id,
-                jsonb_build_object('message_id', id, 'conversation_id', conversation_id), id,
-                CASE n WHEN 1 THEN to_timestamp(20) WHEN 3 THEN to_timestamp(30) END FROM line",
+                jsonb_build_object('message_id', id, 'conversation_id', conversation_id), id FROM line",
     )
     .execute(&pool)
     .await?;
+    // Le départ, écrit par l'application sous son rôle : la base note alors la date de la boîte (P2-T56e).
+    let mut app = pool.acquire().await?.detach();
+    sqlx::query("SET ROLE app_rw").execute(&mut app).await?;
+    let send = async |app: &mut PgConnection, secs: i32, kind: &str| {
+        sqlx::query(
+            "UPDATE outbox SET sent_at = to_timestamp($1) WHERE id = (SELECT id FROM outbox WHERE kind::text = $2 AND sent_at IS NULL
+                                                                     ORDER BY id LIMIT 1)",
+        )
+        .bind(f64::from(secs))
+        .bind(kind)
+        .execute(app)
+        .await
+        .map(|done| done.rows_affected())
+    };
+    assert_eq!(send(&mut app, 20, "send_email").await?, 1);
+    assert_eq!(send(&mut app, 30, "sent_copy").await?, 1);
     let at = |secs: i64| Timestamp::from_unix_micros(secs * 1_000_000).ok();
     let want = [(one, Activity { received: at(11), sent: None }), (two, Activity { received: None, sent: at(20) })];
+    assert_eq!(mailbox_setup::activity(&pool).await?, want);
+    // Deux départs enregistrés dans le désordre : la date ne recule pas.
+    assert_eq!(send(&mut app, 15, "send_email").await?, 1);
     assert_eq!(mailbox_setup::activity(&pool).await?, want);
     Ok(())
 }

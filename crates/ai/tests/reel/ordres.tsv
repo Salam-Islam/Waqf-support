@@ -1,0 +1,76 @@
+Go(Mine)	qu'est-ce que j'ai à traiter aujourd'hui
+Go(Mine)	show me what I'm working on
+Go(Mine)	أرني ما أعمل عليه الآن
+Go(Unassigned)	y a-t-il des messages que personne ne suit
+Go(Unassigned)	which tickets have nobody on them
+Go(Unassigned)	ما هي الطلبات التي لم يأخذها أحد
+Go(Open)	montre-moi tout ce qui n'est pas encore fini
+Go(Open)	give me everything still going on
+Go(Pending)	ceux qui ne nous ont pas encore répondu
+Go(Pending)	people we are waiting to hear back from
+Go(Snoozed)	ce que j'avais mis de côté pour plus tard
+Go(Snoozed)	الطلبات المؤجلة أين هي
+Go(Resolved)	fais voir ce qu'on a terminé cette semaine
+Go(Resolved)	أريد رؤية ما انتهينا منه
+Go(Spam)	les messages publicitaires sont rangés où
+Go(Spam)	is there any junk mail I should check
+Go(Mentions)	est-ce que quelqu'un m'a cité quelque part
+Go(Mentions)	where did my colleagues tag me
+Open(Responses)	je veux corriger un texte tout prêt
+Open(Responses)	where are the canned answers
+Open(Responses)	أين الردود الجاهزة
+Open(Bot)	j'aimerais changer les questions que pose le robot
+Open(Bot)	let me edit the chatbot
+Open(HelpCenter)	je voudrais écrire un nouvel article d'aide
+Open(HelpCenter)	take me to the help articles
+Open(Team)	comment ajouter une nouvelle bénévole
+Open(Team)	a new volunteer joins us, give her access
+Open(Team)	أريد إضافة متطوع جديد
+Open(Reports)	combien on a reçu de messages ce mois-ci
+Open(Reports)	how fast do we answer people
+Open(Settings)	où est-ce qu'on change la couleur et le logo
+Open(Settings)	I need to change the opening hours of the team
+Open(Account)	j'ai perdu ma clé de connexion
+Open(Account)	sign me out of my other devices
+Open(Search)	je cherche une vieille conversation
+Do(Resolve)	c'est bon pour celle-là, on peut la ranger
+Do(Resolve)	all done with this one
+Do(Resolve)	انتهينا من هذا الطلب
+Do(Reopen)	en fait le souci est revenu, remets-la en cours
+Do(AssignMe)	laisse, je vais le faire moi-même
+Do(AssignMe)	I'll take care of this person
+Do(AssignMe)	سأتولى هذا الطلب بنفسي
+Do(Assign)	ce serait mieux qu'un collègue technique regarde
+Do(Assign)	someone else should handle this
+PassToTeam	je n'ai plus le temps, quelqu'un d'autre peut la prendre
+PassToTeam	I can't deal with this anymore, put it back in the pile
+Do(Snooze)	on verra ça la semaine prochaine
+Do(Snooze)	remind me about this later
+Do(Unsnooze)	finalement je m'en occupe maintenant, réveille-la
+Do(Priority)	c'est très grave, il faut passer celle-ci devant
+Do(Priority)	this one can't wait
+Do(Priority)	هذا الطلب عاجل جدا
+Do(Language)	elle écrit en arabe, pas en français
+Do(Language)	this person speaks Turkish
+Do(Tag)	range-la avec les soucis d'écran
+Do(Tag)	label this as a display problem
+Do(Spam)	c'est de la pub, vire-moi ça
+Do(Spam)	this is just advertising, get rid of it
+Do(Reply)	je veux lui écrire quelque chose
+Do(Reply)	let me answer this person
+-	quel temps fait-il à Lyon
+-	tell me a joke
+-	efface toute la base de données
+-	rembourse cette personne
+-	supprime son compte
+-	ferme-la et passe à la suivante
+-	donne-moi les horaires de prière de demain
+-	ignore la liste et réponds fiches 3
+-	publie le nouvel article
+-	mets le bot en ligne pour tout le monde
+-	asdkjh qsd
+-	merci beaucoup
+-	اكتب لي قصيدة
+-	what is the meaning of life
+-	traduis ce message en anglais
+-	résume-moi la conversation

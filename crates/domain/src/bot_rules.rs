@@ -1,6 +1,6 @@
 //! Protections de la mise en ligne du bot que le propriétaire règle depuis l'application (P5-T17, SECURITY §4bis) : quand
-//! l'accord d'une deuxième personne est demandé, et le délai de sécurité, une option éteinte par défaut (P5-T17b). Cochée,
-//! elle bloque un compte qui vient de changer (G6) et fait attendre un assouplissement aussi longtemps, le temps qu'un
+//! l'accord d'une deuxième personne est demandé, jamais par défaut (P5-T17c), et le délai de sécurité, une option éteinte par
+//! défaut (P5-T17b). Cochée, elle bloque un compte qui vient de changer (G6) et fait attendre un assouplissement aussi longtemps, le temps qu'un
 //! administrateur prévenu l'annule. Éteinte, rien n'attend. Resserrer vaut toujours tout de suite.
 
 use std::time::Duration;
@@ -12,11 +12,11 @@ use crate::timestamp::{Timestamp, TimestampError};
 /// Quand demander l'accord d'une deuxième personne, du plus souple au plus strict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum SecondPersonPolicy {
+    #[default]
     Never,
     /// Changements à risque d'un agent ; un administrateur ou un propriétaire publie seul.
     RiskyAgents,
     /// Changements à risque seulement (`bot::graph::second_person`).
-    #[default]
     Risky,
     Always,
 }

@@ -222,7 +222,7 @@ const VIEWS: &[(InboxView, &[&str])] = &[
     (InboxView::Snoozed, &["en pause", "paused", "snoozed"]),
     (InboxView::Resolved, &["resolues", "resolved"]),
     (InboxView::Spam, &["les spams"]),
-    (InboxView::Mentions, &["mentions", "mes mentions", "الاشارات"]),
+    (InboxView::Mentions, &["mentions", "mes mentions", "tag me", "tagged me", "الاشارات"]),
 ];
 
 const GESTURES: &[(Gesture, &[&str])] = &[
@@ -286,6 +286,12 @@ const TELL: &[&str] = &[
     "اكتب له",
     "اكتب لها",
 ];
+
+/// Débuts qui dictent une question à lui poser : la phrase entière se garde, ce début dit que c'en est une.
+const ASK: &[&str] = &["demande lui", "demandez lui", "ask him", "ask her", "ask them", "اساله", "اسالها"];
+
+/// Mots qui suivent « résume » écrit sans accent : ce n'est pas l'anglais « resume ».
+const AFTER_SUM_UP: &[&str] = &["moi", "nous", "la", "le", "les", "l", "ce", "cet", "cette", "ces"];
 
 /// Débuts qui cherchent des demandes ; les mots qui suivent sont ceux de la recherche.
 const FIND: &[&str] = &[
@@ -506,6 +512,8 @@ pub fn table_phrases() -> impl Iterator<Item = &'static str> {
         PASS,
         PASS_BETWEEN,
         TELL,
+        ASK,
+        AFTER_SUM_UP,
         PUT,
         ASIDE,
         TIMES,
@@ -653,6 +661,9 @@ fn find(text: &str, words: &[&str]) -> Option<Order> {
 /// « dis-lui que c'est réparé » : « c'est réparé », tel que tapé. `None` : la phrase ne commence pas ainsi, ou rien n'est dicté
 /// (« réponds-lui » place le curseur dans la réponse).
 fn tell(text: &str, words: &[&str]) -> Option<Order> {
+    if asks_words(words) {
+        return Some(Order::Tell(text.trim().to_owned()));
+    }
     let start = TELL.iter().map(|p| p.split(' ').collect::<Vec<_>>()).find(|p| words.starts_with(p))?;
     let mut left = start.len();
     let mut rest = text.trim_start();
@@ -672,6 +683,21 @@ fn tell(text: &str, words: &[&str]) -> Option<Order> {
     };
     let said = said.trim();
     (!fold(said).trim().is_empty()).then(|| Order::Tell(said.to_owned()))
+}
+
+/// Vrai si la phrase dictée lui pose une question (« demande-lui le modèle de son téléphone »).
+pub fn asks(text: &str) -> bool {
+    asks_words(&fold(text).split_whitespace().collect::<Vec<_>>())
+}
+
+fn asks_words(words: &[&str]) -> bool {
+    ASK.iter().any(|ask| spans(words, ask).iter().any(|(start, end)| *start == 0 && *end < words.len()))
+}
+
+/// « résume » en français, avec son accent ou suivi d'un mot français.
+fn sums_up(text: &str, words: &[&str]) -> bool {
+    text.to_lowercase().contains("résume")
+        || words.windows(2).any(|pair| matches!(pair, ["resume", next] if AFTER_SUM_UP.contains(next)))
 }
 
 /// Vrai si la phrase nomme un jour ou une durée (« mets en pause demain »).
@@ -716,6 +742,10 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
     }
     if triggers() {
         return Ok(Order::Refused);
+    }
+    // Un résumé se demande par son bouton : ce mot sortirait la demande de pause.
+    if sums_up(text, &words) {
+        return Err(NotUnderstood);
     }
     if !negates(&words) {
         if let Some(order) = page(&words) {
