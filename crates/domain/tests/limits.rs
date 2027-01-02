@@ -706,6 +706,11 @@ fn ac_p1_t25_voice_limits_match_docs() {
     assert_eq!(limits::VOICE_TIMEOUT, std::time::Duration::from_secs(30));
 }
 
+#[test]
+fn ac_p1_t30_greeting_limits() {
+    assert_eq!((limits::GREETING_MAX_PARTS, limits::GREETING_MAX_WORDS), (3, 8));
+}
+
 /// P2-T12g : une demande n'est « nouvelle » pour le navigateur que dix minutes, et la réponse est bornée.
 #[test]
 fn ac_p2_t12_arrivals_limits() {

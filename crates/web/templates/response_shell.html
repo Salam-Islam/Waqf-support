@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block head %}
+<script src="/static/{{ assets::RESPONSES_SCRIPT.name }}" integrity="{{ assets::RESPONSES_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% block content %}
 <div class="screen reponses{% block screen_class %}{% endblock %}">
 <section class="zone volet" id="volet" aria-labelledby="list-title">
@@ -14,6 +17,10 @@
 <li><a id="tab-late" href="/responses?view=late"{% if lib.late %} aria-current="page"{% endif %}>{{ tr.msg("responses-passage-review") }} <span class="count">{{ lib.late_count }}</span></a></li>
 </ul>
 </nav>
+{%- if !lib.rows.is_empty() %}
+<p class="liste-filtre" hidden><input id="reponses-filtre" type="search" maxlength="100" dir="auto" autocomplete="off" spellcheck="false" placeholder="{{ tr.msg("responses-filter") }}" aria-label="{{ tr.msg("responses-filter") }}">
+<span id="reponses-trouvees" class="hint" role="status" data-some="{{ tr.msg("responses-filter-some") }}" data-none="{{ tr.msg("responses-filter-none") }}"></span></p>
+{%- endif %}
 <div class="file">
 {%- if lib.rows.is_empty() %}
 <p class="list-empty">{% if lib.late %}{{ tr.msg("responses-none-late") }}{% else %}{{ tr.msg("responses-empty") }}{% endif %}</p>
@@ -22,7 +29,7 @@
 {%- for r in lib.rows %}
 <li class="conversation"{% if r.current %} aria-current="true"{% endif %}><div class="conv-body">
 <a class="conv-name" href="/responses/{{ r.id }}{% if lib.late %}?view=late{% endif %}"{% if r.lang != tr.lang() %} lang="{{ r.lang }}"{% endif %}><bdi>{{ r.title }}</bdi></a>
-<p class="conv-marks">{% for (kind, text) in r.marks %}<span class="mark mark-{{ kind }}">{{ text }}</span>{% endfor %}</p>
+{% if !r.marks.is_empty() %}<p class="conv-marks">{% for (kind, text) in r.marks %}<span class="mark mark-{{ kind }}">{{ text }}</span>{% endfor %}</p>{% endif %}
 </div></li>
 {%- endfor %}
 </ul>

@@ -1,9 +1,10 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("ai-topics-title") }} · {% endblock %}
+{% block setup_back %}{% endblock %}
 {% block main %}
 <header class="page-tete">
 <div>
-<p><a href="/admin/ai">{{ tr.msg("ai-title") }}</a></p>
+<p class="back"><a href="/admin/ai">{{ tr.msg("ai-title") }}</a></p>
 <h1>{{ tr.msg("ai-topics-title") }}</h1>
 <p>{{ tr.msg("ai-topics-intro") }}</p>
 </div>

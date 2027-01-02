@@ -17,7 +17,7 @@ Une seule pile sert partout, pour l'essai comme pour la production : `deploy/sta
 | Manque | Qui peut le lever |
 |---|---|
 | Alerte depuis une autre machine : l'outil est prêt (`sudo waqf watch`), il reste à choisir la machine ou le service qui préviendra (3.4). Dans un cluster, seul `/healthz` se surveille pour l'instant (P2-T7c) | H |
-| Restauration complète sur une machine neuve : outils prêts, exercice jamais joué (étape 4) | H |
+| Restauration complète sur une machine neuve : réussie sur des machines d'essai le 2 janvier 2027, à rejouer avec le vrai stockage et le vrai coffre (4.5) | H |
 | Test d'intrusion (P8-T1) | P |
 | Sauvegarde de la base une fois par nuit : une panne du disque peut perdre **jusqu'à un jour** de travail de l'équipe, alors que l'objectif écrit est de 15 minutes. Les emails reçus se relisent depuis la boîte, pas les réponses, notes et statuts. L'accepter par écrit, ou attendre P2-T7d | P décide |
 | Image encore privée : chaque serveur a besoin d'un accès en lecture, qui expire ([`INSTALLER.md`](INSTALLER.md), « Accès à l'image ») | P |
@@ -96,16 +96,16 @@ Une boîte d'essai chez **le même fournisseur** que la vraie, et des messages i
 | 4.2 | Serveur de confiance du fournisseur (`authserv_id`), avec l'essai du faux en-tête | H | OPERATIONS §2, « Mise en service d'une boîte » | résultat de l'essai noté ; un vrai message n'affiche plus « expéditeur non authentifié » |
 | 4.3 | Email canari | P | « Réglages », « Envoi des emails » | vingt minutes après, `sudo waqf status` sans alerte |
 | 4.4 | Empreinte du journal d'audit, vers une adresse que le serveur ne peut pas modifier | H, P | OPERATIONS §2, « Activer l'empreinte quotidienne de l'audit » | premier email reçu, puis `audit-check` répond « conforme » (OPERATIONS §4) |
-| 4.5 | **Tout perdre, puis tout remettre** : machine neuve, à partir de la copie hors du serveur et du coffre seulement | H | OPERATIONS §3, « Relire la copie », puis « Machine neuve, serveur perdu » | mêmes demandes, dernier message présent, durée notée (objectif : 4 heures) |
+| 4.5 | **Tout perdre, puis tout remettre** : machine neuve, à partir de la copie hors du serveur et du coffre seulement | H | OPERATIONS §3, « Exercice : tout perdre, tout remettre » (`sudo waqf restore --exercise`) | « EXERCICE RÉUSSI » et coffre complet ; mêmes demandes, dernier message présent, durée notée (objectif : 4 heures) |
 | 4.6 | Mettre à jour et revenir en arrière, dès qu'une version plus récente existe | H | `sudo waqf update`, puis `sudo waqf rollback` | `sudo waqf status` bon après chacun |
 | 4.7 | Test d'intrusion, puis corrections | P | SECURITY §15 | rapport sans faille haute ouverte |
 
 Après 4.5, effacer la machine d'exercice : elle contient les données en clair. Avec un autre nom de domaine que le vrai, `sudo waqf domain` d'abord :
 sinon les clés d'accès n'ouvrent rien (OPERATIONS §3).
 
-**Refaire l'exercice chaque mois, mais plus jamais en laissant sortir la machine d'exercice vers le courrier.** Une fois la vraie boîte en service, la
-copie la contient : la machine d'exercice la relèverait et enverrait ses propres annonces, sondes et empreintes, qui deviendraient de fausses demandes en
-production. **Avant** `sudo waqf restore`, fermer chez l'hébergeur ses sorties vers les ports 465, 587 et 993, et ne jamais y lancer `sudo waqf resume`.
+**Refaire l'exercice chaque mois, toujours avec `--exercise`.** Une fois la vraie boîte en service, la copie la contient : sans ce mot, la machine
+d'exercice la relèverait et enverrait ses propres annonces, sondes et empreintes, qui deviendraient de fausses demandes en production.
+Par prudence, fermer aussi chez l'hébergeur ses sorties vers les ports 465, 587 et 993, et n'y mettre aucune boîte en service.
 
 ## 5. Comptes et données
 

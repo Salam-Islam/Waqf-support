@@ -624,9 +624,9 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   arrêt. Un assouplissement des protections du bot demandé dans la sauvegarde, même arrivé à sa date, est retiré (un délai de sécurité décoché ainsi se recoche) : relire « Mise en ligne du bot » dans « Délais et conservation ». Non détecté : un instantané du disque ou de la machine remis en place (même instance, même ligne de temps) et une
   copie faite avant le premier démarrage avec la migration 0047 ; dans ces cas, arrêter le bot à la main avant d'ouvrir le
   service.
-- **Exercice complet sur une machine jetable (cible, pas encore joué)** : à faire avant la production, puis chaque mois, avec les mêmes vérifications
-  (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
-- Objectifs : RPO 15 min, RTO 4 h. **Le premier n'est pas tenu aujourd'hui** : avec une sauvegarde par nuit, une panne du disque peut perdre jusqu'à un jour (P2-T7d). Le second n'a pas été mesuré.
+- **Exercice complet sur une machine jetable** (P2-T7e) : « Exercice : tout perdre, tout remettre », plus bas. À faire avant la production, puis chaque mois ;
+  le résultat est consigné.
+- Objectifs : RPO 15 min, RTO 4 h. **Le premier n'est pas tenu aujourd'hui** : avec une sauvegarde par nuit, une panne du disque peut perdre jusqu'à un jour (P2-T7d). Le second n'est mesuré que sur un petit essai (plus bas), pas sur un vrai serveur.
 
 ### Restaurer (P2-T54b)
 
@@ -638,6 +638,19 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 5. Le relevé des lignes d'audit de l'exercice hebdomadaire est mis de côté (`audit-heads.avant-….log`) : la base restaurée n'a pas les dernières. Il repart au dimanche suivant.
 
 **Machine neuve, serveur perdu** : installer l'outil avec la même version ou une plus récente (`docs/INSTALLER.md`, sans ouvrir le lien du premier compte), ouvrir la copie avec `offsite-open.sh` (« Relire la copie » plus bas), ajouter dans son dossier `secrets/` les fichiers gardés à part (`reply_key`, `ip_hash_key`, `mailbox-support`, `mailbox-send`, et le dossier `mailboxes/`), puis `sudo waqf restore --from <dossier>`. Supprimer ce dossier ensuite : il est en clair. Avec un autre nom de domaine, les clés d'accès de l'équipe ne marchent plus : suivre `waqf domain` (§2).
+
+### Exercice : tout perdre, tout remettre (P2-T7e)
+
+Sur une machine **neuve et jetable**, à partir de la copie hors du serveur et du coffre seulement : ne rien reprendre du serveur en service, c'est ce que l'exercice éprouve.
+1. Noter l'heure. Installer l'outil avec la même version ou une plus récente (`docs/INSTALLER.md`), sans ouvrir le lien du premier compte et sans brancher de boîte.
+2. Télécharger et ouvrir la copie (« Relire la copie », étapes 1 et 2), puis ranger les fichiers du coffre dans son dossier `secrets/`, comme pour un serveur perdu.
+3. `sudo waqf restore --exercise --from <dossier neuf>`. C'est la même restauration, **boîtes mail hors service** : chaque boîte est coupée avant que la base serve et ses mots de passe ne sont pas posés. La machine ne relève donc rien et n'envoie ni réponse, ni annonce, ni sonde, ni empreinte. La fin donne la durée, le nombre de demandes, de messages et de comptes, et la date du dernier message : les comparer avec le vrai serveur et les noter. Un secret absent du coffre est nommé (code de sortie 2) : le compléter.
+4. `sudo waqf backup`, `sudo systemctl start waqf-restore-check` (relit chaque fichier), puis `sudo waqf status`, qui rappelle « machine d'exercice ». Ouvrir le site avec sa clé d'accès habituelle ; avec un autre nom de domaine, `sudo waqf domain` d'abord.
+5. Effacer la machine, le dossier ouvert et la clé privée copiée là : tout y est en clair.
+
+Protections : `--exercise` est refusé sur une machine qui a déjà des demandes (sauf celles d'un exercice), une boîte en service, le mot de passe d'une boîte, ou la copie hors du serveur ou l'alerte extérieure réglée ; `sudo waqf resume` refuse d'y rallumer l'envoi ; n'y mettre aucune boîte en service à l'écran. Une restauration sans `--exercise` sur la même machine prévient, puis remet les boîtes en service : **ne jamais la lancer là tant que le vrai serveur tourne**. Dans un cluster, ce mode n'existe pas encore.
+
+**Joué le 2 janvier 2027**, sur deux machines d'essai neuves (conteneurs Debian 13, version 0.10.0, stockage S3 d'essai, emails inventés) : 200 demandes, 201 messages, un compte et 250 fichiers retrouvés à l'identique ; la clé d'accès ouvre le site ; la réponse encore en file n'est pas partie ; aucune connexion vers les ports du courrier, alors que la même restauration sans `--exercise` s'est connectée à la boîte en moins d'une minute. Ouvrir la copie : 3 s ; restaurer : 8 s ; installer la machine : environ 4 min. **Reste à faire sur un vrai serveur**, avec la vraie taille et le vrai fournisseur.
 
 ### Copie hors du serveur (P2-T7b)
 
@@ -660,7 +673,7 @@ Dans un cluster, le même script est lancé par le chart (P2-T53b2) : mise en ro
 **Relire la copie** (à l'installation, puis avec l'exercice mensuel), sur une machine qui a la clé privée et une clé d'accès de **lecture** créée pour l'occasion :
 1. Télécharger l'espace entier (`db/`, `files/`, `inventory/`) : `rclone copy <source>:<espace> <dossier téléchargé>`. Après un piratage, l'état d'avant : la même commande avec `--s3-version-at "AAAA-MM-JJ HH:MM:SS"` (heure de la machine qui télécharge ; essayé avec une fausse sauvegarde déposée sous le nom de la vraie).
 2. `deploy/stack/offsite-open.sh cle-copie-waqf.txt <dossier téléchargé> <dossier neuf>` : il déchiffre la dernière nuit (une autre : ajouter le chemin de son inventaire en 4ᵉ argument), compare chaque fichier à son empreinte, range le tout dans `backups/` et `blobs/`, et échoue s'il manque un fichier. Ce dossier est en clair : l'effacer après.
-3. `sudo waqf restore --from <dossier neuf>` (« Restaurer », plus haut). `erasures.list` y est déjà : les personnes effacées le sont de nouveau. Celles effacées **après** la nuit choisie reviendraient : relire aussi l'inventaire le plus récent auquel on se fie.
+3. `sudo waqf restore --from <dossier neuf>` (« Restaurer », plus haut ; pour un exercice, `--exercise` avant `--from`). `erasures.list` y est déjà : les personnes effacées le sont de nouveau. Celles effacées **après** la nuit choisie reviendraient : relire aussi l'inventaire le plus récent auquel on se fie.
 
 ### Déménager sur un autre serveur (P2-T13c)
 
