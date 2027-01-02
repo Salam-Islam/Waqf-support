@@ -30,7 +30,7 @@ version en ligne atteint le public.
 Le palier 3 est spécifié mais **décidé après l'essai du palier 2** (V2) ; en attendant, l'administrateur change la structure par un fichier
 importé et vérifié (§8). L'essai réunit deux rédacteurs pressentis, une personne arabophone qui traduit et deux personnes qui n'ont jamais vu
 l'outil ; le questionnaire SUS sert de signal d'alerte (personne sous 68, médiane d'au moins 80). Un palier n'est clos qu'après son essai, noté
-dans `DECISIONS.md`.
+dans `docs/decisions/`.
 
 ## 3. Ce que voit le visiteur
 
