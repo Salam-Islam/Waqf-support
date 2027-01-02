@@ -348,3 +348,4 @@ service, pas leur copie hors du cluster. L'exercice demande une place libre de t
 - **Entre l'entrée et le pod**, le trafic est en clair dans le réseau du cluster.
 - **Les administrateurs du cluster** peuvent lire les secrets et les disques. Chiffrez les disques et les secrets du cluster (réglage de l'hébergeur).
 - **L'antivirus** des pièces jointes n'est pas encore proposé ici : les originaux restent fermés.
+- **Le service de voix** de « Demander » n'est pas encore fourni ici non plus.

@@ -77,7 +77,8 @@ pub enum HeardError {
 }
 
 /// Le texte rendu par le modèle, sur une ligne, prêt pour le champ de « Demander ». Un signe seul, ou un bruit décrit entre crochets
-/// (« [Musique] »), n'est pas un mot entendu. Le point final que les modèles ajoutent s'en va : « 1010. » n'est pas un numéro.
+/// (« [Musique] »), n'est pas un mot entendu. Le point final que les modèles ajoutent s'en va : « 1010. » n'est pas un numéro. Un nombre
+/// écrit par groupes de trois chiffres (« 10.482 ») est remis d'un bloc.
 pub fn heard(text: &str) -> Result<String, HeardError> {
     let line = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|word| !word.is_empty());
     let line = line.collect::<Vec<_>>().join(" ");
@@ -86,6 +87,48 @@ pub fn heard(text: &str) -> Result<String, HeardError> {
     if noise || !line.chars().any(char::is_alphanumeric) {
         return Err(HeardError::Nothing);
     }
-    let line = line.trim_end_matches(['.', '…', '!', ',', '،', ' ']).to_owned();
+    let line = ungrouped(line.trim_end_matches(['.', '…', '!', ',', '،', ' ']));
     if line.chars().count() > PAROLE_MAX_CHARS { Err(HeardError::TooLong) } else { Ok(line) }
+}
+
+fn is_digit(c: char) -> bool {
+    c.is_ascii_digit() || ('٠'..='٩').contains(&c)
+}
+
+/// Ce qui peut séparer deux groupes de chiffres.
+const MARKS: [char; 4] = ['.', ',', ' ', '٬'];
+
+/// « 10.482 », « 31 200 » et « 10,010 » deviennent 10482, 31200 et 10010 ; « 1.5 » et « 01 234 » restent.
+fn ungrouped(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some((before, number)) = rest.find(is_digit).and_then(|at| rest.split_at_checked(at)) {
+        out.push_str(before);
+        // Les chiffres, et un signe seulement entre deux chiffres.
+        let end = number
+            .char_indices()
+            .zip(number.chars().skip(1).map(Some).chain([None]))
+            .find(|((_, c), next)| !(is_digit(*c) || MARKS.contains(c) && next.is_some_and(is_digit)))
+            .map_or(number.len(), |((at, _), _)| at);
+        let (written, after) = number.split_at_checked(end).unwrap_or((number, ""));
+        if in_groups(written) {
+            out.extend(written.chars().filter(|c| is_digit(*c)));
+        } else {
+            out.push_str(written);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Un à trois chiffres sans zéro devant, puis des groupes de trois, séparés partout par le même signe.
+fn in_groups(number: &str) -> bool {
+    let mut marks = number.chars().filter(|c| !is_digit(*c));
+    let Some(mark) = marks.next() else { return false };
+    let mut parts = number.split(mark).map(|part| part.chars().count());
+    marks.all(|other| other == mark)
+        && !number.starts_with(['0', '٠'])
+        && parts.next().is_some_and(|head| head <= 3)
+        && parts.all(|group| group == 3)
 }

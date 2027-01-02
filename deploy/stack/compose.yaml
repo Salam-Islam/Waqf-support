@@ -12,7 +12,7 @@
 #   WAQF_CONFIG      config.toml de l'application (par défaut celui de ce dossier)
 # Option : compose.audit.yaml (vérification d'une empreinte d'audit), ajoutée par deploy.sh si la configuration règle audit_anchor_to ;
 # compose.antivirus.yaml (contrôle des pièces jointes), si elle règle clamd_socket ; compose.relay.yaml (relais vers les services
-# d'IA, avec WAQF_AI_HOSTS), si elle règle ai_relay.
+# d'IA, avec WAQF_AI_HOSTS), si elle règle ai_relay ; compose.voice.yaml (voix mise par écrit), si [voice] vise le service de la pile.
 # Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate`,
 # `run --rm read-only-role` et `up -d` à chaque livraison.
 name: waqf

@@ -543,6 +543,65 @@ fn ac_p6_t11_deploy_adds_the_relay_only_when_asked() -> TestResult {
     Ok(())
 }
 
+/// P1-T25e : `[voice]` vers le service de la pile l'ajoute à toutes les commandes. Il démarre après un succès ; sa panne n'annule rien.
+/// Sans le fichier du modèle, rien n'est livré. Un autre serveur de voix n'ajoute rien.
+#[test]
+fn ac_p1_t25_deploy_adds_the_voice_only_when_asked() -> TestResult {
+    let (previous, new) = (digest('e'), digest('d'));
+    let on = "[voice]\nurl = \"http://voice:8080/v1\"\nmodel = \"small\"\n";
+    let prepared = |name: &str, text: &str, model: Option<&str>| -> Result<(Sandbox, String), Box<dyn Error>> {
+        let sandbox = Sandbox::new(name)?;
+        let config = sandbox.0.join("config.toml");
+        fs::write(&config, text)?;
+        fs::create_dir_all(sandbox.0.join("state/voice"))?;
+        if let Some(model) = model {
+            fs::write(sandbox.0.join("state/voice").join(model), "ggml")?;
+        }
+        Ok((sandbox, config.display().to_string()))
+    };
+    let usual = Some("ggml-small-q5_1.bin");
+    let has = |out: &Output, text: &str| String::from_utf8_lossy(&out.stderr).contains(text);
+    let starts = |call: &String| call.ends_with(" up --detach --wait --wait-timeout 120 voice");
+
+    for (name, text, said) in [
+        ("voice-none", "log_level = \"info\"\n".to_owned(), false),
+        ("voice-off", on.replace("[voice]", "# [voice]").replace("url", "# url").replace("model", "# model"), false),
+        ("voice-theirs", on.replace("voice:8080", "transcription:8000"), true),
+    ] {
+        let (off, config) = prepared(name, &text, None)?;
+        let out = off.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &config)])?;
+        assert!(out.status.success(), "{name}");
+        assert_eq!(has(&out, "service de voix de la pile non ajouté"), said, "{name}");
+        assert!(!off.calls().iter().any(|c| c.contains("compose.voice") || starts(c)), "{:?}", off.calls());
+    }
+
+    let (with, config) = prepared("voice-on", on, usual)?;
+    let env = [("FAKE_HEALTHY", new.as_str()), ("WAQF_CONFIG", &config)];
+    let out = with.run(&new, &env)?;
+    assert!(out.status.success() && !has(&out, "service de voix"));
+    let calls = with.calls();
+    let composed: Vec<_> = calls.iter().filter(|c| c.starts_with("docker ") && c.contains(" compose ")).collect();
+    assert!(!composed.is_empty() && composed.iter().all(|c| c.contains("/compose.voice.yaml ")), "{composed:?}");
+    assert!(composed.last().is_some_and(|c| starts(c)), "en dernier : {composed:?}");
+    let out = with.run(&new, &[env[0], env[1], ("FAKE_DOCKER_FAIL", " voice")])?;
+    assert!(out.status.success() && has(&out, "service de voix non démarré"));
+    assert_eq!(with.current(), Some(new.clone()));
+
+    let (back, config) = prepared("voice-back", on, usual)?;
+    fs::write(back.0.join("state/current-digest"), format!("{previous}\n"))?;
+    assert!(!back.run(&new, &[("FAKE_HEALTHY", &previous), ("WAQF_CONFIG", &config)])?.status.success());
+    assert!(!back.calls().iter().any(starts), "une livraison refusée ne démarre pas la voix");
+
+    let (bare, config) = prepared("voice-bare", on, Some("autre.bin"))?;
+    let out = bare.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &config)])?;
+    assert!(!out.status.success() && has(&out, "voice-model.sh"));
+    assert!(bare.calls().is_empty(), "refusé avant tout outil : {:?}", bare.calls());
+    // Le modèle choisi par l'organisation.
+    let named = [("FAKE_HEALTHY", new.as_str()), ("WAQF_CONFIG", &config), ("WAQF_VOICE_FILE", "autre.bin")];
+    assert!(bare.run(&new, &named)?.status.success());
+    Ok(())
+}
+
 /// Deux livraisons en même temps (P2-T22a) entrelaceraient sauvegarde, migration, démarrage et digest noté : la
 /// seconde s'arrête avant tout outil, sans toucher au digest en service.
 #[test]

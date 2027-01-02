@@ -23,9 +23,10 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Image de l'antivirus : refaite très souvent avec de nouvelles signatures, que freshclam met déjà à jour tout seul. Une PR par mois suffit.",
+      "description": "Images des options, refaites très souvent : antivirus (ses signatures se mettent à jour toutes seules) et voix. Une PR par mois suffit.",
       "matchPackageNames": [
-        "clamav/clamav-debian"
+        "clamav/clamav-debian",
+        "ghcr.io/ggml-org/whisper.cpp"
       ],
       "matchUpdateTypes": [
         "digest"
