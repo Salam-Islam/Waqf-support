@@ -1092,9 +1092,9 @@ Ordre décidé le 16 déc. 2026 (propriétaire) : P6 commence avant la bascule, 
 
 ## P8 — Bascule (≈ 6 sessions + calendrier de l'association)
 
-**[ ] P8-T0 — Porte de production** (ajoutée le 24 déc. 2026 : ces conditions étaient dispersées, ou sans tâche). Rien ne reçoit un vrai message tant qu'une ligne manque. Chaque ligne touche le serveur, l'argent ou le juridique : accord du propriétaire.
-- **[ ] a — Fichier de production** `deploy/compose.yaml` et procédure, à partir du staging (il n'existe pas).
-- **[ ] b — Taille du serveur**, mesurée. NFR-3 (8 Go) vaut **sans** IA locale ni antivirus, qui demandent chacun plusieurs Go : choisir ce qui tourne où.
+**[~] P8-T0 — Porte de production** (liste unique, dans l'ordre, pour l'équipe qui héberge : `docs/MISE_EN_PRODUCTION.md`) (ajoutée le 24 déc. 2026 : ces conditions étaient dispersées, ou sans tâche). Rien ne reçoit un vrai message tant qu'une ligne manque. Chaque ligne touche le serveur, l'argent ou le juridique : accord du propriétaire.
+- **[x] a — Procédure** : une seule pile sert partout (`deploy/stack`, `install.sh`), donc pas de fichier de production à part ; l'ordre et les preuves sont dans `docs/MISE_EN_PRODUCTION.md` (2 janv. 2027).
+- **[~] b — Taille du serveur** : mesurée en conteneurs le 2 janv. 2027, sans et avec antivirus et IA locale (`docs/MISE_EN_PRODUCTION.md` §1). **Reste** : choisir ce qui tourne où, puis mesurer sur la vraie machine, vitesse de l'IA comprise.
 - **[ ] c — Sauvegarde** chiffrée hors du serveur (P2-T7b) et restauration réussie dans le mois (P2-T7a).
 - **[ ] d — Alerte** depuis une autre machine (P2-T7c) et empreinte d'audit en service (P2-T18).
 - **[ ] e — Comptes** : deux administrateurs au moins, un propriétaire et son suppléant, double authentification et branche protégée sur GitHub.
