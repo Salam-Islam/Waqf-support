@@ -1940,7 +1940,7 @@ async fn ac_p4_t1f_image_upload_bounded() -> R {
          SELECT '\\x01', $1::uuid, now() FROM generate_series(1, $2 - (SELECT count(*) FROM article_images))",
     )
     .bind(who.id.to_string())
-    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_USUAL)?)
+    .bind(i64::from(limits::ARTICLE_IMAGES_STORED_USUAL))
     .execute(&pool)
     .await?;
     let full = who.image(Body::from(PNG)).await?;

@@ -198,7 +198,7 @@ async fn ac_p1_t21_response_image_refusals_reported() -> R {
          SELECT 'refused', 'unreadable', $1::uuid, now(), now() FROM generate_series(1, $2)",
     )
     .bind(AISHA)
-    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_USUAL)?)
+    .bind(i64::from(limits::ARTICLE_IMAGES_STORED_USUAL))
     .execute(&pool)
     .await?;
     let full = response_images::add(&mut conn, editor, id, &file, now()?).await;
