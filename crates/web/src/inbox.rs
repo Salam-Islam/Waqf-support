@@ -81,7 +81,12 @@ fn reply_preview(text: &str) -> Option<String> {
     if cut && plain.matches("**").count() % 2 == 1 {
         plain = plain.replacen("**", "", 1);
     }
-    preview_text(&plain)
+    list_preview(&plain)
+}
+
+/// Dans la file, l'aperçu saute la salutation d'ouverture (P1-T30) : toutes les lignes se ressemblaient.
+fn list_preview(text: &str) -> Option<String> {
+    preview_text(domain::greeting::after_greeting(text))
 }
 
 /// Aperçu affiché : nom des images au lieu de leur marque, sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
@@ -133,7 +138,7 @@ impl Row {
             marks: marks.into_iter().flatten().collect(),
             priority,
             ready: row.reply_ready,
-            preview: row.preview.as_deref().and_then(if row.preview_ours { reply_preview } else { preview_text }),
+            preview: row.preview.as_deref().and_then(if row.preview_ours { reply_preview } else { list_preview }),
             awaiting_reply: row.awaiting_reply,
             current: false,
         })

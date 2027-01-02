@@ -5,7 +5,7 @@
 {% block main %}
 <header class="page-tete">
 <div>
-<p class="back">{% if let Some((flow, live)) = back %}<a href="/bot?flow={{ flow }}{% if *live %}&#38;version=live{% endif %}#ouvrir-{{ block }}">{{ tr.msg("bot-report-back") }}</a> · {% endif %}<a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a></p>
+<p class="back">{% if let Some((flow, live)) = back %}<a href="/bot?flow={{ flow }}{% if *live %}&#38;version=live{% endif %}#ouvrir-{{ block }}">{{ tr.msg("bot-report-back") }}</a> {% endif %}<a href="/bot/todo">{{ tr.msg("bot-todo-title") }}</a></p>
 <h1>{{ tr.msg("bot-report-title") }}</h1>
 <p>{% if let Some(version) = version %}{{ tr.with("bot-report-version", *version) }}{% else %}{% if let Some(lost) = lost %}{{ tr.with("bot-report-lost", *lost) }} {% endif %}{{ tr.msg("bot-report-pending") }}{% endif %}</p>
 </div>
