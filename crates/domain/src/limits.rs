@@ -521,6 +521,10 @@ pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);
 /// Attente maximale d'une connexion à PostgreSQL (`/readyz` répond 503 au-delà au lieu de rester bloqué).
 pub const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Attente maximale du calcul des retards lancé par un autre écran (P2-T56e) : au-delà, 503 comme faute de connexion. Un calcul
+/// prend 0,3 s à dix fois le volume prévu, et un écran en attend deux au plus.
+pub const LATE_COUNTS_WAIT: Duration = Duration::from_secs(5);
+
 /// `Retry-After` d'une page refusée faute de connexion libre à la base (P2-T56b), en secondes.
 pub const CROWDED_RETRY_SECS: u16 = 5;
 

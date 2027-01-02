@@ -820,15 +820,14 @@ pub(crate) async fn page(
                 }
                 _ => store::attachments::PageFiles { files: Vec::new(), truncated: false },
             };
-            // Une version illisible n'empêche pas d'ouvrir la demande.
-            let bot = match page.as_ref().and_then(|page| page.head.bot.as_ref()) {
-                Some((version, from, path)) => store::bot_trail::read(&mut conn, *version, from, path).await?,
-                None => None,
-            };
-            // Seule une demande du formulaire en a.
-            let told = match page.as_ref().filter(|page| page.head.from_form) {
-                Some(page) => store::bot_trail::answers(&mut conn, &page.head.id).await?,
-                None => Vec::new(),
+            // Une version illisible n'empêche pas d'ouvrir la demande. Un email ne vient pas du bot : rien à lire.
+            let asked = page.as_ref().map(|page| &page.head).filter(|head| head.from_form || head.bot.is_some());
+            let (bot, told) = match asked {
+                Some(head) => {
+                    let bot = head.bot.as_ref().map(|(version, from, path)| (*version, from.as_str(), path.as_slice()));
+                    store::bot_trail::of_request(&mut conn, &head.id, bot).await?
+                }
+                None => (None, Vec::new()),
             };
             Ok::<_, RepoError>(page.map(|page| {
                 (page, agents, recent, (catalogue, posed, offered), (draft, ai), files, attached, bot, told)

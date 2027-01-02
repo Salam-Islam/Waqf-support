@@ -1244,6 +1244,42 @@ async fn ac_p5_t15_forged_answer_dropped_request_kept() -> TestResult {
     Ok(())
 }
 
+/// P2-T56e : la page d'une demande lit le parcours et les réponses ensemble, comme `read` et `answers` les lisent chacun. Une
+/// version autre que celle du parcours ne prête pas ses intitulés.
+#[tokio::test]
+async fn ac_p2_t56_trail_and_answers_read_together() -> TestResult {
+    let (admin, _db) = testkit::db::fresh().await?;
+    let pool = app_pool(&admin).await?;
+    let mark = testkit::bot::raw_asking(&admin).await?;
+    let (from, both) = (format!("{mark}.1.4.0.b"), [(2, "Amina"), (3, "2026-12-01")]);
+    let id = created(create(&pool, &told(1, Some(from), "r.r", &both)?, &key(1)?, now()?).await?)?.to_string();
+    let path = ["r".to_owned(), "r".to_owned()];
+    let bot = Some((1, "1.4.0.b", &path[..]));
+    let mut conn = pool.acquire().await?;
+    let journey = bot_trail::read(&mut conn, 1, "1.4.0.b", &path).await?;
+    let answers = bot_trail::answers(&mut conn, &id).await?;
+    assert!(journey.is_some() && answers.len() == 2 && answers.iter().all(|answer| !answer.titles.is_empty()));
+    let same = bot_trail::of_request(&mut conn, &id, bot).await?;
+    assert!(same.0 == journey && same.1 == answers, "{:?}", same.0);
+    let (none, alone) = bot_trail::of_request(&mut conn, &id, None).await?;
+    assert!(none.is_none() && alone == answers, "sans parcours, les réponses gardent leur version");
+    let untitled = |answers: &[bot_trail::GivenAnswer]| {
+        answers.iter().map(|answer| answer.value.as_str()).eq(["Amina", "2026-12-01"])
+            && answers.iter().all(|answer| answer.titles.is_empty())
+    };
+    replace_version(&admin, 0).await?;
+    sqlx::query("UPDATE bot_answers SET version = 2").execute(&admin).await?;
+    let (other, answers) = bot_trail::of_request(&mut conn, &id, bot).await?;
+    assert!(other == journey && untitled(&answers), "{other:?}");
+    sqlx::query("UPDATE bot_answers SET version = NULL, verified = false").execute(&admin).await?;
+    let (none, answers) = bot_trail::of_request(&mut conn, &id, None).await?;
+    assert!(none.is_none() && untitled(&answers));
+    sqlx::query("DELETE FROM bot_answers").execute(&admin).await?;
+    let (alone, answers) = bot_trail::of_request(&mut conn, &id, bot).await?;
+    assert!(alone == journey && answers.is_empty(), "{alone:?}");
+    Ok(())
+}
+
 /// Bot arrêté, version remplacée depuis plus d'un jour, caviardée ou inconnue pendant la visite : les réponses arrivent quand
 /// même, comme texte non vérifié.
 #[tokio::test]

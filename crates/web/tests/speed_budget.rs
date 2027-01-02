@@ -215,6 +215,29 @@ async fn ac_p2_t20_sql_queries_do_not_grow_with_the_data() -> R<()> {
     Ok(())
 }
 
+/// P2-T56e : le parcours du bot et les réponses qu'il a reçues se lisent dans la même version, lue une seule fois : sans
+/// réponse, la page coûte autant de requêtes.
+#[tokio::test]
+async fn ac_p2_t56_bot_version_read_once_per_request_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let cookie = volume(&pool, 300).await?;
+    testkit::bot::raw_asking(&pool).await?;
+    sqlx::raw_sql(
+        "UPDATE conversations SET channel = 'widget', bot_version = 1, bot_from = '1.4.0.b', bot_path = '{r,r}' WHERE number = 2;
+         INSERT INTO bot_answers (conversation_id, rank, version, question, verified, value)
+         SELECT id, 1, 1, 2, true, 'Amina' FROM conversations WHERE number = 2",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app(&pool)?;
+    read(&app, "/c/WS-2", &cookie).await?;
+    let (answered, _) = read(&app, "/c/WS-2", &cookie).await?;
+    sqlx::query("DELETE FROM bot_answers").execute(&pool).await?;
+    let (silent, _) = read(&app, "/c/WS-2", &cookie).await?;
+    assert_eq!(answered, silent);
+    Ok(())
+}
+
 /// Le jeu de volume a la forme annoncée : sinon le budget mesurerait autre chose que ce qu'il dit.
 #[tokio::test]
 async fn ac_p2_t20_volume_set_has_the_announced_shape() -> R<()> {

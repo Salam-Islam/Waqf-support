@@ -108,7 +108,8 @@ test("ac_p5_t6_review_then_publish_e2e", async ({ page, context }, info) => {
   await page.locator('a[href="/bot?flow=1#ouvrir-3"]').first().click();
   await expect(page.locator("#fiche-3")).toBeFocused();
 
-  // Sans l'arabe, une langue de moins : l'accord d'une deuxième personne est demandé.
+  // L'organisation a choisi l'accord d'une deuxième personne (P5-T17c : jamais demandé au départ). Sans l'arabe, une langue de moins.
+  sql("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'risky';");
   await page.goto("/bot/review");
   await page.getByText("Changer les langues").click();
   await page.getByLabel("Arabe", { exact: true }).uncheck();
@@ -281,9 +282,12 @@ test("ac_p5_t17_protections_e2e", async ({ page, context }, info) => {
   await wait.focus();
   await page.keyboard.press("Space");
   await expect(wait).toBeChecked();
+  const second = page.getByLabel("Accord d’une deuxième personne");
+  await expect(second).toHaveValue("never");
+  await second.selectOption("risky");
   await page.locator('form[action="/admin/settings/bot"] button').focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "pas de changement"]);
+  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "tout de suite"]);
   await page.locator("#reauth button").click();
   await save.click();
   await expect(page.getByRole("status").filter({ hasText: "Réglages enregistrés." })).toBeVisible();
@@ -358,7 +362,7 @@ test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
   await page.keyboard.press("Space");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Appliquer le profil « Petite équipe »" })).toBeVisible();
-  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "tout de suite"]);
+  await expect(page.locator(".tags tbody tr td:last-child")).toHaveText(["tout de suite", "pas de changement"]);
   await everywhere(page, context, info, "profils-confirmer");
   expect(sql(kept)).toBe(before);
   await page.locator("#reauth button").focus();
@@ -368,7 +372,7 @@ test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
   await expect(page.getByRole("status").filter({ hasText: "Profil appliqué." })).toBeVisible();
   await expect(page.locator("#profil-actuel")).toContainText("Petite équipe");
   await expect(page.getByRole("radio", { name: "Petite équipe" })).toBeChecked();
-  expect(sql(kept)).toBe("f|risky_agents|");
+  expect(sql(kept)).toBe("f|never|");
   await everywhere(page, context, info, "profils-applique");
   sql("UPDATE service_settings SET routing_on = true, bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL, bot_next_lockout_hours = NULL, bot_next_second_person = NULL, bot_next_at = NULL;");
   expect(problems).toEqual([]);

@@ -26,7 +26,7 @@ const NOW: i64 = 1_796_000_000_000_000;
 const TOKEN: [u8; 32] = [9; 32];
 
 fn app(pool: &PgPool) -> R<Router> {
-    app_with(pool, SecondPersonPolicy::default())
+    app_with(pool, SecondPersonPolicy::Risky)
 }
 
 fn app_with(pool: &PgPool, second: SecondPersonPolicy) -> R<Router> {
@@ -1216,7 +1216,7 @@ async fn ac_p5_t6_rewritten_version_refused_with_a_reason() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let team = two_versions(&pool).await?;
     // Ces versions n'ont pas de ligne d'audit : avec le lecteur du journal, elles passent pour réécrites.
-    let audited = app_read(&pool, SecondPersonPolicy::default(), Some(pool.clone()))?;
+    let audited = app_read(&pool, SecondPersonPolicy::Risky, Some(pool.clone()))?;
     let (body, content) = back(&get(&audited, "/bot/history/2/back", &team.admin).await?.1, 1, "Retour.")?;
     sign(&pool, &team.admin, ReauthPurpose::BotRollback(content)).await?;
     assert_eq!(post(&audited, BACK, &team.admin, &body, true).await?, refused("unreadable"));

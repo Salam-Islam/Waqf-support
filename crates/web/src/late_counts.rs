@@ -8,15 +8,19 @@
 use std::future::Future;
 use std::sync::{Mutex, PoisonError};
 
+use domain::limits;
 use store::conversation::RepoError;
-use store::inbox::{self, LateCounts};
+use store::inbox::{self, LateCounts, SlaClock};
 
 use crate::AppState;
+
+/// Les compteurs, avec l'instant et les objectifs de leur calcul : une liste lue avec les mêmes montre ce qu'ils comptent.
+pub(crate) type Counted = (LateCounts, SlaClock);
 
 /// Ce qu'un calcul a rendu à ceux qui l'attendaient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
-    Counted(LateCounts),
+    Counted(Counted),
     /// Aucune connexion libre à temps : ceux qui attendaient le disent aussi (503), sans refaire la queue un par un.
     Crowded,
     Failed,
@@ -42,12 +46,14 @@ impl Shared {
         change(&mut self.runs.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Le résultat d'un calcul commencé après cet appel : celui d'un autre s'il y en a un, sinon `count`.
-    async fn read(&self, count: impl Future<Output = Result<LateCounts, RepoError>>) -> Result<LateCounts, RepoError> {
+    /// Le résultat d'un calcul commencé après cet appel : celui d'un autre s'il y en a un, sinon `count`. Au-delà de
+    /// `LATE_COUNTS_WAIT` à attendre son tour, la même erreur que faute de connexion : un calcul bloqué ne retient pas les autres.
+    async fn read(&self, count: impl Future<Output = Result<Counted, RepoError>>) -> Result<Counted, RepoError> {
         let mine = self.runs(|runs| runs.started).saturating_add(1);
-        let _turn = self.turn.lock().await;
+        let turn = tokio::time::timeout(limits::LATE_COUNTS_WAIT, self.turn.lock()).await;
+        let _turn = turn.map_err(|_| sqlx::Error::PoolTimedOut)?;
         match self.runs(|runs| runs.done.filter(|(run, _)| *run >= mine)) {
-            Some((_, Outcome::Counted(counts))) => return Ok(counts),
+            Some((_, Outcome::Counted(counted))) => return Ok(counted),
             Some((_, Outcome::Crowded)) => return Err(sqlx::Error::PoolTimedOut.into()),
             Some((_, Outcome::Failed)) => return Err(RepoError::Database { sqlstate: None }),
             None => {}
@@ -59,7 +65,7 @@ impl Shared {
         });
         let counted = count.await;
         let outcome = match &counted {
-            Ok(counts) => Outcome::Counted(*counts),
+            Ok(counted) => Outcome::Counted(*counted),
             Err(_) if store::tally::crowded() => Outcome::Crowded,
             Err(_) => Outcome::Failed,
         };
@@ -69,12 +75,12 @@ impl Shared {
 }
 
 /// Les compteurs du moment, avec les objectifs et le seuil en vigueur. Ne pas appeler en tenant une connexion.
-pub(crate) async fn read(state: &AppState) -> Result<LateCounts, RepoError> {
+pub(crate) async fn read(state: &AppState) -> Result<Counted, RepoError> {
     let count = async {
         let mut conn = state.pool.acquire().await?;
         let set = state.service.get();
-        let sla = inbox::SlaClock { policy: set.sla, soon: set.reminders.soon(), now: state.clock.now() };
-        inbox::late_counts(&mut conn, sla).await
+        let sla = SlaClock { policy: set.sla, soon: set.reminders.soon(), now: state.clock.now() };
+        Ok((inbox::late_counts(&mut conn, sla).await?, sla))
     };
     state.late.read(count).await
 }
@@ -83,15 +89,18 @@ pub(crate) async fn read(state: &AppState) -> Result<LateCounts, RepoError> {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, Ordering};
+    use std::time::Duration;
 
+    use domain::Timestamp;
     use tokio::sync::Notify;
 
     use super::*;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
-    fn counted(late: i64) -> LateCounts {
-        LateCounts { late, soon: 0 }
+    fn counted(late: i64) -> Counted {
+        let policy = domain::sla::SlaPolicy::default();
+        (LateCounts { late, soon: 0 }, SlaClock { policy, soon: Duration::ZERO, now: Timestamp::EPOCH })
     }
 
     /// Dix écrans arrivent pendant un calcul : ils partagent le suivant, commencé après eux ; un onzième, seul, calcule.
@@ -180,5 +189,24 @@ mod tests {
         };
         let (a, b, c) = tokio::join!(ask(), ask(), ask());
         assert_eq!([a, b, c], [(true, true); 3]);
+    }
+
+    /// P2-T56e : un calcul bloqué ne retient pas les autres écrans. Ils répondent 503 au bout de `LATE_COUNTS_WAIT`, pas avant.
+    #[tokio::test(start_paused = true)]
+    async fn ac_p2_t56_a_stuck_count_does_not_hold_the_others() {
+        let shared = Shared::default();
+        let stuck = shared.read(std::future::pending());
+        let waiting = store::tally::carried(async {
+            tokio::task::yield_now().await;
+            let start = tokio::time::Instant::now();
+            (shared.read(async { Ok(counted(1)) }).await.is_err(), store::tally::crowded(), start.elapsed())
+        });
+        let (refused, crowded, waited) = tokio::select! {
+            biased;
+            _ = stuck => (false, false, Duration::ZERO),
+            seen = waiting => seen,
+        };
+        assert!(refused && crowded, "refusé comme faute de connexion");
+        assert!((limits::LATE_COUNTS_WAIT..limits::LATE_COUNTS_WAIT * 2).contains(&waited), "{waited:?}");
     }
 }

@@ -25,6 +25,10 @@ fn app(pool: &PgPool) -> R<Router> {
 }
 
 fn app_with(pool: &PgPool, sla: domain::sla::SlaPolicy) -> R<Router> {
+    app_at(pool, sla, Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?)))
+}
+
+fn app_at(pool: &PgPool, sla: domain::sla::SlaPolicy, clock: Arc<dyn domain::ports::Clock + Send + Sync>) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -36,7 +40,6 @@ fn app_with(pool: &PgPool, sla: domain::sla::SlaPolicy) -> R<Router> {
         reply_cancel: domain::reply::CancelWindow::default(),
         sla,
     };
-    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
 }
 
@@ -367,6 +370,35 @@ async fn ac_p2_t4_sla_views_list_count_and_mark() -> R<()> {
     assert_eq!(open.matches("class=\"mark mark-late\"").count(), 1, "une seule ligne en retard");
     assert_eq!(open.matches("class=\"mark mark-soon\"").count(), 1, "une seule ligne bientôt en retard");
     assert!(open.contains("</svg>En retard</span>") && open.contains("</svg>Bientôt en retard</span>"), "{open}");
+    Ok(())
+}
+
+/// Une horloge qui avance d'une heure à chaque lecture.
+struct Hurried(std::sync::atomic::AtomicI64);
+
+impl domain::ports::Clock for Hurried {
+    fn now(&self) -> Timestamp {
+        let at = self.0.fetch_add(3_600_000_000, std::sync::atomic::Ordering::SeqCst);
+        Timestamp::from_unix_micros(at).unwrap_or(Timestamp::EPOCH)
+    }
+}
+
+/// P2-T56e : le compteur « En retard » et sa liste sont lus au même instant. Une échéance tombe ici à chaque heure : lus l'un
+/// après l'autre, le compteur annoncerait une demande que la liste ne montre pas.
+#[tokio::test]
+async fn ac_p2_t56_late_list_shows_what_is_counted() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let clock = Arc::new(Hurried(std::sync::atomic::AtomicI64::new(NOW)));
+    let app = app_at(&pool, domain::sla::SlaPolicy::default(), clock)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    for age in 4..24 {
+        opened_hours_ago(&pool, &format!("sujet-{age}-heures"), age).await?;
+    }
+    let (status, late) = get(&app, "/inbox?view=late", &cookie).await?;
+    assert_eq!(status, StatusCode::OK);
+    let listed = late.matches("-heures<").count();
+    assert!((1..20).contains(&listed), "{listed}");
+    assert_eq!(shown_count(&late, "late")?, Some(listed.to_string()));
     Ok(())
 }
 
