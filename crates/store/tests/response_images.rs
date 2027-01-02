@@ -218,7 +218,9 @@ async fn ac_p1_t21_response_image_kept_by_the_purge() -> R {
     let id = response(&pool, editor, ResponseScope::Agents).await?;
     let (kept, left) = (ready(&pool, 1, AISHA, b"un").await?, ready(&pool, 2, AISHA, b"deux").await?);
     let mut conn = pool.acquire().await?;
-    response_images::attach(&mut conn, editor, id, kept, "un.png").await?;
+    response_images::attach(&mut conn, editor, id, kept, "Version 2.5").await?;
+    let name = response_images::list(&mut conn, id).await?.into_iter().next().map(|i| i.name);
+    assert_eq!(name.as_deref(), Some("Version 2.5.png"), "un point n'est pas toujours une extension");
     let later = now()?.checked_add(limits::ARTICLE_IMAGE_UNUSED_AFTER)?;
     assert_eq!(article_images::purge_unused(&pool, later).await?, 1);
     assert_eq!(response_images::sent(&mut conn, editor, left).await?, None);
