@@ -70,7 +70,7 @@ struct ReplyFilesFragment<'a> {
 
 /// Panne du stockage ou de la base pendant un ajout ou un retrait.
 #[derive(Debug, thiserror::Error)]
-enum FileError {
+pub(crate) enum FileError {
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
@@ -78,7 +78,7 @@ enum FileError {
 }
 
 /// Agent autorisé à répondre, et la demande : sinon le statut du refus.
-async fn allowed(
+pub(crate) async fn allowed(
     state: &AppState,
     principal: &Principal,
     number: &str,
@@ -136,7 +136,7 @@ async fn listed(
     }
 }
 
-async fn put(blobs: Blobs, content: Vec<u8>, sha: RawSha256) -> Result<(), FileError> {
+pub(crate) async fn put(blobs: Blobs, content: Vec<u8>, sha: RawSha256) -> Result<(), FileError> {
     let stored =
         tokio::task::spawn_blocking(move || blobs.put(&content)).await.unwrap_or(Err(BlobError::Unavailable))?;
     if stored != sha {
@@ -200,7 +200,7 @@ pub(crate) async fn upload(
     match reply_files::add(&state.pool, &cap, id, file, state.clock.now(), async || put(blobs, content, sha).await)
         .await
     {
-        Ok(Added::Added { .. }) => no_store(StatusCode::NO_CONTENT.into_response()),
+        Ok(Added::Added { .. } | Added::Already) => no_store(StatusCode::NO_CONTENT.into_response()),
         Ok(Added::TooMany | Added::TooLarge) => StatusCode::CONFLICT.into_response(),
         Err(FileError::Store(RepoError::NotFound)) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => {

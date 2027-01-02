@@ -185,7 +185,7 @@ pub(crate) async fn link(
 }
 
 /// Efface au plus `ARTICLE_IMAGE_PURGE_BATCH_MAX` images que rien ne cite (version ou copie de travail d'un
-/// article ; version du bot, ses changements en attente ou un geste encore annulable), `ARTICLE_IMAGE_UNUSED_AFTER` après leur envoi ; rend leur nombre. Une image publiée au même moment fait échouer le
+/// article ; réponse type ; version du bot, ses changements en attente ou un geste encore annulable), `ARTICLE_IMAGE_UNUSED_AFTER` après leur envoi ; rend leur nombre. Une image publiée au même moment fait échouer le
 /// passage (clé étrangère) : rien n'est effacé, le suivant ne la voit plus. Un brouillon enregistré au même moment peut
 /// perdre son image : la publication le verra.
 pub async fn purge_unused(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
@@ -200,6 +200,7 @@ pub async fn purge_unused(pool: &PgPool, now: Timestamp) -> Result<u64, RepoErro
            WHERE created_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
              AND NOT EXISTS (SELECT 1 FROM article_version_images v WHERE v.image_id = i.id)
              AND NOT EXISTS (SELECT 1 FROM bot_version_images v WHERE v.image_id = i.id)
+             AND NOT EXISTS (SELECT 1 FROM response_images r WHERE r.image_id = i.id)
              AND NOT EXISTS (SELECT 1 FROM bot WHERE bot.id = i.id::text)
              AND NOT EXISTS (SELECT 1 FROM articles a WHERE strpos(a.body_md, '/media/' || i.id::text) > 0)
            ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)"#,

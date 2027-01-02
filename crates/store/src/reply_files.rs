@@ -31,6 +31,8 @@ pub enum Added {
     TooMany,
     /// Le total dépasserait `REPLY_FILES_TOTAL_MAX_BYTES`.
     TooLarge,
+    /// Ce contenu est déjà joint (`add_once` seulement).
+    Already,
 }
 
 /// Issue d'un retrait.
@@ -101,6 +103,45 @@ where
     F: AsyncFnOnce() -> Result<(), E>,
     E: From<RepoError>,
 {
+    add_with(pool, cap, conversation, file, now, Twice::Allowed, put).await
+}
+
+/// Comme `add`, mais `Already` si l'agent a déjà joint ce contenu (capture d'une réponse type insérée deux fois, P1-T21f6).
+pub async fn add_once<F, E>(
+    pool: &PgPool,
+    cap: &CanReply,
+    conversation: ConversationId,
+    file: NewFile<'_>,
+    now: Timestamp,
+    put: F,
+) -> Result<Added, E>
+where
+    F: AsyncFnOnce() -> Result<(), E>,
+    E: From<RepoError>,
+{
+    add_with(pool, cap, conversation, file, now, Twice::Skipped, put).await
+}
+
+/// Ce qu'un ajout fait d'un contenu déjà joint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Twice {
+    Allowed,
+    Skipped,
+}
+
+async fn add_with<F, E>(
+    pool: &PgPool,
+    cap: &CanReply,
+    conversation: ConversationId,
+    file: NewFile<'_>,
+    now: Timestamp,
+    twice: Twice,
+    put: F,
+) -> Result<Added, E>
+where
+    F: AsyncFnOnce() -> Result<(), E>,
+    E: From<RepoError>,
+{
     let size = i64::try_from(file.size).map_err(|_| RepoError::Corrupt)?;
     let announced = announce(pool, file.sha, now).await?;
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
@@ -115,6 +156,9 @@ where
         return Err(RepoError::NotFound.into());
     }
     lock_batch(&mut tx, cap.agent(), conversation).await?;
+    if twice == Twice::Skipped && holds(&mut tx, cap, conversation, file.sha).await? {
+        return Ok(Added::Already);
+    }
     let (count, total): (i64, i64) = sqlx::query_as(
         "SELECT count(*), coalesce(sum(size_bytes), 0)::bigint FROM reply_files
           WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND message_id IS NULL",
@@ -152,6 +196,24 @@ where
     kept(&mut tx, &announced).await?;
     tx.commit().await.map_err(RepoError::from)?;
     Ok(Added::Added { id })
+}
+
+/// Ce contenu est-il déjà joint par l'agent à sa réponse sur cette demande ?
+async fn holds(
+    conn: &mut PgConnection,
+    cap: &CanReply,
+    conversation: ConversationId,
+    sha: RawSha256,
+) -> Result<bool, RepoError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM reply_files WHERE conversation_id = $1::uuid AND agent_id = $2::uuid
+                          AND message_id IS NULL AND blob_sha256 = $3)",
+    )
+    .bind(conversation.to_string())
+    .bind(cap.agent().to_string())
+    .bind(&sha.as_bytes()[..])
+    .fetch_one(conn)
+    .await?)
 }
 
 /// Les fichiers que l'agent a joints à sa réponse sur cette demande, dans l'ordre d'ajout : au plus

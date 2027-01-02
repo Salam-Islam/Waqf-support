@@ -868,6 +868,7 @@ erDiagram
   agents ||--o{ responses : "responsable"
   responses ||--o{ response_revisions : "révisions"
   response_revisions |o--o{ response_revisions : "traduit"
+  responses ||--o{ response_images : "captures"
   agents ||--o{ response_revisions : "auteur"
   agents ||--o{ drafts : "écrit"
   routing_rules ||--o{ routing_shares : "parts"
@@ -906,6 +907,11 @@ erDiagram
     text_array body_sources
     text_array email_sources
     text title
+  }
+  response_images {
+    uuid response_id PK
+    uuid image_id PK
+    text filename
   }
   team_settings {
     boolean singleton PK

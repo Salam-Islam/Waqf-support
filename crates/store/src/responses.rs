@@ -34,7 +34,7 @@ pub enum Editor<'a> {
 }
 
 impl Editor<'_> {
-    fn agent(self) -> AgentId {
+    pub(crate) fn agent(self) -> AgentId {
         match self {
             Self::Kb(cap) => cap.agent(),
             Self::Agent(cap) => cap.agent(),
@@ -287,7 +287,7 @@ fn entry(editor: Editor<'_>, action: &'static str, id: ResponseId) -> Result<Aud
 }
 
 /// Entrée d'audit avec ce qui a changé (identifiants, codes, nombres : jamais de texte libre).
-fn entry_with(
+pub(crate) fn entry_with(
     editor: Editor<'_>,
     action: &'static str,
     id: ResponseId,
@@ -903,7 +903,11 @@ pub struct Revise {
 }
 
 /// Ligne d'une réponse verrouillée pour une écriture, après contrôle du droit ; renvoie son état.
-async fn lock(tx: &mut PgConnection, editor: Editor<'_>, id: ResponseId) -> Result<ResponseState, ResponsesError> {
+pub(crate) async fn lock(
+    tx: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+) -> Result<ResponseState, ResponsesError> {
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
     let row: Option<(String, bool, String, String)> = sqlx::query_as(
         "SELECT scope, official, owner_id::text, CASE WHEN archived_at IS NULL THEN 'active' WHEN to_review THEN 'to_review' ELSE 'archived' END FROM responses WHERE id = $1::uuid FOR UPDATE",
