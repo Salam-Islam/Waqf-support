@@ -268,7 +268,7 @@ test("ac_p5_t12_followed_without_the_live_stream_e2e", async ({ browser }) => {
 
 test("ac_p5_t12_hidden_tab_says_nothing_and_still_page_does_not_wake_others_e2e", async ({ browser }) => {
   // Un battement réel (10 s). Une page qui n'a pas bougé le dit au serveur, sinon deux fenêtres se répondraient sans fin ;
-  // un onglet caché ne dit plus où est sa personne.
+  // un onglet ouvert caché ne dit pas où est sa personne.
   test.setTimeout(60_000);
   const { page } = await open(browser, 0, { to: "/bot?version=example" });
   const sent: string[] = [];
@@ -285,8 +285,10 @@ test("ac_p5_t12_hidden_tab_says_nothing_and_still_page_does_not_wake_others_e2e"
       document.dispatchEvent(new Event("visibilitychange"));
     });
   });
+  // L'ancienne page s'en va d'abord : un de ses battements ne doit pas compter.
+  await page.goto("about:blank");
   sent.length = 0;
-  await page.reload();
+  await page.goto("/bot");
   await page.waitForTimeout(1500);
   expect(sent).toEqual([]);
   await page.evaluate(() => dispatchEvent(new Event("waqf-test:montre")));

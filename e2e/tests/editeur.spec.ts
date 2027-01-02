@@ -102,7 +102,7 @@ test("ac_p5_t11_zoom_move_and_map_e2e", async ({ page }, info) => {
     const [r, w] = [drawing.getBoundingClientRect(), Number(drawing.dataset.width)];
     return [(x! - r.x) * w / r.width, (y! - r.y) * w / r.width];
   }, [x, y]);
-  // La molette seule fait défiler : elle ne zoome qu'avec Ctrl.
+  // La molette seule ne zoome pas : il faut Ctrl.
   const untouched = await zoom(page);
   await page.mouse.wheel(0, -40);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
