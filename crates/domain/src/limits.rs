@@ -963,6 +963,8 @@ const _: () = assert!(AI_REQUEST_MAX_CHARS <= (AI_CONTEXT_TOKENS - AI_OUTPUT_TOK
 /// rend au plus un jeton par octet : c'est un vrai majorant, même pour un texte hostile (2 000 jetons).
 pub const AI_QUESTION_MAX_BYTES: usize = 2_000;
 const _: () = assert!(AI_QUESTION_MAX_BYTES <= AI_REDACT_MAX_CHARS);
+/// Objet d'un email lu par l'IA avant le message (P6-T10f) ; plus long, une personne répond.
+pub const AI_SUBJECT_MAX_CHARS: usize = 200;
 /// IA : fin de texte jetée quand la question dépasse `AI_REDACT_MAX_CHARS`, en caractères : une donnée coupée là n'est
 /// plus reconnue par le masquage. La plus longue est un IBAN : 34 signes et, entre deux, trois signes et une fin de ligne
 /// (`AI_REDACT_REACH` par signe, 170). Une adresse anglaise coupée avant « Street » ou une ville avant son code postal

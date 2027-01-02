@@ -296,6 +296,34 @@ const DONE: [&str; 11] = [
 const LATER: [&str; 4] = ["sera", "seront", "will be", "va etre"];
 const LATER_DEEDS: [&str; 7] = ["rembours", "trait", "transmi", "corrig", "refund", "forward", "process"];
 const YOURS: &str = "votre vos your";
+/// « Votre mosquée est corrigée » : l'état dit l'action faite, à quatre mots de « votre » au plus. Participes exacts : « correcte » et
+/// « annulable » ne disent rien de fait ; « réglé » et « traité » sont des faits, le plus souvent (« vos données sont traitées en Europe »).
+const NOW: &str = "est sont is are";
+const NOW_BETWEEN: &str = "bien deja enfin desormais maintenant now already finally";
+const NOW_DONE: &str = "corrige corrigee corriges corrigees resolu resolue resolus resolues supprime supprimee supprimes supprimees \
+     annule annulee annules annulees rembourse remboursee rembourses remboursees transmis transmise transmises \
+     corrected resolved fixed deleted cancelled canceled refunded forwarded";
+/// Ce qui suit alors dit une règle générale : « vos données sont supprimées au bout d'un an », « … corrigés par son responsable ».
+const GENERALLY: [&str; 16] = [
+    " au bout ",
+    " au dela ",
+    " par son ",
+    " par sa ",
+    " par le ",
+    " sous ",
+    " apres ",
+    " quand ",
+    " lorsque ",
+    " si ",
+    " automatiquement ",
+    " after ",
+    " within ",
+    " when ",
+    " if ",
+    " automatically ",
+];
+/// Devant, ce n'est pas une annonce : « dès que votre mosquée est corrigée », « est-ce que votre… », « vos données ne sont… ».
+const NOW_UNLESS: [&str; 5] = [" des que ", " une fois que ", " est ce que ", " ne ", " n "];
 /// Avant l'action, dans le même membre de phrase : ce n'est plus une annonce (« vérifiez que… », « si votre compte a été… »).
 const UNLESS: &str = "si quand lorsque apres verifiez verifie assurez assure if when once after unless whether check sure ensure \
      اذا عندما بعد لو هل تاكد تاكدي تاكدوا";
@@ -303,17 +331,43 @@ const UNLESS: &str = "si quand lorsque apres verifiez verifie assurez assure if 
 const ARABIC_DEEDS: &str = "سنتواصل ساتواصل تواصلنا سنرسل سارسل ارسلنا سنقوم ساقوم قمنا سنحول ساحول سنبلغ سابلغ ابلغنا \
      سنحذف ساحذف حذفنا سنلغي سالغي الغينا سنصلح ساصلح اصلحنا سنتحقق ساتحقق تحققنا سنوقف ساوقف اوقفنا سنعالج عالجنا";
 /// Après « تم », « تمت » (« il a été fait ») ou « سيتم » (« il sera fait »).
-const ARABIC_DONE: &str = "حذف الغاء ارسال ايقاف تحويل ابلاغ اصلاح تعديل تفعيل تعطيل اضافه حل معالجه استرداد التواصل";
+const ARABIC_DONE: &str =
+    "حذف الغاء ارسال ايقاف تحويل ابلاغ اصلاح تعديل تفعيل تعطيل اضافه حل معالجه استرداد التواصل تصحيح";
+/// L'état d'une chose de la personne (« مشكلتك محلولة », « حسابك محذوف »).
+const ARABIC_STATES: &str = "محلول محلوله ملغي ملغاه محذوف محذوفه مصحح مصححه مسترد مسترده";
 
 /// V12 : le texte annonce une action de l'équipe, faite ou à venir (ADR 0029). Rien n'a été fait quand un brouillon s'écrit,
 /// et une fiche écrite pour après l'action se recopie facilement. Membre de phrase par membre de phrase.
 #[must_use]
 pub fn promises(text: &str) -> bool {
-    text.split(['.', '!', '?', '\n', ';', ':', ',', '؟', '؛', '،']).any(|sentence| {
+    text.split_inclusive(['.', '!', '?', '\n', ';', ':', ',', '؟', '؛', '،']).any(|sentence| {
         let words = words(sentence);
         let list: Vec<&str> = words.split_whitespace().collect();
-        (0..list.len()).any(|at| promise_at(&list, at))
+        let asked = sentence.ends_with(['?', '؟']);
+        (0..list.len()).any(|at| promise_at(&list, at) || !asked && done_state_at(&list, at))
     })
+}
+
+/// « Votre don est annulé » : un état de ce qui est à la personne, que seule l'équipe a pu faire.
+fn done_state_at(list: &[&str], at: usize) -> bool {
+    let word = list.get(at).copied().unwrap_or_default();
+    let mut rest = list.iter().skip(at + 1);
+    if word.ends_with('ك') || word.ends_with("كم") {
+        let state = rest.find(|word| !listed("الان", word));
+        return !list.iter().take(at).any(|word| listed(UNLESS, word))
+            && state.is_some_and(|word| listed(ARABIC_STATES, word));
+    }
+    if !listed(YOURS, word) {
+        return false;
+    }
+    let Some(verb) = rest.by_ref().take(4).position(|word| listed(NOW, word)) else { return false };
+    let before = format!(" {} ", list.iter().take(at + 1 + verb).copied().collect::<Vec<_>>().join(" "));
+    let state = rest.find(|word| !listed(NOW_BETWEEN, word));
+    let after = format!(" {} ", rest.copied().collect::<Vec<_>>().join(" "));
+    state.is_some_and(|word| listed(NOW_DONE, word))
+        && !before.split_whitespace().any(|word| listed(UNLESS, word))
+        && !NOW_UNLESS.iter().any(|said| before.contains(said))
+        && !GENERALLY.iter().any(|said| after.starts_with(said))
 }
 
 fn promise_at(list: &[&str], at: usize) -> bool {

@@ -102,6 +102,7 @@ Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture ; ce 
 | 2026-12-17 | Disposition des blocs stockée à part, hors empreinte signée et hors audit ; canevas sans bibliothèque (TypeScript strict sans dépendance d'exécution) | Les positions ne changent rien pour le public et bougent souvent ; pile figée | architecte | ADR 0019 |
 | 2026-12-17 | Bac à sable de l'IA pour l'administrateur : essayer une question fictive et voir sources, brouillon, vérifications et décision de passer la main, sans conversation ni envoi | Régler l'IA et vérifier ses limites sans toucher aux vraies demandes | propriétaire | P6-T7, F-AI-SANDBOX |
 | 2026-12-17 | Raison de passage de main prise dans une liste fermée ; le rapport des demandes non couvertes ne compte pas comme manque une demande d'humain, un sujet réservé, l'IA coupée ou le budget atteint | Priorité du propriétaire : voir ce que le bot ne couvre pas, sans fausses alertes ; le score de « confiance » d'answel (heuristique fixe) n'est pas repris | propriétaire (priorité), Claude (règle) | P6-T8, F-AI-GAPS |
+| 2027-01-01 | L'objet de l'email qui ouvre une demande est lu par les gardes, le second avis et le modèle, masqué comme le message ; le message est d'abord jugé seul (P6-T10f) | Beaucoup d'emails ne disent leur question que dans l'objet : l'IA proposait une réponse sans l'avoir lue, et une question religieuse y passait sans être vue | Claude, délégation du propriétaire | AI §4, `ac_p6_t10_task_reads_the_subject_of_an_email` |
 
 ## Données et vie privée
 

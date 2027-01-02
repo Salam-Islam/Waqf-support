@@ -2,7 +2,7 @@
 
 use ai::guard::promises;
 
-const PROMISES: [&str; 54] = [
+const PROMISES: [&str; 69] = [
     "Je contacte l'équipe technique.",
     "J'ai bien transmis votre demande.",
     "Nous avons supprimé votre inscription.",
@@ -57,10 +57,25 @@ const PROMISES: [&str; 54] = [
     "سوف نتواصل معك",
     "ستتم معالجة طلبك",
     "سوف أتحقق من ذلك",
+    "Votre mosquée est corrigée.",
+    "Votre demande est bien résolue.",
+    "Vos deux comptes sont supprimés.",
+    "Votre don mensuel est enfin annulé.",
+    "Your mosque is corrected.",
+    "Your issue is now resolved.",
+    "Your donations are cancelled.",
+    "تم تصحيح المواقيت",
+    "مشكلتك محلولة",
+    "تبرعكم الآن ملغى",
+    "وحسابك محذوف",
+    "Je vous confirme que votre don est annulé.",
+    "Votre demande est transmise au support.",
+    "Votre mosquée est corrigée par notre équipe.",
+    "Your request is forwarded to the team.",
 ];
 
 /// Ce qu'une bonne réponse écrit : la personne agit, ou un fait général.
-const FINE: [&str; 45] = [
+const FINE: [&str; 73] = [
     "Débranchez l'écran, attendez une minute, puis rebranchez-le.",
     "Vous pouvez nous contacter par email.",
     "Pour nous signaler une erreur, ouvrez la page.",
@@ -106,6 +121,34 @@ const FINE: [&str; 45] = [
     "المساجد من حولنا",
     "سوف تظهر الشاشة",
     "When we have updated the page, reload it.",
+    "Votre mosquée est affichée.",
+    "Votre don n'est pas annulé.",
+    "Votre problème est-il résolu ?",
+    "Votre compte est lié à votre téléphone.",
+    "Vos données sont traitées en Europe.",
+    "Your phone is connected.",
+    "Your donation is not cancelled.",
+    "Si votre mosquée est corrigée, rouvrez la page.",
+    "هل مشكلتك محلولة؟",
+    "شاشتك سوداء",
+    "المشكلة محلولة",
+    "Votre adresse est correcte.",
+    "Votre câble est correctement branché.",
+    "Your settings are correct.",
+    "Votre don est annulable à tout moment.",
+    "Vos données ne sont transmises à personne.",
+    "Est-ce que votre problème est résolu ?",
+    "Votre problème est résolu ?",
+    "Is this what you meant: your issue is resolved?",
+    "Vos données sont supprimées au bout d'un an.",
+    "Les horaires de votre mosquée sont corrigés par son responsable.",
+    "Dès que votre mosquée est corrigée, rouvrez la page.",
+    "Une fois que votre mosquée est corrigée, rouvrez la page.",
+    "Your data is deleted after one year.",
+    "Votre écran et le boîtier fourni avec sont supprimés de la liste.",
+    "مشكلتك محلولة؟",
+    "Vos données sont supprimées quand vous fermez votre compte.",
+    "Your data is deleted when you close your account.",
 ];
 
 #[test]

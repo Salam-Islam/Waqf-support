@@ -92,6 +92,8 @@ pub async fn ask(
 pub struct Job {
     pub id: AiRunId,
     pub lang: Locale,
+    /// L'objet d'un email, si le message est celui qui a ouvert la demande : l'objet des suivants n'est pas gardé.
+    pub subject: Option<String>,
     /// Le message reçu, sans la citation des précédents.
     pub message: String,
     /// Noms affichés de la personne qui écrit et de celle de la demande.
@@ -117,14 +119,19 @@ pub struct Plan<'a> {
 
 /// Prend le plus ancien passage en attente.
 pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> Result<Option<Job>, RepoError> {
-    let row: Option<(String, String, String, String)> = sqlx::query_as(
+    let row: Option<(String, String, Option<String>, String, String)> = sqlx::query_as(
         "WITH taken AS (
            UPDATE ai_runs SET started_at = 'epoch'::timestamptz + $1 * interval '1 microsecond', model = $2, rules_version = $3,
                               calls = $4, input_used = $5, output_used = $6
            WHERE id = (SELECT id FROM ai_runs WHERE started_at IS NULL ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
            RETURNING id, lang, message_id)
-         SELECT r.id::text, r.lang, coalesce(m.body_new_text, m.body_text), m.id::text
-         FROM taken r JOIN messages m ON m.id = r.message_id",
+         SELECT r.id::text, r.lang,
+                CASE WHEN c.channel = 'email' AND NOT EXISTS (
+                            SELECT 1 FROM messages b WHERE b.conversation_id = c.id AND b.kind = 'inbound'
+                               AND (b.created_at, b.id) < (m.created_at, m.id))
+                     THEN nullif(btrim(c.subject), '') END,
+                coalesce(m.body_new_text, m.body_text), m.id::text
+         FROM taken r JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id",
     )
     .bind(now.as_unix_micros())
     .bind(plan.model)
@@ -134,11 +141,11 @@ pub async fn claim(conn: &mut PgConnection, plan: Plan<'_>, now: Timestamp) -> R
     .bind(i64::from(plan.worst.output_tokens))
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((id, lang, message, place)) = row else { return Ok(None) };
+    let Some((id, lang, subject, message, place)) = row else { return Ok(None) };
     let (names, addresses) = known(conn, &place).await?;
     let id = AiRunId::parse(&id).map_err(|_| RepoError::Corrupt)?;
     let lang = Locale::parse(&lang).map_err(|_| RepoError::Corrupt)?;
-    Ok(Some(Job { id, lang, message, names, addresses }))
+    Ok(Some(Job { id, lang, subject, message, names, addresses }))
 }
 
 /// Noms, puis adresses, de la personne qui écrit ce message et de celle de la demande : à masquer avant tout appel.
