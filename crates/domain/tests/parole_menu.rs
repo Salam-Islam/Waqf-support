@@ -11,7 +11,10 @@ use domain::parole_menu::menu;
 fn ac_p1_t25_model_menu_is_closed_and_never_sends() {
     let all = menu("je m'occupe de celle-là");
     assert_eq!(all.len(), 28);
-    assert!(all.contains(&(Order::Do(Gesture::AssignMe), "sur la demande affichée : me l'attribuer, je m'en occupe")));
+    assert!(all.contains(&(
+        Order::Do(Gesture::AssignMe),
+        "sur la demande affichée : me l'attribuer, je m'en occupe moi-même"
+    )));
     assert!(all.iter().any(|(order, _)| *order == Order::Open(Page::Bot)));
     // Ni envoi, ni texte libre : rien que des ordres sans paramètre.
     for (order, line) in &all {
