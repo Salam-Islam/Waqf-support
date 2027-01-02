@@ -174,6 +174,7 @@ fn ac_p2_t10_hold_limits() {
 fn ac_p2_t10_reconcile_limits() {
     assert_eq!(limits::RECONCILE_PERIOD, std::time::Duration::from_hours(24));
     assert_eq!(limits::RECONCILE_POLL_INTERVAL, std::time::Duration::from_hours(1));
+    assert_eq!(limits::DATABASE_RETRY_INTERVAL, std::time::Duration::from_mins(1));
     assert_eq!(limits::RECONCILE_MAX_UIDS, 2_000);
     assert_eq!(limits::RECONCILE_MAX_GAPS, 200);
     assert_eq!(limits::GAP_BOARD_DAYS, 14);

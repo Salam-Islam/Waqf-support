@@ -1,0 +1,8 @@
+[Unit]
+Description=Toutes les 5 minutes, dit à une autre machine que Waqf va bien
+
+[Timer]
+OnCalendar=*:0/5
+
+[Install]
+WantedBy=timers.target
