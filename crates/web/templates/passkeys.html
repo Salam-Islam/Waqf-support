@@ -68,6 +68,15 @@
 {%- endif %}
 <p class="hint">{{ tr.msg("notices-security") }}</p>
 </section>
+{%- if schedule.is_some() %}
+<section aria-labelledby="account-browser">
+<h2 id="account-browser">{{ tr.msg("browser-title") }}</h2>
+<p>{{ tr.msg("browser-help") }}</p>
+<p><button type="button" id="nouvelles" class="button-neutral" data-title="{{ tr.app_name() }}" data-trial='{{ tr.msg("browser-trial") }}' data-start='{{ tr.msg("browser-start") }}' data-stop='{{ tr.msg("browser-stop") }}' data-on='{{ tr.msg("browser-on") }}' data-kept='{{ tr.msg("browser-kept") }}' data-off='{{ tr.msg("browser-off") }}' data-refused='{{ tr.msg("browser-refused") }}' data-absent='{{ tr.msg("browser-absent") }}'>{{ tr.msg("browser-start") }}</button></p>
+<p id="nouvelles-status" role="status"></p>
+<p class="hint">{{ tr.msg("browser-quiet") }}</p>
+</section>
+{%- endif %}
 <section aria-labelledby="account-sessions">
 <h2 id="account-sessions">{{ tr.msg("account-sessions") }}</h2>
 <p>{{ tr.msg("account-sessions-help") }}</p>
