@@ -6,7 +6,8 @@
 #   sudo waqf backup     sauvegarder maintenant, et copier hors du serveur si c'est réglé
 #   sudo waqf offsite    régler la copie chiffrée hors du serveur : questions, essai, première copie (offsite-setup.sh)
 #   sudo waqf watch      être prévenu par une autre machine quand celle-ci va mal : questions, essai, fausse alerte (watch.sh)
-#   sudo waqf restore    remettre une sauvegarde ; « --from <dossier> » : la copie d'un autre serveur (restore.sh)
+#   sudo waqf restore    remettre une sauvegarde ; « --from <dossier> » : la copie d'un autre serveur (restore.sh) ;
+#                        « --exercise --from <dossier> » : pour s'exercer sur une machine jetable, sans relever ni envoyer d'email
 #   sudo waqf resume     rallumer l'envoi après une restauration, une fois les demandes relues
 #   sudo waqf domain     changer l'adresse web : « sudo waqf domain support.mon-association.org » (domain.sh)
 #   sudo waqf logs       les derniers messages de l'application
@@ -128,6 +129,7 @@ status() {
 	else
 		bad "moins de 2 Gio libres" "agrandir le disque : ni sauvegarde ni mise à jour ne passeraient"
 	fi
+	[[ ! -e $WAQF_STATE/exercise ]] || note "machine d'exercice : n'y mettre aucune boîte mail en service, l'effacer après usage"
 	[[ ! -s $WAQF_STATE/send-held ]] || bad "aucune réponse ne part depuis la restauration" "relire les demandes, puis sudo waqf resume"
 	local unit
 	for unit in waqf-egress.service waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer waqf-offsite.timer waqf-update.timer; do
@@ -301,6 +303,7 @@ backup() {
 # resume : une boîte coupée exprès avant la restauration n'est pas dans la liste, et le reste.
 resume() {
 	local address mode
+	[[ ! -e $WAQF_STATE/exercise ]] || die "machine d'exercice : rien ne doit partir d'ici"
 	[[ -s $WAQF_STATE/send-held ]] || die "aucune restauration n'a coupé l'envoi sur ce serveur"
 	echo "Les réponses écrites depuis la restauration ne partiront pas : elles sont à renvoyer. Les suivantes partiront vers de vraies personnes."
 	read -r -p "Écrivez « oui » pour rallumer l'envoi : " address || address=""

@@ -213,7 +213,7 @@ Ouvrez aussi la boîte une fois chez votre hébergeur, pour vérifier les noms d
 | `sudo waqf backup` | Sauvegarde tout de suite, et copie hors du serveur si c'est réglé. |
 | `sudo waqf offsite` | Règle la copie chiffrée chez un autre fournisseur, ou dans votre compte AWS : questions, essai, première copie. |
 | `sudo waqf watch` | Règle l'alerte : une autre machine vous prévient si celle-ci tombe ou va mal. Questions, essai, fausse alerte. |
-| `sudo waqf restore` | Remet une sauvegarde : elle est vérifiée d'abord, et la base en service est gardée tant que la restaurée n'a pas démarré. |
+| `sudo waqf restore` | Remet une sauvegarde : elle est vérifiée d'abord, et la base en service est gardée tant que la restaurée n'a pas démarré. Avec `--exercise` : pour s'entraîner sur une machine neuve, boîtes mail hors service. |
 | `sudo waqf resume` | Rallume l'envoi après une restauration, une fois les demandes relues. |
 | `sudo waqf domain <adresse>` | Change l'adresse web, par exemple d'un nom d'essai au vrai. Créez d'abord l'enregistrement DNS du nouveau nom. Les clés d'accès sont à refaire ; la commande dit ce qui cesse de marcher avant de demander « oui ». Connexion coupée pendant ce temps : relancer la même commande, elle finit et donne le lien. |
 | `sudo waqf logs` | Montre les derniers messages de l'application. |
