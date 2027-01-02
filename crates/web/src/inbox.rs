@@ -488,7 +488,7 @@ impl Nav {
     /// Navigation d'une page `here` hors des demandes. L'erreur est déjà journalisée.
     pub(crate) async fn load(state: &AppState, principal: &Principal, here: &'static str) -> Result<Self, StatusCode> {
         let read = async {
-            let late = crate::late_counts::read(state).await?;
+            let (late, _) = crate::late_counts::read(state).await?;
             let mut conn = state.pool.acquire().await?;
             let counts = inbox::counts(&mut conn, principal.agent(), late).await?;
             let agent = store::agents::name_and_availability(&mut conn, principal.agent()).await?;
@@ -608,10 +608,11 @@ pub(crate) async fn load_screen(
     current: Option<&str>,
 ) -> Result<Screen, StatusCode> {
     let prefix = &state.settings.conversation_prefix;
-    let now = state.clock.now();
     let loaded = async {
-        // Avant de prendre une connexion : attendre le compte d'un autre n'en retient aucune.
-        let late = crate::late_counts::read(state).await?;
+        // Avant de prendre une connexion : attendre le compte d'un autre n'en retient aucune. La liste se lit à l'instant de ce
+        // compte, avec les mêmes objectifs : une échéance qui tombe entre les deux serait comptée sans être montrée.
+        let (late, sla) = crate::late_counts::read(state).await?;
+        let now = sla.now;
         let mut conn = state.pool.acquire().await?;
         let tag_id = match &filters.tag {
             Some(slug) => store::tags::id_of(&mut conn, slug).await.map_err(|_| RepoError::Corrupt)?,
@@ -646,8 +647,6 @@ pub(crate) async fn load_screen(
             sort: filters.sort,
         };
         let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
-        let set = state.service.get();
-        let sla = inbox::SlaClock { policy: set.sla, soon: set.reminders.soon(), now };
         let page = inbox::list(&mut conn, view, principal.agent(), after, filter, sla).await?;
         let counts = inbox::counts(&mut conn, principal.agent(), late).await?;
         let agent = store::agents::name_and_availability(&mut conn, principal.agent()).await?;
@@ -678,20 +677,30 @@ pub(crate) async fn load_screen(
             assignee,
             named,
             agents,
-            served,
+            (served, now),
             setup,
         )))
     };
-    let Some((page, counts, agent, (catalogue, items), tag_known, assignee, assignee_name, agents, served, setup)) =
-        loaded.await.map_err(|error| {
-            tracing::error!(%error, "inbox illisible");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
+    let Some((
+        page,
+        counts,
+        agent,
+        (catalogue, items),
+        tag_known,
+        assignee,
+        assignee_name,
+        agents,
+        (served, at),
+        setup,
+    )) = loaded.await.map_err(|error| {
+        tracing::error!(%error, "inbox illisible");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?
     else {
         return Err(StatusCode::NOT_FOUND);
     };
     let next = page.next.and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok()).map(|n| n.to_text(prefix));
-    let (read_at, now) = (now, now.as_unix_micros());
+    let (read_at, now) = (at, at.as_unix_micros());
     let rows = page.rows.into_iter().map(|row| Row::of(row, prefix, now)).collect::<Option<Vec<_>>>();
     let Some(mut rows) = rows else {
         tracing::error!("inbox : conversation incohérente en base");

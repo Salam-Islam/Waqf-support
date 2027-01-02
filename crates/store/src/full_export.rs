@@ -295,6 +295,11 @@ pub const TABLES: &[Table] = &[
         insert: "INSERT INTO public.outbox AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.outbox, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
     },
     Table {
+        name: "mailbox_last_sent",
+        open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.mailbox_last_sent t",
+        insert: "INSERT INTO public.mailbox_last_sent AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.mailbox_last_sent, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",
+    },
+    Table {
         name: "outbound_emails",
         open: "DECLARE export_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text FROM public.outbound_emails t",
         insert: "INSERT INTO public.outbound_emails AS t OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::public.outbound_emails, $1::jsonb) RETURNING to_jsonb(t) = $1::jsonb",

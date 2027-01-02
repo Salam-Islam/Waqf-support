@@ -653,6 +653,7 @@ erDiagram
 erDiagram
   mailboxes ||--o{ conversations : "reçoit"
   mailbox_servers ||--o{ mailboxes : "tient les serveurs de son secret"
+  mailboxes ||--o| mailbox_last_sent : "dernière réponse partie"
   mailboxes ||--o{ inbound_emails : "relève"
   inbound_emails ||--o| inbound_outcomes : "issue"
   inbound_emails ||--o| inbound_queue : "attend son traitement"
@@ -682,6 +683,10 @@ erDiagram
     text name PK
     text imap_host
     text smtp_host
+  }
+  mailbox_last_sent {
+    uuid mailbox_id PK
+    timestamptz sent_at
   }
   inbound_emails {
     uuid id PK

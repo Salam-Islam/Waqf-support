@@ -233,7 +233,7 @@ async fn ac_p2_t36_state_read_without_opening() -> R {
         ("#centre-aide", "Éteint"),
         ("/admin/public#bot", "Éteint"),
         ("Délai de sécurité du bot", "aucun délai"),
-        ("Accord d’une deuxième personne", "Pour les changements à risque"),
+        ("Accord d’une deuxième personne", "Jamais : chacun publie seul"),
     ] {
         let line = line(&html, mark)?;
         assert!(line.ends_with(state), "{mark} : {line}");

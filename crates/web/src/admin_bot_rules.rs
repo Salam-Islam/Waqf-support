@@ -122,6 +122,11 @@ fn wanted(on: &str, hours: &str, second: &str) -> Option<BotRules> {
     Some(BotRules { lockout, second: SecondPersonPolicy::parse(second)? })
 }
 
+/// L'accord devient plus souple, au point qu'une personne publiera seule un changement à risque.
+pub(crate) fn frees(before: SecondPersonPolicy, after: SecondPersonPolicy) -> bool {
+    after < SecondPersonPolicy::Risky.min(before)
+}
+
 /// Saisie de la page : délai coché, durée, accord.
 pub(crate) type Typed = (bool, String, String);
 
@@ -146,6 +151,7 @@ struct ConfirmPage<'a> {
     replaces: bool,
     /// Le délai apparaît ou s'allonge : il vaut aussi pour qui le coche.
     longer: bool,
+    /// Voir [`frees`].
     alone: bool,
     always: bool,
     version: i64,
@@ -212,7 +218,7 @@ pub(crate) async fn confirm(
             from: new.next.map(|(_, at)| moment(at)),
             replaces: old.next.is_some(),
             longer: wanted.lockout > old.current.lockout,
-            alone: wanted.second < SecondPersonPolicy::Risky,
+            alone: frees(old.current.second, wanted.second),
             always: wanted.second == SecondPersonPolicy::Always,
             version,
             on: if wanted.lockout.is_some() { "on" } else { "off" },
@@ -285,6 +291,18 @@ pub(crate) async fn cancel(
 #[cfg(test)]
 mod tests {
     use super::{Timestamp, moment};
+
+    #[test]
+    fn ac_p5_t17_warned_when_someone_becomes_free_to_publish_alone() {
+        use domain::bot_rules::SecondPersonPolicy::{Always, Never, Risky, RiskyAgents};
+        for (before, after) in [(Always, RiskyAgents), (Risky, RiskyAgents), (Risky, Never), (RiskyAgents, Never)] {
+            assert!(super::frees(before, after), "{before:?} {after:?}");
+        }
+        for (before, after) in [(Always, Risky), (Risky, Risky), (Never, Never), (Never, RiskyAgents), (Never, Always)]
+        {
+            assert!(!super::frees(before, after), "{before:?} {after:?}");
+        }
+    }
 
     #[test]
     fn ac_p5_t17_moment_is_never_early() -> Result<(), Box<dyn std::error::Error>> {

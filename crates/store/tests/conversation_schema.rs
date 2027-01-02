@@ -161,7 +161,10 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 97] = [
+    let more_objects: [(&str, &str, &str); 99] = [
+        // Dernière réponse partie de chaque boîte (P2-T56e, 0217) : écrite par un déclencheur, sous le rôle de l'appelant.
+        ("app_rw", "mailbox_last_sent", "INSERT SELECT"),
+        ("app_ro", "mailbox_last_sent", "SELECT"),
         // Le premier serveur de chaque secret (P2-T38c, 0193) : ajouté, jamais changé ni supprimé.
         ("app_rw", "mailbox_servers", "INSERT SELECT"),
         // Centre d'aide (P4-T1b, 0096) : rien ne se supprime, une version publiée s'ajoute et ne se modifie jamais.
@@ -330,7 +333,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 69] = [
+    let columns: [(&str, &str, &str, String); 70] = [
+        ("app_rw", "mailbox_last_sent", "UPDATE", "sent_at".to_string()),
         // Un jeton de suivi (P3-T1c, 0104) ne se modifie que pour être révoqué.
         ("app_rw", "tracking_tokens", "UPDATE", "revoked_at".to_string()),
         // Titres et ordre d'une collection (P4-T1c, 0099) : son adresse est fixe.

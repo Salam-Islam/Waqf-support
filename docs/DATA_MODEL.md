@@ -276,6 +276,14 @@ CREATE TABLE mailbox_servers (                     -- 0193 : les serveurs de la 
 -- [DB] déclencheur `mailbox_servers_pinned` : sous app_rw, un secret connu vers un autre serveur est refusé (check_violation) ;
 -- sous le propriétaire de la table (migrator), le nouveau serveur remplace l'ancien. app_rw : SELECT, INSERT seulement.
 
+CREATE TABLE mailbox_last_sent (                   -- 0217 (P2-T56e) : dernière réponse partie de chaque boîte, pour la page des boîtes
+  mailbox_id    uuid PRIMARY KEY REFERENCES mailboxes(id),
+  sent_at       timestamptz NOT NULL
+);
+-- [DB] écrite par le déclencheur `mailbox_note_sent` quand une ligne `send_email` d'`outbox` reçoit `sent_at`, sous le rôle de l'appelant ;
+-- la date ne recule jamais. À part de `mailboxes` : la relève tient cette ligne pendant un lot, un envoi n'a pas à l'attendre.
+-- app_rw : SELECT, INSERT, UPDATE de la date ; app_ro : SELECT.
+
 -- ===== Registre de réception (P1-T2, 0013) =====
 -- Une ligne par email relevé, avant tout traitement : file durable des étapes suivantes (P1-T3…). Aucune donnée personnelle.
 -- État : Existe (migration 0013).
@@ -1004,6 +1012,9 @@ CREATE INDEX ON outbox (message_id);                -- 0025
 CREATE INDEX outbox_acks ON outbox (created_at) WHERE kind = 'ack_email';   -- 0101
 CREATE INDEX outbox_notices_sent ON outbox (sent_at) WHERE kind = 'notify_agent' AND sent_at IS NOT NULL;  -- 0214
 CREATE INDEX outbox_send_errors ON outbox (send_error) WHERE sent_at IS NULL AND send_error IS NOT NULL;   -- 0214
+CREATE INDEX outbox_held ON outbox (held_at) WHERE kind = 'send_email' AND held_at IS NOT NULL;            -- 0217
+-- 0217 aussi : inbound_emails_mailbox_received (mailbox_id, received_at), conversation_tags_tag (tag_id), tracking_tokens_revoked et
+-- tracking_tokens_expires (liens de suivi à effacer)
 -- 0214 aussi : attachments_copy_pending (copies à faire) et conversation_events_replies_sent (rapport par agent)
 
 -- 0026 (G4) : ce qui a été présenté au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace) ; l'issue se lit dans outbox.
