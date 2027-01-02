@@ -4,6 +4,8 @@
 #   restore.sh <nom>.dump               celle-là, dans le dossier des sauvegardes
 #   restore.sh --from <dossier>         machine neuve : copie ouverte par offsite-open.sh (backups/ et blobs/), et dans secrets/, si on
 #                                       les a gardés, reply_key, ip_hash_key, mailbox-support, mailbox-send et le dossier mailboxes/ de l'ancien serveur
+#   restore.sh --exercise --from <dossier>   exercice sur une machine jetable (P2-T7e) : la même restauration, mais chaque boîte mail est mise hors
+#                                       service avant que la base serve et ses mots de passe ne sont pas posés. Rien n'est relevé ni envoyé.
 # La sauvegarde est d'abord chargée et vérifiée À CÔTÉ de la base en service, qui continue de tourner. Ensuite seulement l'application
 # s'arrête, la base en service est sauvegardée puis remplacée d'un seul geste. Si l'application ne redémarre pas, tout est remis.
 # Aucune réponse ne part d'une base restaurée : sa file contient des réponses peut-être déjà parties. Elles sont retenues, et l'envoi
@@ -57,13 +59,18 @@ smoke() {
 	return 1
 }
 
-from=""
+from="" exercise=non
+if [[ ${1:-} == --exercise ]]; then
+	exercise=oui
+	shift
+	[[ ${1:-} == --from ]] || die "usage : sudo waqf restore --exercise --from <dossier ouvert par offsite-open.sh>"
+fi
 if [[ ${1:-} == --from ]]; then
-	[[ $# -eq 2 ]] || die "usage : sudo waqf restore --from <dossier ouvert par offsite-open.sh>"
+	[[ $# -eq 2 ]] || die "usage : sudo waqf restore [--exercise] --from <dossier ouvert par offsite-open.sh>"
 	from=$(cd "$2" 2>/dev/null && pwd) || die "dossier introuvable : $2"
 	shift 2
 fi
-[[ $# -le 1 ]] || die "usage : sudo waqf restore [<sauvegarde> | --from <dossier>]"
+[[ $# -le 1 ]] || die "usage : sudo waqf restore [<sauvegarde> | [--exercise] --from <dossier>]"
 set -a
 # shellcheck source=/dev/null
 . "$TARGET/waqf.env"
@@ -76,6 +83,17 @@ readonly BACK=${WAQF_BACK_FILES:-} FROM=${WAQF_BACK_FROM:-}
 [[ -z $BACK || $(<"$WAQF_STATE/current-digest") == "$FROM" ]] || die "la version en service vient de changer ; rien n'a été changé"
 cid=$(base) || die "Docker ne répond pas"
 [[ -n $cid && $cid != *$'\n'* ]] || die "la base ne tourne pas : sudo waqf status"
+
+# Un exercice remplace la base de la machine où il est lancé : jamais celle d'un serveur qui sert.
+readonly MARK=$WAQF_STATE/exercise
+if [[ $exercise == oui ]]; then
+	used=$(sql waqf <<<"SELECT count(*) FROM public.mailboxes WHERE enabled") || die "boîtes de cette machine illisibles ; rien n'a été changé"
+	# Des demandes déjà là, sans exercice précédent : un vrai serveur, même si ses boîtes sont coupées.
+	[[ -e $MARK ]] || used+=$(sql waqf <<<"SELECT CASE WHEN EXISTS (SELECT FROM public.conversations) THEN 'demandes' ELSE '' END") || die "demandes de cette machine illisibles ; rien n'a été changé"
+	password=$(find "$WAQF_SECRETS" -type f -name 'mailbox-*' -size +0 -print -quit) || die "secrets de cette machine illisibles ; rien n'a été changé"
+	[[ $used == 0 && -z $password && ! -e $ROOT/offsite.env && ! -e $ROOT/watch.env ]] ||
+		die "cette machine sert (boîte mail en service ou son mot de passe, demandes, copie hors du serveur ou alerte réglée) : un exercice se fait sur une machine neuve ; rien n'a été changé"
+fi
 
 folder=$BACKUPS
 if [[ -n $from ]]; then
@@ -119,6 +137,11 @@ Sauvegarde       : $when
 Tout ce qui a été fait depuis la sauvegarde disparaît de l'application : demandes, réponses, réglages, comptes.
 Les emails restent dans la boîte mail. Une sauvegarde de la base en service est faite d'abord. Aucune réponse ne partira avant « sudo waqf resume ».
 TXT
+if [[ $exercise == oui ]]; then
+	echo "EXERCICE : les boîtes mail de la copie sont mises hors service, rien ne sera relevé ni envoyé par cette machine."
+elif [[ -e $MARK ]]; then
+	echo "ATTENTION : cette machine servait à un exercice. Cette fois, les boîtes en service dans la sauvegarde le seront ici aussi, et leurs emails relevés."
+fi
 if [[ -n $from ]]; then
 	# Charger une sauvegarde exécute ce qu'elle contient, en maître de la base : rien ne prouve l'origine d'une copie (offsite-open.sh).
 	echo "ATTENTION : ne continuer que si cette copie vient de vous. Après un piratage, prendre l'état du stockage d'avant (docs/OPERATIONS.md §3)."
@@ -133,6 +156,7 @@ read -r -p "Pour continuer, écrivez l'adresse du site ($WAQF_DOMAIN) : " answer
 # Une connexion coupée n'arrête pas une restauration en chemin (comme release.sh).
 trap '' HUP PIPE INT TERM
 exec > >(exec 8>&- 9>&- && exec tee -p -a "$TARGET.log") 2>&1
+readonly STARTED=$SECONDS
 
 echo "== 1/4 Chargement et vérification, à côté de la base en service"
 drop() { sql postgres <<<"DROP DATABASE IF EXISTS $1 WITH (FORCE)"; }
@@ -164,9 +188,25 @@ chain=$(sql "$LOADED" <<<"SELECT coalesce(audit.verify_chain()::text, 'intact')"
 # Envoi coupé dès maintenant, avant que cette base puisse servir : même une coupure de courant après l'échange ne laisse rien partir.
 # L'application retient ensuite elle-même la file d'une boîte coupée (store::send), et « waqf resume » ce qu'il en reste.
 live=$(sql "$LOADED" <<<"UPDATE public.mailboxes SET send_mode = 'parallel' WHERE send_mode = 'live' RETURNING address") || die "envoi impossible à couper dans cette sauvegarde ; rien n'a été changé"
+lacking=()
+if [[ $exercise == oui ]]; then
+	# Lus avant de couper : ce que le coffre doit contenir pour que la vraie machine reparte.
+	needed=$(sql "$LOADED" <<<"SELECT DISTINCT unnest(ARRAY[secret_ref, smtp_secret_ref]) FROM public.mailboxes WHERE enabled ORDER BY 1") || die "boîtes illisibles dans cette sauvegarde ; rien n'a été changé"
+	for name in $needed; do
+		# À la racine, une vraie restauration ne reprend que ces deux noms (CARRIED).
+		[[ -s $from/secrets/mailboxes/$name || ($name =~ ^mailbox-(support|send)$ && -s $from/secrets/$name) ]] || lacking+=("mailboxes/$name")
+	done
+	for name in reply_key ip_hash_key; do [[ -s $from/secrets/$name ]] || lacking+=("$name"); done
+	left=$(sql "$LOADED" <<<"UPDATE public.mailboxes SET enabled = false WHERE enabled; SELECT count(*) FROM public.mailboxes WHERE enabled OR send_mode = 'live'") && [[ $left == 0 ]] || die "boîtes impossibles à mettre hors service ; rien n'a été changé"
+	live="" # rien que « waqf resume » puisse rallumer
+fi
 
 echo "== 2/4 Arrêt de l'application et sauvegarde de la base en service (jusqu'à 4 min 30)"
 swapped=0
+marked=0
+[[ ! -e $MARK ]] || marked=1
+# mark <oui|non> : « waqf status » dit que c'est une machine d'exercice, et « waqf resume » y refuse de rallumer l'envoi.
+mark() { if [[ $1 == oui ]]; then as_deploy touch "$MARK"; else as_deploy rm -f "$MARK"; fi; }
 kept=()
 added=()
 held_before=$(cat "$WAQF_STATE/send-held" 2>/dev/null) || held_before=""
@@ -207,6 +247,7 @@ undo() {
 		as_deploy tee "$WAQF_STATE/previous" <<<"$return_before" >/dev/null || broken=1
 	fi
 	hold "$held_before" || true
+	if ((marked == 1)); then mark oui || true; else mark non || true; fi
 	((broken == 0)) || die "base remise, mais des fichiers de la pile sont à remettre à la main depuis $WAQF_BACK_COPY, puis : sudo waqf status"
 	start || die "application pas relancée : sudo waqf status"
 	die "restauration annulée, rien n'a changé dans l'application"
@@ -230,6 +271,7 @@ if [[ -n $from ]]; then
 	install -d -m 0750 -o root -g waqf-secrets "$WAQF_SECRETS/mailboxes" || undo "dossier des mots de passe des boîtes impossible à créer"
 	for name in "${CARRIED[@]}"; do
 		[[ -s $from/secrets/$name ]] || continue
+		[[ $exercise == non || $name != *mailbox-* ]] || continue
 		if [[ -e $WAQF_SECRETS/$name ]]; then
 			cp -a "$WAQF_SECRETS/$name" "$WAQF_SECRETS/$name.avant" || undo "copie des secrets en échec"
 			kept+=("$name")
@@ -241,7 +283,11 @@ if [[ -n $from ]]; then
 fi
 # Avant l'échange : une coupure juste après laisse la liste, donc l'alerte de « waqf status » et « waqf resume ». Ajoutées à celles
 # qu'une restauration précédente aurait laissées coupées.
-hold "$(printf '%s\n' "$held_before" "$live" | sed '/^$/d' | sort -u)" || undo "liste des boîtes coupées en échec"
+if [[ $exercise == oui ]]; then
+	hold "" && mark oui || undo "machine d'exercice impossible à noter"
+else
+	hold "$(printf '%s\n' "$held_before" "$live" | sed '/^$/d' | sort -u)" && mark non || undo "liste des boîtes coupées en échec"
+fi
 sql postgres <<<"BEGIN; ALTER DATABASE waqf RENAME TO $BEFORE; ALTER DATABASE $LOADED RENAME TO waqf; COMMIT;" || undo "échange des bases en échec"
 swapped=1
 if [[ -n $BACK ]]; then
@@ -262,6 +308,26 @@ trap - EXIT
 	echo "waqf restore : mettre de côté $BACKUPS/audit-heads.log, sinon l'exercice du dimanche échouera" >&2
 drop "$BEFORE" || echo "waqf restore : ancienne base $BEFORE pas supprimée, elle prend de la place" >&2
 for name in "${kept[@]}"; do rm -f -- "${WAQF_SECRETS:?}/${name:?}.avant"; done
+if [[ $exercise == oui ]]; then
+	took=$((SECONDS - STARTED))
+	proof=$(sql waqf <<<"SELECT (SELECT count(*) FROM public.conversations) || ' demande(s), ' || (SELECT count(*) FROM public.messages) || ' message(s), le dernier du ' || coalesce((SELECT to_char(max(created_at) AT TIME ZONE 'UTC', 'DD/MM/YYYY à HH24 h MI') FROM public.messages), '(aucun)') || ' UTC, ' || (SELECT count(*) FROM public.agents) || ' compte(s)'") || proof="(illisible)"
+	cat <<TXT
+
+EXERCICE RÉUSSI : sauvegarde du $when, remise et vérifiée en $((took / 60)) min $((took % 60)) s (sans compter l'installation et le téléchargement).
+À comparer avec le vrai serveur, et à garder : $proof.
+TXT
+	if ((${#lacking[@]} > 0)); then
+		echo "MANQUE dans $from/secrets : ${lacking[*]}. Après une vraie perte, il faudrait les refaire : compléter le coffre."
+	else
+		echo "Le coffre est complet : clés et mots de passe de chaque boîte en service sont là."
+	fi
+	cat <<TXT
+Ensuite : sudo waqf backup, puis sudo systemctl start waqf-restore-check (relit les fichiers des emails), et sudo waqf status.
+À la fin, effacer cette machine et $from : ils contiennent les données en clair.
+TXT
+	((${#lacking[@]} == 0)) || exit 2
+	exit 0
+fi
 cat <<TXT
 
 RESTAURÉ : la base est celle du $when.

@@ -396,6 +396,12 @@ fn ac_p2_t54_resume_sends_again_only_when_asked() -> TestResult {
             && said.text.contains("d@example.org : cette boîte n'existe plus")
     );
     assert_eq!(server.read("state/send-held")?, "");
+    // Machine d'exercice (P2-T7e) : dite par l'état, et rien n'y rallume l'envoi.
+    fs::write(server.root().join("state/send-held"), "a@example.org\n")?;
+    fs::write(server.root().join("state/exercise"), "")?;
+    let said = server.run(&["resume"], "oui\n", &[])?;
+    assert!(said.code == Some(1) && said.calls.is_empty() && said.text.contains("exercice"), "{}", said.text);
+    assert!(server.run(&["status"], "", &[])?.text.contains("machine d'exercice"));
     Ok(())
 }
 
