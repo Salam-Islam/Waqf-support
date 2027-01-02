@@ -80,8 +80,9 @@ const PUBLIC: [&str; 40] = [
 const RECOVERY: [&str; 3] = ["GET /passkeys/new", "POST /passkeys/new/options", "POST /passkeys/new/passkey"];
 
 /// Routes que seule la page appelle d'elle-même : leur refus ne change pas la page.
-const BACKGROUND: [&str; 5] = [
+const BACKGROUND: [&str; 6] = [
     "GET /events",
+    "GET /arrivals",
     "GET /admin/organisation/logo/{id}",
     "GET /kb/images/{id}",
     "POST /bot/presence",
@@ -316,7 +317,8 @@ const VIEWER: [&str; 21] = [
 ];
 
 /// Ouvertes à partir de l'agent.
-const AGENT: [&str; 61] = [
+const AGENT: [&str; 62] = [
+    "GET /arrivals",
     "GET /bot/figures/csv",
     "GET /bot/flows",
     "GET /bot/history",

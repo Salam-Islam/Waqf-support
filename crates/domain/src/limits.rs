@@ -693,6 +693,10 @@ pub const EVENTS_SESSION_RECHECK: Duration = Duration::from_secs(30);
 /// Attente au hasard, au plus, avant cette lecture : un changement réveille tous les flux au même instant. L'annonce
 /// reste sous les 2 s d'AC-INBOX-1.
 pub const EVENTS_SESSION_SPREAD: Duration = Duration::from_millis(250);
+/// Notifications du navigateur (P2-T12g) : une demande est « nouvelle » pendant ce temps. Un navigateur coupé ou en veille plus
+/// longtemps n'annonce donc pas, au retour, tout ce qu'il a manqué. Au plus `ARRIVALS_MAX` numéros par réponse, les plus récents.
+pub const ARRIVALS_WINDOW: Duration = Duration::from_mins(10);
+pub const ARRIVALS_MAX: u32 = 50;
 
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).

@@ -36,6 +36,7 @@ mod admin_team_member;
 mod admin_updates;
 mod ai_draft;
 mod ai_text;
+mod arrivals;
 mod assets;
 mod attachment;
 mod audit_words;
@@ -625,6 +626,7 @@ fn build(
     Ok(Router::new()
         .route("/", get(index))
         .route("/events", get(events::stream))
+        .route("/arrivals", get(arrivals::recent))
         .route("/ping", post(ping))
         .route("/invitation/{token}", get(enrolment::page))
         .route(

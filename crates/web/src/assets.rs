@@ -17,8 +17,8 @@ pub(crate) struct Asset {
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
 /// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil) et sur les `time[data-local]` (journal d'audit) et le fuseau des heures calmes, `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
-/// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis, `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes : tout l'outil sauf avant la connexion). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
-pub(crate) const SCRIPTS: [Asset; 9] = [
+/// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis, `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes : tout l'outil sauf avant la connexion). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`). `waqf-nouvelles.js` n'agit que sur les pages qui portent la navigation (`.rail`), une fois les notifications activées, et sur leur bouton dans `/passkeys`.
+pub(crate) const SCRIPTS: [Asset; 10] = [
     Asset {
         name: "htmx-4.0.2.min.js",
         integrity: "sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy",
@@ -64,6 +64,11 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
         name: "waqf-search.js",
         integrity: "sha384-29LwiK4Epq2WAPUUJQfoY3lqjs1fzn/qxP0LO8XN5rYkmgFUtgYZozCSG5uUCFV9",
         body: include_bytes!("../static/waqf-search.js"),
+    },
+    Asset {
+        name: "waqf-nouvelles.js",
+        integrity: "sha384-yisJCsEeHYNk/0tj3XQu2qi57eZuAGjcnmaqJW19XfT++w3Kza+7uZ7eL3RfBVYY",
+        body: include_bytes!("../static/waqf-nouvelles.js"),
     },
 ];
 
