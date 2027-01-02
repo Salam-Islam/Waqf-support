@@ -176,6 +176,52 @@ impl SessionRule {
     }
 }
 
+/// Place des images gardées (P2-T58, quotidien) : en tout, puis celles d'une même personne qui ne sont ni dans un article ni dans
+/// le bot (captures des réponses types, envois sans suite). Aucune limite par personne : mettre autant qu'en tout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageRoom([u32; 2]);
+
+impl Default for ImageRoom {
+    fn default() -> Self {
+        Self(Self::FIELDS.map(|field| field.proposed))
+    }
+}
+
+impl ImageRoom {
+    pub const FIELDS: [Field; 2] = [
+        Field::new("library_images", 100, limits::ARTICLE_IMAGES_STORED_MAX, limits::ARTICLE_IMAGES_STORED_USUAL),
+        Field::new("person_images", 10, limits::ARTICLE_IMAGES_STORED_MAX, 100),
+    ];
+
+    pub fn from_values(values: [u32; 2]) -> Result<Self, SettingError> {
+        Self::FIELDS.iter().zip(values).try_for_each(|(field, value)| field.check(value))?;
+        Ok(Self(values))
+    }
+
+    #[must_use]
+    pub fn values(self) -> [u32; 2] {
+        self.0
+    }
+
+    #[must_use]
+    pub fn total(self) -> u32 {
+        let [total, _] = self.0;
+        total
+    }
+
+    #[must_use]
+    pub fn per_person(self) -> u32 {
+        let [_, person] = self.0;
+        person
+    }
+
+    /// `held` images gardées : neuf dixièmes de la place sont pris, ou plus.
+    #[must_use]
+    pub fn nearly_full(self, held: u32) -> bool {
+        u64::from(held) * 10 >= u64::from(self.total()) * 9
+    }
+}
+
 /// L'instant `days` jours avant `now` ; `None` : 0 (« jamais »), ou avant 1970.
 fn days_before(now: Timestamp, days: u32) -> Option<Timestamp> {
     let age = i64::from(days) * 86_400_000_000;

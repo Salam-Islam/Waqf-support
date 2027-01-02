@@ -198,11 +198,15 @@ async fn ac_p1_t21_response_image_refusals_reported() -> R {
          SELECT 'refused', 'unreadable', $1::uuid, now(), now() FROM generate_series(1, $2)",
     )
     .bind(AISHA)
-    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_MAX)?)
+    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_USUAL)?)
     .execute(&pool)
     .await?;
     let full = response_images::add(&mut conn, editor, id, &file, now()?).await;
     assert_eq!(full, Err(ImagesError::Library(ArticlesError::TooMany)));
+    // P2-T58 : de la place en tout, mais plus pour cette personne.
+    sqlx::query("UPDATE service_settings SET library_images = 3000").execute(&pool).await?;
+    let own = response_images::add(&mut conn, editor, id, &file, now()?).await;
+    assert_eq!(own, Err(ImagesError::Library(ArticlesError::TooManyOwn)));
     sqlx::query("ALTER TABLE response_images RENAME TO ailleurs").execute(&mut *conn).await?;
     let broken = response_images::add(&mut conn, editor, id, &file, now()?).await;
     assert!(matches!(broken, Err(ImagesError::Response(ResponsesError::Database { .. }))), "{broken:?}");
@@ -236,5 +240,27 @@ async fn ac_p1_t21_response_image_kept_by_the_purge() -> R {
     assert_eq!(read.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
     response_images::detach(&mut conn, editor, id, kept).await?;
     assert_eq!(article_images::purge_unused(&pool, later).await?, 1, "retirée, elle s'efface");
+    Ok(())
+}
+
+/// P2-T58 : une capture attachée à une réponse type compte pour la personne qui l'a envoyée, comme un envoi sans suite.
+#[tokio::test]
+async fn ac_p2_t58_response_images_counted_for_their_author() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    sqlx::query("UPDATE service_settings SET person_images = 10").execute(&pool).await?;
+    let (aisha, bilal) = (replier(&pool, AISHA).await?, replier(&pool, BILAL).await?);
+    let editor = Editor::Agent(&aisha);
+    let id = response(&pool, editor, ResponseScope::Agents).await?;
+    let mut conn = pool.acquire().await?;
+    let file = ArticleImageFile::parse(b"GIF89a".to_vec())?;
+    for n in 1..=9 {
+        ready(&pool, n, AISHA, b"copie").await?;
+    }
+    let first = ready(&pool, 10, AISHA, b"copie").await?;
+    response_images::attach(&mut conn, editor, id, first, "a.png").await?;
+    let own = response_images::add(&mut conn, editor, id, &file, now()?).await;
+    assert_eq!(own, Err(ImagesError::Library(ArticlesError::TooManyOwn)));
+    let other = response(&pool, Editor::Agent(&bilal), ResponseScope::Agents).await?;
+    assert!(response_images::add(&mut conn, Editor::Agent(&bilal), other, &file, now()?).await.is_ok());
     Ok(())
 }

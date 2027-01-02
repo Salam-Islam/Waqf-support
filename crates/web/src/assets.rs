@@ -48,7 +48,7 @@ pub(crate) const SCRIPTS: [Asset; 11] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-X9bhBG+w5ebmrgqVzPeEd+5YD81hbtJeA0O6MsLrKN5Od6iU8pHqwCigCyU9jLwq",
+        integrity: "sha384-X8xTpN4iCT9PUkgyo2eF+SeCpaCjBMXVp5ZfwlocmsLZ/+McuHGCE6omDuRNPzU3",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -116,7 +116,7 @@ pub(crate) const EDITOR_SCRIPT: Asset = Asset {
 /// Ajouter, relier et retirer un bloc du bot (P5-T7b), avec le précédent.
 pub(crate) const SHAPES_SCRIPT: Asset = Asset {
     name: "waqf-blocs.js",
-    integrity: "sha384-FoFXHEVRKnyzXg4GTJOXZ5p+mjEoWkog2Zyq19cVUZajDgA7Jpn/TqdGESHkHDDu",
+    integrity: "sha384-WgRYIljuvqV18AGDhQEt2WLQ5gAcBUTARns1aD7FRC6JI9mNdziTu5MTy1CqtOW5",
     body: include_bytes!("../static/waqf-blocs.js"),
 };
 
@@ -158,7 +158,7 @@ pub(crate) const GESTURES_SCRIPT: Asset = Asset {
 /// Envoi du logo (P2-T35b) ou d'une capture de réponse type (P1-T21f6), seul sur leurs pages.
 pub(crate) const IMAGE_SCRIPT: Asset = Asset {
     name: "waqf-image.js",
-    integrity: "sha384-TXDHTx0f4BetKMHrhDfHjwuUTjhEZ7O+01n/amGOyCY4t5eGkRMVXmRurBC7GaVY",
+    integrity: "sha384-wokN1v0KcKg5UfArsMt+9WNPg1XTt/az8kGpDWUQtCXM6sT8K/6zYlBWg7MRuOiU",
     body: include_bytes!("../static/waqf-image.js"),
 };
 

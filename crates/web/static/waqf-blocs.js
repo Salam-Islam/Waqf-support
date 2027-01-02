@@ -222,6 +222,7 @@
       sent = await send();
     }
     if (over()) return undefined;
+    if (sent.status === 409 && sent.said === "person") return wrong("personne");
     if (sent.status !== 201) return wrong(REFUSED[sent.status] ?? "echec");
     const id = sent.said.slice("/media/".length);
     tell("prepare");

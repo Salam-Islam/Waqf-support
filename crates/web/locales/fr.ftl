@@ -995,6 +995,7 @@ kb-image-sending = envoi en cours…
 kb-image-too-big = pas ajoutée : plus de 10 Mio. Réduisez-la, puis recommencez.
 kb-image-format = pas ajoutée : ce fichier n'est pas une image JPEG, PNG, GIF ou WebP.
 kb-image-full = pas ajoutée : le centre d'aide garde déjà le nombre ou le poids le plus grand d'images. Prévenez la personne qui administre l'outil.
+kb-image-person = pas ajoutée : vous avez atteint le nombre d'images permis par personne. Enregistrez l'article qui montre vos images : elles ne comptent plus. Sinon, demandez à la personne qui administre l'outil de relever « Images par personne » dans les réglages.
 kb-image-busy = pas ajoutée : d'autres envois sont en cours. Réessayez dans un instant.
 kb-image-failed = pas ajoutée : l'envoi n'a pas abouti. Votre texte n'a pas changé ; réessayez.
 kb-image-pending = ajoutée au texte, en préparation.
@@ -1440,6 +1441,20 @@ settings-save-everyday = Enregistrer les délais et objectifs
 settings-save-reminders = Enregistrer les rappels
 settings-save-pauses = Enregistrer les durées de pause
 settings-save-review = Enregistrer la revue du bot
+settings-images = Images gardées
+settings-images-help = Le centre d'aide, le bot, les réponses types et le logo partagent la même place. Une image enregistrée dans un article ou dans le bot ne compte pas pour la personne qui l'a envoyée. Pour ne pas limiter par personne, mettez le même nombre qu'en tout. Baisser un nombre n'efface rien : seuls les nouveaux envois sont refusés. Le poids total reste limité à 2 Gio, pour que les sauvegardes restent possibles.
+settings-save-images = Enregistrer la place des images
+setting-library_images = Images gardées en tout
+setting-person_images = Images par personne, hors articles et bot
+settings-images-held = { $v ->
+    [one] { $v } image gardée
+   *[other] { $v } images gardées
+}
+settings-images-room = place pour { $v }
+settings-images-count = { $v ->
+    [one] { $v } image
+   *[other] { $v } images
+}
 settings-lasting = Fermeture et suppression
 settings-lasting-help = Ce qui est fermé ou supprimé ne revient pas. Champ vide : jamais, là où c'est permis. Tant qu'une demande n'est pas fermée, ses fichiers envoyés ne sont pas supprimés.
 settings-owner-only = Seul un propriétaire change ces réglages.
@@ -1920,6 +1935,8 @@ audit-v-bot_rules = règles du bot
 audit-v-bot_lockout_hours = délai de sécurité du bot (heures, 0 : aucun)
 audit-v-bot_second_person = accord d'une seconde personne
 audit-v-bot_review_days = revue du bot (jours)
+audit-v-library_images = images gardées en tout
+audit-v-person_images = images par personne
 audit-v-ai_drafts = brouillons de l'IA
 audit-v-signed_in_idle_hours = connexion inactive arrêtée après (heures)
 audit-v-signed_in_max_days = connexion arrêtée en tout après (jours)
@@ -2709,6 +2726,7 @@ image-none = Choisissez un fichier.
 image-too-big = L’image dépasse 10 Mio. Choisissez-en une plus petite.
 image-format = Ce fichier n’est pas une image JPEG, PNG, GIF ou WebP.
 image-full = L’outil garde déjà trop d’images. Prévenez la personne qui administre l’outil.
+image-person = Vous avez atteint le nombre d'images permis par personne. Demandez à la personne qui administre l'outil de relever « Images par personne » dans les réglages. Une image envoyée qui ne sert nulle part s'efface seule après 30 jours.
 image-busy = D’autres envois sont en cours. Réessayez dans un instant.
 image-failed = L’image n’est pas partie. Vérifiez votre connexion, puis réessayez.
 image-sending = Envoi de l’image…

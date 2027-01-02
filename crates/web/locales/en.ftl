@@ -995,6 +995,7 @@ kb-image-sending = sending…
 kb-image-too-big = not added: more than 10 MiB. Make it smaller, then try again.
 kb-image-format = not added: this file is not a JPEG, PNG, GIF or WebP image.
 kb-image-full = not added: the help centre already keeps the maximum number or weight of images. Tell the person who administers the tool.
+kb-image-person = not added: you have reached the number of images allowed per person. Save the article that shows your images: they no longer count. Otherwise, ask the person who runs the tool to raise “Images per person” in the settings.
 kb-image-busy = not added: other uploads are in progress. Try again in a moment.
 kb-image-failed = not added: the upload did not go through. Your text has not changed; try again.
 kb-image-pending = added to the text, being prepared.
@@ -1440,6 +1441,20 @@ settings-save-everyday = Save delays and targets
 settings-save-reminders = Save reminders
 settings-save-pauses = Save pause lengths
 settings-save-review = Save the bot review
+settings-images = Images kept
+settings-images-help = The help centre, the bot, saved replies and the logo share the same room. An image saved in an article or in the bot does not count for the person who sent it. To set no limit per person, enter the same number as for the total. Lowering a number deletes nothing: only new images are refused. The total weight stays limited to 2 GiB, so that backups remain possible.
+settings-save-images = Save the room for images
+setting-library_images = Images kept in total
+setting-person_images = Images per person, outside articles and the bot
+settings-images-held = { $v ->
+    [one] { $v } image kept
+   *[other] { $v } images kept
+}
+settings-images-room = room for { $v }
+settings-images-count = { $v ->
+    [one] { $v } image
+   *[other] { $v } images
+}
 settings-lasting = Closing and deletion
 settings-lasting-help = What is closed or deleted does not come back. Empty field: never, where allowed. Until a request is closed, its sent files are not deleted.
 settings-owner-only = Only an owner can change these settings.
@@ -1923,6 +1938,8 @@ audit-v-bot_rules = bot rules
 audit-v-bot_lockout_hours = security delay of the bot (hours, 0: none)
 audit-v-bot_second_person = second person approval
 audit-v-bot_review_days = bot review (days)
+audit-v-library_images = images kept in total
+audit-v-person_images = images per person
 audit-v-ai_drafts = AI drafts
 audit-v-signed_in_idle_hours = inactive sign-in ended after (hours)
 audit-v-signed_in_max_days = any sign-in ended after (days)
@@ -2721,6 +2738,7 @@ image-none = Choose a file.
 image-too-big = The image is over 10 MiB. Choose a smaller one.
 image-format = This file is not a JPEG, PNG, GIF or WebP image.
 image-full = The tool already keeps too many images. Tell the person who runs it.
+image-person = You have reached the number of images allowed per person. Ask the person who runs the tool to raise “Images per person” in the settings. A sent image that is used nowhere deletes itself after 30 days.
 image-busy = Other uploads are in progress. Try again in a moment.
 image-failed = The image was not sent. Check your connection, then try again.
 image-sending = Sending the image…

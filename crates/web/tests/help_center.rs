@@ -1940,10 +1940,17 @@ async fn ac_p4_t1f_image_upload_bounded() -> R {
          SELECT '\\x01', $1::uuid, now() FROM generate_series(1, $2 - (SELECT count(*) FROM article_images))",
     )
     .bind(who.id.to_string())
-    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_MAX)?)
+    .bind(i64::try_from(limits::ARTICLE_IMAGES_STORED_USUAL)?)
     .execute(&pool)
     .await?;
-    assert_eq!(who.image(Body::from(PNG)).await?.0, StatusCode::CONFLICT);
+    let full = who.image(Body::from(PNG)).await?;
+    assert_eq!((full.0, full.2), (StatusCode::CONFLICT, String::new()));
+    // P2-T58 : de la place en tout, mais plus pour cette personne : le script reçoit la raison.
+    sqlx::query("DELETE FROM article_images WHERE id IN (SELECT id FROM article_images LIMIT 890)")
+        .execute(&pool)
+        .await?;
+    let full = who.image(Body::from(PNG)).await?;
+    assert_eq!((full.0, full.2), (StatusCode::CONFLICT, "person".to_owned()));
     Ok(())
 }
 

@@ -1555,9 +1555,11 @@ pub const ARTICLE_IMAGE_TEXT_MAX_CHARS: usize = 300;
 pub const ARTICLE_IMAGE_MAX_BYTES: usize = 10 * MIB;
 /// Sa copie PNG, la seule servie : une photo de 1600 × 1600 à gros grain y tient ; au-delà, refusée comme trop lourde.
 pub const ARTICLE_IMAGE_COPY_MAX_BYTES: usize = 8 * MIB;
-/// Images gardées en base, et leur poids total : la sauvegarde de la base les emporte. Celles de toute version publiée un
-/// jour y restent (OPERATIONS §3).
-pub const ARTICLE_IMAGES_STORED_MAX: usize = 1_000;
+/// Images gardées en base au départ, et le plus que l'écran permet (P2-T58, `service_settings::ImageRoom`). Celles de toute version
+/// publiée un jour y restent (OPERATIONS §3).
+pub const ARTICLE_IMAGES_STORED_USUAL: u32 = 1_000;
+pub const ARTICLE_IMAGES_STORED_MAX: u32 = 3_000;
+/// Leur poids total, lui, ne se règle pas : la sauvegarde de la base les emporte.
 pub const ARTICLE_IMAGES_STORED_MAX_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 /// Une image que rien ne cite est effacée ce temps après son envoi, par lots, à chaque passage de la purge.
 pub const ARTICLE_IMAGE_UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);

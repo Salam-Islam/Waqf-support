@@ -943,6 +943,9 @@ erDiagram
     int mailbox_archive_months
     int anonymise_months
     int bot_review_days
+    bigint images_version
+    int library_images
+    int person_images
     bigint reminders_version
     int sla_soon_hours
     int article_review_days

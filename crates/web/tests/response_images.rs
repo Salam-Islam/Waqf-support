@@ -270,6 +270,18 @@ async fn ac_p1_t21_capture_refused() -> R<()> {
     }
     assert!(!get(&app, &format!("/responses/{id}"), &aisha).await?.1.contains("Ajouter une capture"));
     assert_eq!(send(&app, &id, &aisha, b"GIF89a").await?, (StatusCode::CONFLICT, "many".to_owned()));
+    // P2-T58 : assez d'images pour cette personne ; l'écran a la phrase.
+    let other = response(&app, &pool, &aisha, "Autre", "agents").await?;
+    sqlx::query("UPDATE service_settings SET person_images = 10").execute(&pool).await?;
+    sqlx::query(
+        "INSERT INTO article_images (state, refusal, author_id, created_at, settled_at)
+         SELECT 'refused', 'unreadable', (SELECT id FROM agents WHERE email = 'aisha@example.org'), now(), now()
+         FROM generate_series(1, 10)",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(send(&app, &other, &aisha, b"GIF89a").await?, (StatusCode::CONFLICT, "person".to_owned()));
+    assert!(get(&app, &format!("/responses/{other}"), &aisha).await?.1.contains("data-person='Vous avez atteint"));
     let (status, html) = manage(&app, &id, &aisha, &[("action", "image"), ("image", &image)]).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(html.contains("3 captures au plus"), "{html}");

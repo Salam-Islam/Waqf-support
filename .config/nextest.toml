@@ -34,7 +34,7 @@ priority = 100
 
 # Captures des réponses types (P1-T21f6) : même raison.
 [[profile.default.overrides]]
-filter = "(package(store) and (binary(response_images) or binary(reply_files))) or (package(web) and (binary(/^response_/) or binary(reply_files)))"
+filter = "(package(store) and (binary(response_images) or binary(reply_files) or binary(image_room) or binary(/^(article|bot)_images$/) or binary(help_import))) or (package(web) and (binary(/^response_/) or binary(reply_files)))"
 priority = 100
 
 # Profils et protections du bot (P5-T17c) : même raison.

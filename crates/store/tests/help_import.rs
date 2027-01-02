@@ -346,7 +346,7 @@ async fn ac_p4_t3_full_image_shelf_says_to_wait() -> R {
         "INSERT INTO article_images (source, author_id, created_at) SELECT 'x', $1::uuid, now() FROM generate_series(1, $2)",
     )
     .bind(AGENT)
-    .bind(i32::try_from(limits::ARTICLE_IMAGES_STORED_MAX)?)
+    .bind(i32::try_from(limits::ARTICLE_IMAGES_STORED_USUAL)?)
     .execute(&pool)
     .await?;
     let report = desk.import(&file(&[article("a", &[text("fr", "a", "![x](images/reglages.png)")])])?).await??;
@@ -445,5 +445,21 @@ async fn ac_p4_t3_database_keeps_the_import_rules() -> R {
     }
     let changed = as_role(&mut desk.conn, "app_rw", "UPDATE articles SET import_key = 'x'").await?;
     assert_eq!(changed.as_deref(), Some(INSUFFICIENT_PRIVILEGE));
+    Ok(())
+}
+
+/// P2-T58 : une reprise apporte les images de toute une équipe : la limite par personne ne l'arrête pas.
+#[tokio::test]
+async fn ac_p2_t58_import_ignores_the_limit_per_person() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    sqlx::query("UPDATE service_settings SET person_images = 10").execute(&pool).await?;
+    sqlx::query("INSERT INTO article_images (source, author_id, created_at) SELECT 'x', $1::uuid, now() FROM generate_series(1, 50)")
+        .bind(AGENT)
+        .execute(&pool)
+        .await?;
+    let report = desk.import(&read(SAMPLE.as_bytes())?).await??;
+    assert_eq!((report.imported(), report.refused()), (8, 0), "{report}");
+    assert_eq!(desk.count(IMAGES).await?, 52);
     Ok(())
 }

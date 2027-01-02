@@ -447,10 +447,10 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 - **Copie chiffrée hors du serveur** (P2-T7b) : `deploy/stack/offsite.sh`, chaque nuit à 04 h 47 UTC (`waqf-offsite.timer`), vers un **second fournisseur** (règle 3-2-1). **Éteinte tant que `/srv/waqf/offsite.env` n'existe pas** : l'ouverture du compte est une dépense, choix du propriétaire. Mise en route et relecture : « Copie hors du serveur », plus bas.
 - **Existe** — **Staging, en attendant** (P0-T9c1) : `deploy/stack/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
   (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde celles des 14 derniers jours (la première et la dernière de chaque jour). Les images du centre d'aide sont en base (P4-T1e, 2 Gio au plus) : prévoir
-  jusqu'à 14 fois leur poids dans ce dossier. Leur plafond (1 000 images, 2 Gio) vaut pour tout ce qui a été publié un jour : l'image d'une version,
+  jusqu'à 14 fois leur poids dans ce dossier. Leur plafond (1 000 images, réglable jusqu'à 3 000 à l'écran « Délais et conservation », P2-T58 ; 2 Gio) vaut pour tout ce qui a été publié un jour : l'image d'une version,
   même ancienne ou dépubliée, ne s'efface jamais. Au plafond, tout nouvel envoi est refusé (`TooMany`). Où on en est, en lecture (`psql`, rôle `migrator`) :
   `SELECT count(*), pg_size_pretty(sum(CASE state WHEN 'pending' THEN greatest(octet_length(source), 8388608) ELSE coalesce(octet_length(png), 0) END)) FROM article_images;`
-  (une image en attente compte au plafond de sa copie). Le relever est un changement de code : `ARTICLE_IMAGES_STORED_MAX` et
+  (une image en attente compte au plafond de sa copie). Relever le poids est un changement de code :
   `ARTICLE_IMAGES_STORED_MAX_BYTES` dans `domain::limits`, sans migration, après avoir vérifié la place des sauvegardes. Mise en route :
   `setup-server.sh` installe les unités `waqf-backup*` et `waqf-restore-check*` (service durci : `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) et active les trois minuteries.
   `waqf-backup-check.timer` lance chaque jour à 08 h UTC `backup.sh --check`, qui échoue si la dernière sauvegarde a plus de 36 h : l'échec se voit dans `systemctl --failed`

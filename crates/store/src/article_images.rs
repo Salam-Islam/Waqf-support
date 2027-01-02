@@ -8,11 +8,12 @@ use domain::article_image::{ArticleImageFile, ImageCopy, Refusal, cited};
 use domain::audit::{AuditTarget, AuditValue};
 use domain::authz::CanAddImages;
 use domain::{AgentId, ArticleId, ArticleImageId, Timestamp, limits};
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgExecutor, PgPool};
 
 use crate::articles::{ArticlesError, record, room};
 use crate::bot_live;
 use crate::conversation::RepoError;
+use crate::service_settings::image_room;
 
 /// Où en est une image, pour son auteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +23,14 @@ pub enum ImageState {
     Refused(Refusal),
 }
 
-/// Range une image envoyée (`article_image.added`) ; sa copie suit en tâche de fond. `TooMany` : la place manque.
+/// Images gardées, en attente et refusées comprises.
+pub async fn held(db: impl PgExecutor<'_>) -> Result<u32, RepoError> {
+    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM article_images").fetch_one(db).await?;
+    u32::try_from(held).map_err(|_| RepoError::Corrupt)
+}
+
+/// Range une image envoyée (`article_image.added`) ; sa copie suit en tâche de fond. `TooMany` : la place manque ; `TooManyOwn` :
+/// celle de cette personne.
 pub async fn add(
     conn: &mut PgConnection,
     editor: &CanAddImages,
@@ -39,8 +47,58 @@ pub(crate) async fn add_by(
     file: &ArticleImageFile,
     now: Timestamp,
 ) -> Result<ArticleImageId, ArticlesError> {
+    put(conn, (author, By::Hand), file, now).await
+}
+
+/// Comme `add`, pour une reprise lancée sur le serveur : elle apporte en une fois les images de toute une équipe, donc sans la limite
+/// par personne. La place en tout vaut pour elle aussi.
+pub(crate) async fn add_imported(
+    conn: &mut PgConnection,
+    editor: &CanAddImages,
+    file: &ArticleImageFile,
+    now: Timestamp,
+) -> Result<ArticleImageId, ArticlesError> {
+    put(conn, (editor.agent(), By::Import), file, now).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    Hand,
+    Import,
+}
+
+/// Images de `author` qui ne sont ni dans un article (version ou copie de travail) ni dans le bot (version, changement en attente ou
+/// geste annulable) : captures des réponses types, et envois sans suite, effacés par `purge_unused`.
+async fn loose(tx: &mut PgConnection, author: AgentId) -> Result<i64, ArticlesError> {
+    Ok(sqlx::query_scalar(
+        r#"WITH cited AS MATERIALIZED (
+             SELECT found[1] AS id FROM articles, regexp_matches(body_md, '/media/([0-9a-f-]{36})', 'g') AS found
+             UNION SELECT found[1]
+             FROM (SELECT plan FROM bot_draft UNION ALL SELECT previous FROM bot_draft_ops) AS p (plan),
+                  regexp_matches(p.plan, '"image": "([0-9a-f-]{36})"', 'g') AS found)
+           SELECT count(*) FROM article_images i WHERE author_id = $1::uuid
+             AND NOT EXISTS (SELECT 1 FROM article_version_images v WHERE v.image_id = i.id)
+             AND NOT EXISTS (SELECT 1 FROM bot_version_images v WHERE v.image_id = i.id)
+             AND NOT EXISTS (SELECT 1 FROM cited WHERE cited.id = i.id::text)"#,
+    )
+    .bind(author.as_uuid().to_string())
+    .fetch_one(tx)
+    .await?)
+}
+
+async fn put(
+    conn: &mut PgConnection,
+    (author, by): (AgentId, By),
+    file: &ArticleImageFile,
+    now: Timestamp,
+) -> Result<ArticleImageId, ArticlesError> {
     let mut tx = conn.begin().await?;
-    room(&mut tx, "SELECT count(*) FROM article_images", limits::ARTICLE_IMAGES_STORED_MAX).await?;
+    let (limit, _) = image_room(&mut *tx).await.map_err(|_| ArticlesError::Corrupt)?;
+    let total = usize::try_from(limit.total()).map_err(|_| ArticlesError::Corrupt)?;
+    room(&mut tx, "SELECT count(*) FROM article_images", total).await?;
+    if by == By::Hand && loose(&mut tx, author).await? >= i64::from(limit.per_person()) {
+        return Err(ArticlesError::TooManyOwn);
+    }
     // Une image en attente compte pour sa plus grande copie possible : la copie ne fera jamais dépasser la borne.
     let fits: bool = sqlx::query_scalar(
         "SELECT coalesce(sum(CASE WHEN state = 'pending' THEN greatest(octet_length(source), $2)

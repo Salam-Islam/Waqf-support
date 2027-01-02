@@ -44,6 +44,9 @@ pub enum ArticlesError {
     /// Une borne de `domain::limits` est atteinte : langues, collections, articles, versions, nombre ou poids des images.
     #[error("trop de langues, de collections, d'articles, de versions ou d'images")]
     TooMany,
+    /// La personne garde déjà toutes les images permises hors articles et bot (`ImageRoom::per_person`).
+    #[error("trop d'images pour cette personne")]
+    TooManyOwn,
     /// Compte désactivé, ou droit d'écrire ou de publier retiré depuis l'ouverture de la page.
     #[error("droit d'écrire ou de publier perdu")]
     Denied,

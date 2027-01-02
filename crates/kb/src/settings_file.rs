@@ -12,7 +12,7 @@ use domain::limits;
 use domain::organisation::{Organisation, Typed};
 use domain::pause::Pauses;
 use domain::routing::{FollowUps, Routing};
-use domain::service_settings::{Everyday, Field, Lasting, Reminders, SessionRule, SettingError};
+use domain::service_settings::{Everyday, Field, ImageRoom, Lasting, Reminders, SessionRule, SettingError};
 use domain::settings_copy::SettingsCopy;
 use domain::signature::Signatures;
 use domain::team_hours::TeamHours;
@@ -120,6 +120,7 @@ struct File {
     reminders: Option<Pairs<i64>>,
     pauses: Option<Pairs<i64>>,
     bot_review_days: Option<i64>,
+    images: Option<Pairs<i64>>,
     lasting: Option<Pairs<i64>>,
     sessions: Option<Pairs<i64>>,
 }
@@ -214,6 +215,7 @@ pub fn write(copy: &SettingsCopy) -> Result<String, FileError> {
         reminders: numbers(&Reminders::FIELDS, &copy.reminders.values()),
         pauses: numbers(&Pauses::FIELDS, &copy.pauses.values()),
         bot_review_days: Some(copy.bot_review.days().into()),
+        images: numbers(&ImageRoom::FIELDS, &copy.images.values()),
         lasting: numbers(&Lasting::FIELDS, &copy.lasting.values()),
         sessions: numbers(&SessionRule::FIELDS, &copy.sessions.values()),
     };
@@ -282,6 +284,7 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
     let everyday = counts("everyday", &Everyday::FIELDS, now.everyday.values(), file.everyday)?;
     let reminders = counts("reminders", &Reminders::FIELDS, now.reminders.values(), file.reminders)?;
     let pauses = counts("pauses", &Pauses::FIELDS, now.pauses.values(), file.pauses)?;
+    let images = counts("images", &ImageRoom::FIELDS, now.images.values(), file.images)?;
     let lasting = counts("lasting", &Lasting::FIELDS, now.lasting.values(), file.lasting)?;
     let sessions = counts("sessions", &SessionRule::FIELDS, now.sessions.values(), file.sessions)?;
     Ok(SettingsCopy {
@@ -298,6 +301,7 @@ pub fn read(text: &str, now: &SettingsCopy) -> Result<SettingsCopy, FileError> {
         reminders: Reminders::from_values(reminders)?,
         pauses: Pauses::from_values(pauses)?,
         bot_review: file.bot_review_days.map(count).map(ReviewEvery::from_days).transpose()?.unwrap_or(now.bot_review),
+        images: ImageRoom::from_values(images)?,
         lasting: Lasting::from_values(lasting)?,
         sessions: SessionRule::from_values(sessions)?,
     })

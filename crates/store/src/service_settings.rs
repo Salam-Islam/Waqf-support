@@ -16,7 +16,7 @@ use domain::pause::Pauses;
 use domain::public_site::{FormSettings, FormState, HelpCenter, PublicBot};
 use domain::routing::{FollowUps, Routing};
 use domain::service_settings::{
-    AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, Lasting, Reminders, ServiceSettings, SessionRule,
+    AI_DRAFTS, AiDrafts, BOT_REVIEW, Everyday, Field, ImageRoom, Lasting, Reminders, ServiceSettings, SessionRule,
 };
 use domain::signature::Signatures;
 use domain::team_hours::TeamHours;
@@ -1507,6 +1507,54 @@ pub(crate) async fn write_follow_ups(
 
 fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
+}
+
+/// Place des images gardées (P2-T58), et la version de ce groupe.
+pub async fn image_room(db: impl PgExecutor<'_>) -> Result<(ImageRoom, i64), RepoError> {
+    let (total, person, version): (i32, i32, i64) =
+        sqlx::query_as("SELECT library_images, person_images, images_version FROM service_settings")
+            .fetch_one(db)
+            .await?;
+    let whole = |value: i32| u32::try_from(value).map_err(|_| RepoError::Corrupt);
+    let room = ImageRoom::from_values([whole(total)?, whole(person)?]).map_err(|_| RepoError::Corrupt)?;
+    Ok((room, version))
+}
+
+/// Enregistre la place des images (quotidien, D17), si la page montrait encore la version en vigueur (`seen`). Une limite plus
+/// basse que ce qui est déjà gardé n'efface rien : elle refuse les envois suivants.
+pub async fn save_image_room(
+    conn: &mut PgConnection,
+    cap: &CanChangeSettings,
+    new: ImageRoom,
+    seen: i64,
+) -> Result<Saved, SaveError> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT 1 FROM service_settings FOR UPDATE").execute(&mut *tx).await?;
+    let (old, version) = image_room(&mut *tx).await?;
+    if version != seen {
+        return Err(SaveError::Stale);
+    }
+    if old == new {
+        return Ok(Saved::Unchanged);
+    }
+    write_image_room(&mut tx, cap.agent(), (old, new)).await?;
+    tx.commit().await?;
+    Ok(Saved::Changed)
+}
+
+async fn write_image_room(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    (from, to): (ImageRoom, ImageRoom),
+) -> Result<(), SaveError> {
+    sqlx::query(
+        "UPDATE service_settings SET images_version = images_version + 1, library_images = ($1::int[])[1],
+           person_images = ($1::int[])[2]",
+    )
+    .bind(ints(&to.values())?)
+    .execute(&mut **tx)
+    .await?;
+    audit_changes(tx, agent, &ImageRoom::FIELDS, false, &from.values(), &to.values()).await
 }
 
 /// Jours entre deux revues du bot (P5-T8b3b, quotidien, D17), avec sa ligne au journal. Le même choix n'écrit rien.

@@ -20,7 +20,7 @@ document.addEventListener("DOMContentLoaded", () => {
       headers: { "Content-Type": "application/octet-stream", "HX-CSRF": document.querySelector('meta[name="csrf-token"]').content },
       body: picked,
     });
-    // Un refus peut nommer sa raison (`many`, `archived`).
+    // Un refus peut nommer sa raison (`many`, `archived`, `person`).
     if (sent.status !== 201) return form.querySelector("[role=status]").dataset[sent.said] ? sent.said : (REFUSED[sent.status] ?? "echec");
     for (const end = performance.now() + READY_MS; performance.now() < end;) {
       const { status, said } = await call(mine, `${form.dataset.vers}/${sent.said}`, LOOK_MS);

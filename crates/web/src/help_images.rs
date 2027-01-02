@@ -44,7 +44,7 @@ impl FromRequestParts<AppState> for BackgroundSender {
 }
 
 /// `201` et l'adresse de l'image (`/media/{id}`), à citer dans le texte. Refus : `408` (envoi figé), `409` (trop d'images
-/// gardées), `413` (trop lourde), `415` (pas une image), `429` (trop d'envois à la fois, ou base occupée : à refaire).
+/// gardées ; corps `person` : par cette personne), `413` (trop lourde), `415` (pas une image), `429` (trop d'envois à la fois, ou base occupée : à refaire).
 pub(crate) async fn upload(State(state): State<AppState>, Sender(cap): Sender, body: Body) -> Response {
     // Mêmes places que les fichiers d'une réponse : la mémoire que prennent les envois a une seule borne.
     let Ok(_slot) = state.uploads.try_acquire() else { return StatusCode::TOO_MANY_REQUESTS.into_response() };
@@ -64,6 +64,8 @@ pub(crate) async fn upload(State(state): State<AppState>, Sender(cap): Sender, b
     match added.await {
         Ok(id) => no_store((StatusCode::CREATED, address(id)).into_response()),
         Err(ArticlesError::TooMany) => StatusCode::CONFLICT.into_response(),
+        // La raison, pour le script de la page.
+        Err(ArticlesError::TooManyOwn) => (StatusCode::CONFLICT, "person").into_response(),
         Err(ArticlesError::Busy) => StatusCode::TOO_MANY_REQUESTS.into_response(),
         Err(error) => internal(&error),
     }

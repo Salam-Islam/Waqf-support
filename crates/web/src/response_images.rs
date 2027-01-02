@@ -51,6 +51,9 @@ pub(crate) async fn upload(
         }
         // La raison, pour le script de la page (`waqf-image.js`) ; sans elle, c'est la bibliothèque qui est pleine.
         Err(ImagesError::TooMany) => return (StatusCode::CONFLICT, "many").into_response(),
+        Err(ImagesError::Library(ArticlesError::TooManyOwn)) => {
+            return (StatusCode::CONFLICT, "person").into_response();
+        }
         Err(ImagesError::Response(ResponsesError::Archived)) => {
             return (StatusCode::CONFLICT, "archived").into_response();
         }
