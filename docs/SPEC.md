@@ -549,7 +549,7 @@ entières, jamais le jour en cours.
 |---|---|
 | NFR-1 | Disponibilité visée 99,5 % (bénévoles, maintenance annoncée autorisée). Aucune perte de message reçu : **RPO 15 min, RTO 4 h** |
 | NFR-2 | Pages agent en moins de 300 ms p95 côté serveur ; widget interactif en moins de 1 s en 4G |
-| NFR-3 | Fonctionne sur 1 VPS (4 vCPU, 8 Go) jusqu'à au moins 20 000 conversations/mois, sans IA locale ni antivirus (taille à mesurer avec eux, P8-T0) |
+| NFR-3 | Fonctionne sur 1 VPS (4 vCPU, 8 Go) jusqu'à au moins 20 000 conversations/mois, sans IA locale ; taille selon les options : `MISE_EN_PRODUCTION.md` §1 |
 | NFR-4 | Démarrage à froid du binaire en moins de 2 s, migrations idempotentes |
 | NFR-5 | Toutes les chaînes d'interface sont externalisées (Fluent `.ftl`) en FR, AR, EN |
 | NFR-6 | Journaux JSON structurés sans donnée personnelle ; métriques Prometheus internes |
