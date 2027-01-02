@@ -1,4 +1,4 @@
-//! Captures d'écran d'une réponse type (P1-T21f6, SPEC F-MACRO-7, migration 0217). Une capture envoyée passe par la file des
+//! Captures d'écran d'une réponse type (P1-T21f6, SPEC F-MACRO-7, migration 0218). Une capture envoyée passe par la file des
 //! images (`store::article_images`) : le service `render` en fait une copie PNG sans métadonnées, l'original est effacé.
 //! Prête, elle s'attache à la réponse ; insérer la réponse dans une demande joint cette copie (`store::reply_files`).
 

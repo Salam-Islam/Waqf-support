@@ -219,3 +219,36 @@ async fn ac_p6_t3_reply_never_leaves_a_secret_tag() -> R {
     assert_eq!(done?.body, "Le code est [SECRET_1] et il faut valider");
     Ok(())
 }
+
+/// P6-T13 : un vrai petit modèle recopiait un texte à traduire vers « tr » ; la langue se nomme. Sans nom connu, son code.
+#[tokio::test]
+async fn ac_p6_t13_translation_names_the_language() -> R {
+    for (lang, named) in [
+        ("ar", "arabe (ar)."),
+        ("bn", "bengali (bn)."),
+        ("bs", "bosnien (bs)."),
+        ("de", "allemand (de)."),
+        ("en", "anglais (en)."),
+        ("es", "espagnol (es)."),
+        ("fa", "persan (fa)."),
+        ("id", "indonésien (id)."),
+        ("it", "italien (it)."),
+        ("nl", "néerlandais (nl)."),
+        ("pt", "portugais (pt)."),
+        ("ru", "russe (ru)."),
+        ("sq", "albanais (sq)."),
+        ("tr", "turc (tr)."),
+        ("ur", "ourdou (ur)."),
+        ("so", ": so."),
+    ] {
+        let model = ScriptedLlm::new(vec![Err(LlmError::Timeout)]);
+        let now = Timestamp::from_unix_micros(1_796_121_600_000_000)?;
+        let ledger =
+            Ledger::new(DailyBudget { calls: 9, input_tokens: 100_000, output_tokens: 9_000 }, now, Usage::default());
+        let wanted = (Extent::Whole, "Bonjour, merci.", Locale::parse(lang)?);
+        assert!(translate(&model, &ledger, now, &Profile::local(), wanted, &[]).await.is_err());
+        assert!(model.requests().iter().all(|sent| sent.text().contains(named)), "{lang}");
+        assert_eq!(model.requests().len(), 1);
+    }
+    Ok(())
+}
