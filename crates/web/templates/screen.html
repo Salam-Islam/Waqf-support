@@ -159,7 +159,8 @@
 <div class="conv-body">
 <p class="conv-head"><a class="conv-name{% if row.awaiting_reply %} is-awaiting{% endif %}" href="/c/{{ row.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ tr.person(row.contact) }}</bdi>{% if row.awaiting_reply %}<span class="visually-hidden"> {{ tr.msg("inbox-awaiting-reply") }}</span>{% endif %}</a>
 <time{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %} title="{{ row.updated }} UTC">{% if let Some(n) = row.when_count %}{{ n }} {% endif %}{% if let Some(key) = row.when_key %}{{ tr.msg(key) }}{% else %}{{ tr.brief_day(row.when_date) }}{% endif %}</time></p>
-<p class="conv-subject"><bdi>{{ tr.subject(row.subject) }}</bdi></p>{% if let Some(preview) = row.preview %}<p class="preview"><bdi>{{ preview }}</bdi></p>{% endif %}
+<p class="conv-subject"><bdi>{{ tr.subject(row.subject) }}</bdi></p>
+<div class="conv-bas">
 {%- if row.priority.is_some() || row.ready || !row.marks.is_empty() || row.absent.is_some() %}
 <p class="conv-marks">
 {%- if let Some(key) = row.priority %}<span class="mark mark-priority">{{ tr.msg(key) }}</span>{% endif %}
@@ -168,6 +169,10 @@
 {%- if row.ready %}<span class="mark mark-ready">{{ tr.msg("sign-ready") }}</span>{% endif %}
 </p>
 {%- endif %}
+{%- if let Some(preview) = row.preview %}
+<p class="preview"><bdi>{{ preview }}</bdi></p>
+{%- endif %}
+</div>
 </div>
 </li>
 {%- endfor %}

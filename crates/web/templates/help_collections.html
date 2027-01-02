@@ -1,5 +1,8 @@
 {% extends "page.html" %}
 {% block title %}{{ tr.msg("kb-collections") }} · {% endblock %}
+{% block head %}
+<script src="/static/{{ assets::SETTINGS_SCRIPT.name }}" integrity="{{ assets::SETTINGS_SCRIPT.integrity }}" defer></script>
+{% endblock %}
 {% block main %}
 <header class="page-tete">
 <div>
@@ -51,7 +54,7 @@
 <label>{{ tr.msg("kb-collection-title") }}
 <input name="title" required maxlength="150" autocomplete="off" lang="fr" dir="ltr"{% if said.wrong("kb-collection-title") %} aria-invalid="true" aria-describedby="kb-problem"{% endif %} value="{{ said.draft.0 }}"></label>
 <label>{{ tr.msg("kb-collection-slug") }}
-<input name="slug" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help{% if said.wrong("kb-collection-slug") %} kb-problem{% endif %}"{% if said.wrong("kb-collection-slug") %} aria-invalid="true"{% endif %} value="{{ said.draft.1 }}"></label>
+<input name="slug" data-code-de="title" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" aria-describedby="slug-help{% if said.wrong("kb-collection-slug") %} kb-problem{% endif %}"{% if said.wrong("kb-collection-slug") %} aria-invalid="true"{% endif %} value="{{ said.draft.1 }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("kb-collection-slug-help") }}</p>
 <p><button class="btn">{{ tr.msg("kb-collection-create") }}</button></p>
 </form>

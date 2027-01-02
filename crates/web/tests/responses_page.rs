@@ -362,7 +362,7 @@ async fn ac_p1_t22_responses_list_tells_state_in_words() -> R<()> {
         .await?;
     let html = get(&app, "/responses", &agent).await?.1;
     for (title, words) in [
-        ("À jour", vec!["3 langues à jour"]),
+        ("À jour", vec![]),
         ("Arabe en retard", vec!["Arabe à revoir"]),
         ("Deux en retard", vec!["2 langues à revoir"]),
         ("Rangée", vec!["Archivée"]),
@@ -388,12 +388,19 @@ async fn ac_p1_t22_responses_list_tells_state_in_words() -> R<()> {
     // En arabe : le titre arabe s'il existe, sinon celui de l'original avec sa langue.
     let arabic = Agent { cookies: format!("{}; __Host-waqf-lang=ar", agent.cookies), token: agent.token.clone() };
     let html = get(&app, "/responses", &arabic).await?.1;
-    assert!(line(&html, "محدّث")?.contains("3 لغات محدَّثة"), "{html}");
+    assert!(!line(&html, "محدّث")?.contains("class=\"mark"), "rien à faire, rien à lire : {html}");
+    assert!(line(&html, "Arabe en retard")?.contains(">العربية للمراجعة</span>"), "{html}");
     assert!(line(&html, "Seule")?.contains("lang=\"fr\""), "{html}");
     let id: String =
         sqlx::query_scalar("SELECT id::text FROM responses WHERE title = 'À jour'").fetch_one(&pool).await?;
     let html = get(&app, &format!("/responses/{id}"), &arabic).await?.1;
     assert!(html.contains("<h1><bdi>محدّث</bdi></h1>"), "le même titre sur la réponse ouverte : {html}");
+    // Une langue de l'outil manque : la ligne dit combien sont à jour.
+    sqlx::query("DELETE FROM response_revisions WHERE lang = 'en' AND response_id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+    assert!(line(&get(&app, "/responses", &agent).await?.1, "À jour")?.contains(">2 langues à jour</span>"));
     Ok(())
 }
 

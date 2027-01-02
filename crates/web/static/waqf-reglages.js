@@ -33,6 +33,22 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const name of ["input", "change"]) {
     document.addEventListener(name, ({ target }) => target.closest?.(".reglages-form")?.setAttribute("data-modifie", ""));
   }
+  // Le code d'une étiquette, d'un produit ou d'une page se propose d'après son libellé (P1-T30), tant que la personne ne l'a pas écrit
+  // elle-même ; un libellé sans lettre latine ne propose rien. `data-code-de` : les champs à lire, le premier rempli compte.
+  const codeOf = (text, most) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("œ", "oe").replaceAll("æ", "ae").replaceAll("ß", "ss").replace(/[^a-z0-9]+/g, "-").slice(0, most).replace(/^-|-$/g, "");
+  document.addEventListener("input", ({ target, isTrusted }) => {
+    if (!target.form) return;
+    if (target.dataset.codeDe) {
+      if (isTrusted) target.dataset.ecrit = target.value && "1";
+      return;
+    }
+    const code = target.form.querySelector("[data-code-de]");
+    const from = code?.dataset.codeDe.split(" ");
+    if (!from?.includes(target.name) || code.dataset.ecrit || (code.defaultValue && code.value === code.defaultValue)) return;
+    code.value = from.map((name) => codeOf(target.form.elements[name].value, code.maxLength)).find(Boolean) ?? "";
+    // Un brouillon gardé (article) suit la saisie, même faite par ce script.
+    code.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   // Le nom du fichier choisi, que le bouton du navigateur ne montre plus.
   document.addEventListener("change", ({ target }) => {
     const name = target.type === "file" && target.closest(".fichier")?.querySelector("bdi");
