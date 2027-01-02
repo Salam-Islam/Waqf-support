@@ -266,6 +266,33 @@ test("ac_p5_t12_followed_without_the_live_stream_e2e", async ({ browser }) => {
   await expect(badge(mine.page, 3)).toHaveCount(0);
 });
 
+test("ac_p5_t12_hidden_tab_says_nothing_and_still_page_does_not_wake_others_e2e", async ({ browser }) => {
+  // Un battement réel (10 s). Une page qui n'a pas bougé le dit au serveur, sinon deux fenêtres se répondraient sans fin ;
+  // un onglet caché ne dit plus où est sa personne.
+  test.setTimeout(60_000);
+  const { page } = await open(browser, 0, { to: "/bot?version=example" });
+  const sent: string[] = [];
+  page.on("request", (request) => request.url().endsWith("/bot/presence") && sent.push(new URLSearchParams(request.postData() ?? "").get("moved") ?? ""));
+  await page.goto("/bot");
+  await expect.poll(() => sent.at(0)).toBe("1");
+  await expect.poll(() => sent.at(-1), { timeout: 25_000 }).toBe("0");
+  // Ouvert en arrière-plan : rien ne part, jusqu'à ce qu'on le regarde.
+  await page.addInitScript(() => {
+    let hidden = true;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    addEventListener("waqf-test:montre", () => {
+      hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  });
+  sent.length = 0;
+  await page.reload();
+  await page.waitForTimeout(1500);
+  expect(sent).toEqual([]);
+  await page.evaluate(() => dispatchEvent(new Event("waqf-test:montre")));
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
+});
+
 test("ac_p5_t12_colleague_seen_in_arabic_on_a_phone_e2e", async ({ browser }, info) => {
   const hers = await open(browser, 1);
   await hers.page.locator("#bloc-3").click();

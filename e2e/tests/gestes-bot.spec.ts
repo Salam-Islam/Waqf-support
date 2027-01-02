@@ -156,3 +156,46 @@ test("ac_p5_t7_copy_key_leaves_selected_text_alone_e2e", async ({ page }) => {
   await page.keyboard.press("Control+c");
   await expect(said).toContainText("Copié :");
 });
+
+test("ac_p5_t7_held_delete_removes_one_block_e2e", async ({ page }) => {
+  // Suppr gardée enfoncée : le clavier répète la touche, un seul bloc part.
+  await page.goto("/bot");
+  await page.locator("#bloc-2").focus();
+  await page.keyboard.down("Delete");
+  // Le bloc parti, le clavier passe à un autre : la touche toujours enfoncée ne le retire pas.
+  await expect(page.locator("#bloc-2")).toHaveCount(0);
+  await expect(state(page)).toHaveText("Enregistré");
+  await page.locator("#bloc-3").focus();
+  await page.keyboard.down("Delete");
+  await page.keyboard.up("Delete");
+  // Un texte gardé ensuite : aucun autre retrait n'attendait avant lui.
+  await page.locator("#bloc-3").click();
+  await field(page, "text-fr").fill("Toujours là.");
+  await field(page, "text-fr").press("Control+Enter");
+  await expect.poll(() => kept().find(({ id }) => id === 3)?.text?.fr).toBe("Toujours là.");
+  expect(kept().map(({ id }) => id)).toEqual([1, 3, 4]);
+  expect(gestures()).toBe("2");
+});
+
+test("ac_p5_t7_held_enter_moves_one_button_only_e2e", async ({ page }) => {
+  // Entrée gardée enfoncée sur le premier bouton : on passe au second, sans en ajouter un troisième.
+  const choices = [
+    { id: 1, type: "start", next: 2 },
+    { id: 2, type: "buttons", text: { fr: "Quel souci ?" }, buttons: [{ label: { fr: "Compte" }, next: 3 }, { label: { fr: "Autre" }, next: 3 }] },
+    { id: 3, type: "team" },
+  ];
+  sql(`UPDATE bot_draft SET plan = $plan$${JSON.stringify({ format: 3, flows: [{ id: 1, name: "Essai", kind: "default", blocks: choices }], responses: [] })}$plan$`);
+  await page.goto("/bot");
+  await page.locator("#bloc-2").click();
+  const labels = page.locator('#fiche-2 li.suite [data-langue="fr"] > input[data-champ]');
+  await labels.first().focus();
+  for (let press = 0; press < 4; press += 1) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(labels.nth(1)).toBeFocused();
+  // Le geste suivant est gardé, et reste le seul : la répétition n'en avait envoyé aucun.
+  await page.locator("#champ-2-text-fr").fill("Lequel ?");
+  await page.locator("#champ-2-text-fr").press("Control+Enter");
+  await expect(state(page)).toHaveText("Enregistré");
+  await expect(labels).toHaveCount(2);
+  expect(gestures()).toBe("1");
+});

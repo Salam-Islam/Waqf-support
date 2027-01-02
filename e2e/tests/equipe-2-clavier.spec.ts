@@ -497,6 +497,17 @@ test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
   await page.keyboard.press("Escape");
 });
 
+test("ac_p1_t8d_palette_closes_on_a_click_outside_e2e", async () => {
+  const number = urgentConversation("Palette : clic à côté");
+  await page.goto(`/c/WS-${number}`);
+  await page.locator("#reply-body").click();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#palette")).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(page.locator("#palette")).toBeHidden();
+  await expect(page.locator("#reply-body")).toBeFocused();
+});
+
 test("ac_p1_t12_palette_arrow_choice_kept_while_loading", async () => {
   // La liste des réponses arrive après un choix fait aux flèches : ce choix reste sélectionné.
   const number = urgentConversation("Palette : liste lente");
