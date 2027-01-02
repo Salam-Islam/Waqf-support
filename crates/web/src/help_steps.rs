@@ -250,7 +250,14 @@ pub(crate) async fn step(
         let (tr, id) = (state.i18n.negotiate(&headers), id.as_uuid().hyphenated().to_string());
         with_status(no_store(render(&StepFragment { tr, id, focus: confirmed && refused.is_some(), outcome })), refused)
     };
-    let stop = |error: &ArticlesError| refusal(error).map_or_else(|| failed(error), |why| say(Err(why)));
+    let stop = |error: &ArticlesError| match refusal(error) {
+        // Ces gestes n'exigent que D13 : c'est lui qui vient d'être retiré.
+        Some((StatusCode::FORBIDDEN, field, _)) if !step.is_public() => {
+            say(Err((StatusCode::FORBIDDEN, field, "kb-error-denied-write")))
+        }
+        Some(why) => say(Err(why)),
+        None => failed(error),
+    };
     if step.is_public() && editor.publish.is_none() {
         return stop(&ArticlesError::Denied);
     }

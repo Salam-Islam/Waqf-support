@@ -450,7 +450,12 @@ async fn ac_p1_t16_emails_after_a_merge_join_the_kept_card() -> R<()> {
     let agent = domain::AgentId::parse("0190a8f0-0000-7000-8000-0000000000a1")?;
     let cap = domain::authz::can_merge_contacts(&testkit::active_principal(agent, domain::Role::Agent)?)?;
     let (kept, other) = (domain::ContactId::parse(kept)?, domain::ContactId::parse(other)?);
-    store::contact_merge::merge(&mut *f.pool.acquire().await?, &cap, (kept, 1), (other, 1)).await?;
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'A', 'agent')")
+        .bind(agent.to_string())
+        .execute(&f.pool)
+        .await?;
+    let now = Timestamp::from_unix_micros(T0)?;
+    store::contact_merge::merge(&mut *f.pool.acquire().await?, &cap, (kept, 1), (other, 1), now).await?;
 
     f.receive(MailFolder::Inbox, email("nadia@example.com", "c@example.com", "Encore", ""), AutoAcks::Off).await?;
     let requests: Vec<(String, String, String)> =

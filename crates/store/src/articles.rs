@@ -26,6 +26,7 @@ use crate::agents;
 use crate::article_images;
 use crate::audit;
 use crate::bot::BotStoreError;
+use crate::conversation::RepoError;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ArticlesError {
@@ -43,8 +44,8 @@ pub enum ArticlesError {
     /// Une borne de `domain::limits` est atteinte : langues, collections, articles, versions, nombre ou poids des images.
     #[error("trop de langues, de collections, d'articles, de versions ou d'images")]
     TooMany,
-    /// Compte désactivé ou droit de publier retiré depuis l'ouverture de la page.
-    #[error("droit de publier perdu")]
+    /// Compte désactivé, ou droit d'écrire ou de publier retiré depuis l'ouverture de la page.
+    #[error("droit d'écrire ou de publier perdu")]
     Denied,
     /// Version de l'original absente pour une traduction, donnée pour un original, ou ni la dernière ni celle déjà citée.
     #[error("version de l'original invalide")]
@@ -236,6 +237,15 @@ pub(crate) async fn still_publisher(
     still_allowed(tx, publisher.agent(), Right::PublishHelpCenter, now).await
 }
 
+/// `still_publisher` pour qui écrit sans publier (D13).
+pub(crate) async fn still_editor(
+    tx: &mut PgConnection,
+    editor: &CanEditHelpCenter,
+    now: Timestamp,
+) -> Result<(), ArticlesError> {
+    still_allowed(tx, editor.agent(), Right::EditHelpCenter, now).await
+}
+
 /// `still_publisher` pour un droit quelconque.
 pub(crate) async fn still_allowed(
     tx: &mut PgConnection,
@@ -250,10 +260,19 @@ pub(crate) async fn still_allowed(
             .fetch_optional(&mut *tx)
             .await?;
     let role = Role::parse(&role.ok_or(ArticlesError::Denied)?).ok_or(ArticlesError::Corrupt)?;
-    let grants = agents::grants(tx, agent).await.map_err(|_| ArticlesError::Corrupt)?;
-    let table = crate::role_rights::held(tx, now).await.map_err(|_| ArticlesError::Corrupt)?;
+    let grants = agents::grants(tx, agent).await.map_err(unread)?;
+    let table = crate::role_rights::held(tx, now).await.map_err(unread)?;
     let access = Access::new(role, active_extras(&grants, now), table).map_err(|_| ArticlesError::Denied)?;
     if access.allows(right) { Ok(()) } else { Err(ArticlesError::Denied) }
+}
+
+/// Une lecture de droits qui échoue : tableau tenu par un changement en cours, panne (son SQLSTATE est gardé), ou donnée abîmée.
+fn unread(error: RepoError) -> ArticlesError {
+    match error {
+        RepoError::Database { sqlstate: Some(code) } if code == "55P03" => ArticlesError::Busy,
+        RepoError::Database { sqlstate: code } => ArticlesError::Database { code },
+        _ => ArticlesError::Corrupt,
+    }
 }
 
 /// Titres d'une collection en jsonb (langue → titre) : une langue au moins, `ARTICLE_LANGUAGES_MAX` au plus.
@@ -333,6 +352,7 @@ pub async fn create(
     now: Timestamp,
 ) -> Result<ArticleId, ArticlesError> {
     let mut tx = conn.begin().await?;
+    still_editor(&mut tx, editor, now).await?;
     let id = insert(&mut tx, editor, new, None, now).await?;
     tx.commit().await?;
     Ok(id)
@@ -510,6 +530,7 @@ pub async fn revise(
     now: Timestamp,
 ) -> Result<Version, ArticlesError> {
     let mut tx = conn.begin().await?;
+    still_editor(&mut tx, editor, now).await?;
     let locked = lock_at(&mut tx, id, expected).await?;
     let to = locked.state.revised().map_err(ArticlesError::Refused)?;
     let source_ok = match source {
@@ -548,6 +569,7 @@ pub async fn edit_step(
         EditStep::SendBack => "article.sent_back",
     };
     let mut tx = conn.begin().await?;
+    still_editor(&mut tx, editor, now).await?;
     let next = move_to(&mut tx, editor.agent(), (id, expected), |s| s.edit_step(step), action, now).await?;
     tx.commit().await?;
     Ok(next)

@@ -3,7 +3,7 @@
 //! l'export suivent. Données inventées (`testkit::erasure`).
 
 use domain::authz::{CanMergeContacts, can_erase_person, can_merge_contacts};
-use domain::{AgentId, ContactId, ConversationNumber, EmailAddress, Role, limits};
+use domain::{AgentId, ContactId, ConversationNumber, EmailAddress, Role, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
 use store::contact_merge::{Card, MergeError, Wanted, card, check, merge};
 use store::erasure::{self, Erased, ErasureReauth, Links};
@@ -19,6 +19,10 @@ const THIRD: &str = "0190a8f0-0000-7000-8000-0000000000c3";
 
 fn cap() -> TestResult<CanMergeContacts> {
     Ok(can_merge_contacts(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Agent)?)?)
+}
+
+fn now() -> TestResult<Timestamp> {
+    Ok(Timestamp::from_unix_micros(NOW)?)
 }
 
 /// Nadia sans l'adresse jamais confirmée de sa fiche : une fiche ordinaire.
@@ -50,7 +54,7 @@ async fn merged(pool: &PgPool, kept: &str, other: &str) -> TestResult<Result<u64
         seen.push((ContactId::parse(id)?, usize::try_from(count)?));
     }
     let [kept, other] = <[_; 2]>::try_from(seen).map_err(|_| "deux fiches")?;
-    Ok(merge(&mut app(pool).await?, &cap()?, kept, other).await)
+    Ok(merge(&mut app(pool).await?, &cap()?, kept, other, now()?).await)
 }
 
 /// Une troisième fiche, avec une adresse et sans demande.
@@ -295,11 +299,11 @@ async fn ac_p1_t16_merge_refusals_write_nothing() -> TestResult {
     let (nadia, karim) = (ContactId::parse(NADIA)?, ContactId::parse(KARIM)?);
     let mut conn = app(&pool).await?;
     for (kept, other) in [((nadia, 1), (karim, 0)), ((nadia, 2), (karim, 1))] {
-        assert!(matches!(merge(&mut conn, &cap()?, kept, other).await, Err(MergeError::Stale)), "page périmée");
+        assert!(matches!(merge(&mut conn, &cap()?, kept, other, now()?).await, Err(MergeError::Stale)), "page périmée");
     }
-    assert!(matches!(merge(&mut conn, &cap()?, (nadia, 1), (nadia, 1)).await, Err(MergeError::Same)));
+    assert!(matches!(merge(&mut conn, &cap()?, (nadia, 1), (nadia, 1), now()?).await, Err(MergeError::Same)));
     let unknown = ContactId::parse(THIRD)?;
-    assert!(matches!(merge(&mut conn, &cap()?, (nadia, 1), (unknown, 0)).await, Err(MergeError::NotFound)));
+    assert!(matches!(merge(&mut conn, &cap()?, (nadia, 1), (unknown, 0), now()?).await, Err(MergeError::NotFound)));
     assert_eq!(text(&pool, ALL).await?, before);
     Ok(())
 }
@@ -442,4 +446,43 @@ async fn ac_p1_t16_merge_busy_only_for_a_conflict() -> TestResult {
         assert_eq!(matches!(MergeError::from(error), MergeError::Busy), busy, "{state}");
     }
     Ok(())
+}
+
+/// Le droit de traiter les demandes est relu dans la transaction (AC-RBAC-6-4) : un retrait en cours est attendu, puis vu.
+#[tokio::test]
+async fn ac_p2_t39_merge_rechecks_the_right() -> TestResult {
+    let (pool, _db) = seeded().await?;
+    let before = text(&pool, ALL).await?;
+    for lose in ["UPDATE agents SET disabled_at = now()", "UPDATE agents SET disabled_at = NULL, role = 'viewer'"] {
+        sqlx::query(lose).execute(&pool).await?;
+        let refused = merged(&pool, NADIA, KARIM).await?;
+        assert!(matches!(refused, Err(MergeError::Denied)), "{lose} : {refused:?}");
+    }
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let mut removal = pool.begin().await?;
+    sqlx::query("UPDATE agents SET disabled_at = now()").execute(&mut *removal).await?;
+    let (refused, committed) = tokio::join!(merged(&pool, NADIA, KARIM), release(&pool, removal));
+    committed?;
+    assert!(matches!(refused?, Err(MergeError::Denied)));
+    assert_eq!(text(&pool, ALL).await?, before);
+
+    // Compte tenu trop longtemps : occupé, pas une panne.
+    sqlx::query("UPDATE agents SET disabled_at = NULL").execute(&pool).await?;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM agents FOR UPDATE").execute(&mut *held).await?;
+    let refused = merged(&pool, NADIA, KARIM).await?;
+    assert!(matches!(refused, Err(MergeError::Busy)), "{refused:?}");
+    held.rollback().await?;
+    sqlx::query("ALTER TABLE agent_grants RENAME TO agent_grants_x").execute(&pool).await?;
+    let refused = merged(&pool, NADIA, KARIM).await?;
+    assert!(matches!(refused, Err(MergeError::Store(_))), "une panne reste une panne : {refused:?}");
+    sqlx::query("ALTER TABLE agent_grants_x RENAME TO agent_grants").execute(&pool).await?;
+    assert_eq!(merged(&pool, NADIA, KARIM).await??, 1);
+    Ok(())
+}
+
+/// Valide `removal` quand le geste l'attend, et pas avant : la base montre l'attente.
+async fn release(pool: &PgPool, removal: sqlx::Transaction<'static, sqlx::Postgres>) -> TestResult {
+    testkit::db::wait_for_locks(pool, 1).await?;
+    Ok(removal.commit().await?)
 }

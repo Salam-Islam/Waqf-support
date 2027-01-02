@@ -281,7 +281,7 @@ async fn one(
     let Some(id) = find(&state.pool, pick.number).await? else { return Ok(false) };
     let Some(conversation) = PgRepo::new(state.pool.clone()).load(id).await? else { return Ok(false) };
     let Some(body) = bodies.get(key_of(conversation.language().map(Locale::as_str))) else { return Ok(false) };
-    let cap = can_reply(&who.principal).map_err(|_| RepoError::BulkReplyDenied)?;
+    let cap = can_reply(&who.principal).map_err(|_| RepoError::Denied)?;
     let message = new_message_id(&state.pool).await?;
     let command = Command::SendPublicReply { cap, expected: pick.version, message };
     let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {

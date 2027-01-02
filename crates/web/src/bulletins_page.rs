@@ -442,6 +442,11 @@ pub(crate) async fn create(State(state): State<AppState>, editor: Editor, header
     let said = match write.await {
         Ok(_) => Said { done: Some("kb-bulletin-created"), ..Said::default() },
         Err(error) => match refusal(&error) {
+            // Un brouillon n'exige que D13 : c'est lui qui vient d'être retiré.
+            Some((StatusCode::FORBIDDEN, field, _)) => {
+                let why = (StatusCode::FORBIDDEN, field, "kb-error-denied-write");
+                Said { error: Some(why), typed, ..Said::default() }
+            }
             Some(why) => Said { error: Some(why), typed, ..Said::default() },
             None => return internal(&error),
         },

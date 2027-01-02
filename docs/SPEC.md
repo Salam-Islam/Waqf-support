@@ -116,7 +116,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
     d'audit par rôle touché et un email à chaque administrateur et propriétaire actifs.
   - **AC-RBAC-6-3** : aucune attente par défaut. Si le propriétaire en coche une (1 à 168 heures), un droit ajouté, et l'attente raccourcie ou
     décochée, attendent la durée en vigueur ; un droit retiré n'attend jamais. Une base restaurée abandonne un ajout qui attendait.
-  - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, le lien d'invitation de qui n'a plus D16
+  - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, comme écrire un article, créer un bulletin, corriger ou fusionner des fiches et ajouter une note ; le lien d'invitation de qui n'a plus D16
     n'est plus acceptable. Un compte bloqué après un changement (G6) ne donne aucun droit par le tableau ; il peut en retirer. Un agent et les comptes
     qu'il a fait entrer, à toute profondeur, ne comptent pas comme deux personnes pour l'accord du bot.
   - **AC-RBAC-6-5** : seul un propriétaire ouvre `/admin/role-rights`. Il voit le tableau, qui gagne et qui perd quoi, ce qui attend et comment
