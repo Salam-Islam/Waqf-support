@@ -1121,7 +1121,7 @@ async fn protected(app: &Router, who: &str) -> R<String> {
 }
 
 /// P5-T17 : le propriétaire règle les deux protections du bot, l'administrateur les lit et annule ce qui attend, les
-/// autres rôles ne voient rien. Au départ : aucun délai (24 heures proposées), et « changements à risque ».
+/// autres rôles ne voient rien. Au départ : aucun délai (24 heures proposées), et jamais de deuxième personne (P5-T17c).
 #[tokio::test]
 async fn ac_p5_t17_protections_by_role() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -1146,7 +1146,7 @@ async fn ac_p5_t17_protections_by_role() -> R<()> {
     let html = protected(&app, &owner).await?;
     assert!(html.contains(r#"name="bot_lockout_on" value="on" aria"#), "décochée au départ : {html}");
     assert!(html.contains(r#"name="bot_lockout_hours" value="24" min="1" max="168""#), "{html}");
-    assert!(html.contains(r#"<option value="risky" selected>"#) && html.matches("<option").count() == 4, "{html}");
+    assert!(html.contains(r#"<option value="never" selected>"#) && html.matches("<option").count() == 4, "{html}");
     assert_eq!((html.matches(" disabled").count(), html.matches("<button").count()), (0, 1), "{html}");
     assert!(!html.contains("aria-invalid") && !html.contains("Un changement attend"), "{html}");
     for language in ["fr", "en", "ar"] {
@@ -1169,7 +1169,14 @@ async fn ac_p5_t17_nothing_waits_until_the_delay_is_ticked() -> R<()> {
     let app = app(&pool)?;
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(1)).await?;
     changed(&pool, NOW).await?;
+    // Jamais de deuxième personne au départ (P5-T17c) : rien ne devient plus souple, rien à rappeler.
     let html = get(&app, &format!("{BOT}?bot_lockout_hours=&bot_second_person=never"), &owner).await?.1;
+    assert!(html.contains(r#"id="settings-bot""#) && !html.contains("Une personne qui publie seule"), "{html}");
+    sqlx::query("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'risky'")
+        .execute(&pool)
+        .await?;
+    let html = get(&app, &format!("{BOT}?bot_lockout_hours=&bot_second_person=never"), &owner).await?.1;
+    assert!(html.contains("Une personne qui publie seule"), "{html}");
     assert!(html.contains("<td>aucun délai</td><td>aucun délai</td><td>pas de changement</td>"), "{html}");
     let row = "<td>Pour les changements à risque</td><td>Jamais : chacun publie seul</td><td>tout de suite</td>";
     assert!(html.contains(row) && html.contains(r#"id="settings-bot""#), "{html}");

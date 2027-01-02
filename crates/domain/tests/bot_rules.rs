@@ -24,7 +24,7 @@ fn no_wait(second: SecondPersonPolicy) -> BotRules {
 
 #[test]
 fn ac_p5_t17_no_wait_unless_asked() -> R {
-    assert_eq!(BotRules::default(), no_wait(Risky));
+    assert_eq!(BotRules::default(), no_wait(Never), "ni attente, ni deuxième personne (P5-T17c)");
     assert_eq!(KeyLockout::default().hours(), 24, "durée proposée");
     for hours in [0, 169] {
         assert_eq!(KeyLockout::from_hours(hours), None);

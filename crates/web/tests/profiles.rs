@@ -150,8 +150,8 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Appliquer le profil « Petite équipe »"), "{html}");
     assert!(html.contains("<td>Allumée</td><td>Coupée</td><td>tout de suite</td>"), "{html}");
-    let agents = format!("{risky}, sauf si un administrateur ou un propriétaire publie");
-    assert!(html.contains(&format!("<td>{risky}</td><td>{agents}</td><td>plus tard</td>")), "{html}");
+    let alone = "Jamais : chacun publie seul";
+    assert!(html.contains(&format!("<td>{risky}</td><td>{alone}</td><td>plus tard</td>")), "{html}");
     assert!(html.contains(r#"datetime="2026-12-01T00:54Z">2026-12-01 00:54 UTC"#), "{html}");
     assert!(html.contains("Un profil ne supprime rien") && html.contains("Une personne qui publie seule"), "{html}");
     assert!(!html.contains("Il faudra toujours deux") && !html.contains("celui-ci le remplace"), "{html}");
@@ -173,7 +173,7 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
         assert_eq!(save(&app, &owner, wrong, true).await?.status(), StatusCode::UNPROCESSABLE_ENTITY, "{wrong:?}");
     }
     assert_eq!(save(&app, &owner, small, true).await?.status(), StatusCode::NO_CONTENT);
-    let waiting = (1, false, Some("risky".to_owned()), Some("risky_agents".to_owned()));
+    let waiting = (1, false, Some("risky".to_owned()), Some("never".to_owned()));
     assert_eq!(stored(&pool).await?, waiting);
     key(&pool).await?;
     let stale = save(&app, &owner, small, true).await?;
@@ -186,7 +186,7 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     let home = get(&app, "/admin?q=profil", &owner).await?.1;
     assert!(home.contains(r#"href="/admin/profiles""#) && home.contains("<bdi>Petite équipe</bdi>"), "{home}");
     assert!(ask("small-team").await?.1.contains("rien à changer"));
-    let html = ask("solo").await?.1;
+    let html = ask("controlled").await?.1;
     assert!(html.contains("celui-ci le remplace") && html.contains(r#"name="routing" value="off""#), "{html}");
     assert_eq!(stored(&pool).await?, waiting);
 
@@ -205,6 +205,33 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     let html = ask("controlled").await?.1;
     assert!(html.contains("<td>24 heures</td><td>2 heures</td><td>plus tard</td>"), "{html}");
     assert!(html.contains("celui-ci le remplace") && html.contains("recevront un email"), "{html}");
+    Ok(())
+}
+
+/// P5-T17c : les réglages de départ valent ceux de « Seul » sans que personne l'ait choisi. La page ne le prétend pas, et le
+/// choisir s'applique, sinon l'étape du guide de mise en route ne finirait jamais.
+#[tokio::test]
+async fn ac_p5_t17_untouched_settings_follow_no_profile() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let owner = account(&pool, "owner", 1).await?;
+    let solo = format!("{CONFIRM}?profile=solo");
+    let now = async || Ok::<_, Box<dyn Error>>(get(&app, PAGE, &owner).await?.1);
+    assert!(now().await?.contains("<b>Réglages choisis un par un</b>"));
+    let html = get(&app, &solo, &owner).await?.1;
+    assert!(html.contains(r#"id="settings-profile""#) && !html.contains("rien à changer"), "{html}");
+    assert!(html.contains("recevront un email") && !html.contains("Une personne qui publie seule"), "{html}");
+    key(&pool).await?;
+    assert_eq!(save(&app, &owner, ["0", "on", "solo"], true).await?.status(), StatusCode::NO_CONTENT);
+    assert!(store::first_setup::read(&pool).await?.profile);
+    assert_eq!(stored(&pool).await?, (1, true, Some("never".to_owned()), None), "le choix est gardé en base");
+    assert!(now().await?.contains("<b>Seul</b>"));
+    assert!(get(&app, &solo, &owner).await?.1.contains("rien à changer"));
+    // Réglés un par un comme « Seul » : c'est dit, même sans profil appliqué.
+    sqlx::query("UPDATE service_settings SET setup_profile = false").execute(&pool).await?;
+    assert!(now().await?.contains("<b>Seul</b>"));
+    let html = get(&app, &solo, &owner).await?.1;
+    assert!(html.contains(r#"id="settings-profile""#) && !html.contains("recevront un email"), "{html}");
     Ok(())
 }
 

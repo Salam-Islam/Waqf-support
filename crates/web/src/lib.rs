@@ -398,7 +398,7 @@ pub struct Options {
     /// Bot public (P5-T4), éteint sauf réglage ; il n'est servi qu'avec le formulaire.
     /// `None` : l'écran « Site public » décide, éteint au départ (P2-T37d).
     pub bot: Option<BotSource>,
-    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; changements à risque sauf réglage.
+    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) ; jamais sauf réglage (P5-T17c).
     pub bot_second: SecondPersonPolicy,
     /// File de la tâche qui écrit les copies complètes (P2-T13d).
     pub copies: Option<tokio::sync::mpsc::Sender<store::full_copies::Order>>,
