@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use domain::limits::{RECONCILE_PASS_BUDGET, RECONCILE_POLL_INTERVAL};
+use domain::limits::{DATABASE_RETRY_INTERVAL, RECONCILE_PASS_BUDGET, RECONCILE_POLL_INTERVAL};
 use domain::mailbox::{MailFolder, SourceError};
 use domain::ports::{Clock, MailboxListing};
 use domain::timestamp::Timestamp;
@@ -198,7 +198,7 @@ impl Verdict {
     }
 }
 
-/// La tâche : un passage, le verdict publié, une pause de `RECONCILE_POLL_INTERVAL`, jusqu'à l'arrêt.
+/// La tâche : un passage, le verdict publié, une pause de `RECONCILE_POLL_INTERVAL` (d'abord `DATABASE_RETRY_INTERVAL`, doublée à chaque échec, si la base l'a empêché), jusqu'à l'arrêt.
 pub async fn run<L, F, C, P>(pool: &PgPool, connect: F, clock: &C, verdict: &Verdict, pause: &mut P)
 where
     L: MailboxListing + Send,
@@ -206,20 +206,26 @@ where
     C: Clock,
     P: Pause,
 {
+    let mut retry = DATABASE_RETRY_INTERVAL;
     loop {
         let (timed, done) = pass_log::watch(Task::Reconcile, pass(pool, &connect, clock)).await;
-        match done {
+        let wait = match done {
             Ok(done) => {
                 verdict.set(done.latest);
                 timed.done(u64::from(done.reports));
+                retry = DATABASE_RETRY_INTERVAL;
+                RECONCILE_POLL_INTERVAL
             }
             Err(error) => {
                 tracing::error!(%error, "rapprochement en panne : passage impossible, nouvel essai");
                 verdict.set_broken();
                 timed.failed(0);
+                let wait = retry;
+                retry = retry.saturating_mul(2).min(RECONCILE_POLL_INTERVAL);
+                wait
             }
-        }
-        if !pause.pause(RECONCILE_POLL_INTERVAL).await {
+        };
+        if !pause.pause(wait).await {
             return;
         }
     }

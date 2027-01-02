@@ -192,6 +192,10 @@ pub const ERASURE_RELIST_ALERT_PASSES: u32 = 60;
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).
 pub const AUDIT_ANCHOR_POLL_INTERVAL: Duration = Duration::from_hours(1);
+/// Rapprochement et empreinte de l'audit : premier nouvel essai d'un passage que la base a empêché, puis le double à chaque échec, jusqu'à
+/// la pause normale (un passage peut échouer après son envoi : sans cela, un email partirait chaque minute). Au redémarrage du serveur, l'application
+/// part avant la base : attendre une heure laisserait `/tasksz`, donc l'alerte extérieure (P2-T7c), en panne tout ce temps.
+pub const DATABASE_RETRY_INTERVAL: Duration = Duration::from_mins(1);
 /// Empreinte de l'audit : le contrôle relit les dernières empreintes parties (400 : plus d'un an d'envois quotidiens).
 pub const AUDIT_ANCHORS_CHECKED: u32 = 400;
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
