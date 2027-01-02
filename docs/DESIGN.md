@@ -55,7 +55,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Montrer le nécessaire, replier le rare (P1-T26) : dans la liste, la demande ouverte a un fond, pas de cadre (le cadre est au focus).
   « Fusionner », « Exporter » et « Effacer » sont sous « Gérer cette personne », et les pages rares sous « Plus » ; tout ce qui est
   replié reste dans Ctrl K. Un choix du panneau (`select.calme`) se lit comme un texte et prend son cadre au survol et
-  au focus. Champ de réponse vide et sans curseur : mise en forme, aperçu et délai d'annulation s'effacent sans perdre leur place.
+  au focus. La note interne a les mêmes boutons de mise en forme (P1-T31). Champ vide et sans curseur : mise en forme, aperçu et délai d'annulation s'effacent sans perdre leur place.
 - Ctrl Entrée (Cmd Entrée sur Mac) envoie la réponse ou range la note, par le même chemin que le bouton : même délai d'annulation,
   mêmes confirmations. Entrée seule va à la ligne.
 - Panneau (P1-T22b) : ouvert d'office à partir de 85 rem (1360 px), il garde le dernier choix sur l'appareil (`localStorage`,

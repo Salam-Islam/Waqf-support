@@ -1,0 +1,4 @@
+{#- Couches du dessin : dans la rangée du dessin et, au téléphone, dans « Gérer le bot » (P1-T31). #}
+{%- for other in *layers %}
+{% if *other == layer %}<span class="ici" aria-current="page">{{ tr.msg(other.key()) }}</span>{% else %}<a href="/bot?{% for flow in flows %}{% if flow.here %}flow={{ flow.id }}&#38;{% endif %}{% endfor %}{% if live %}version=live&#38;{% endif %}layer={{ other.code() }}">{{ tr.msg(other.key()) }}</a>{% endif %}
+{%- endfor %}

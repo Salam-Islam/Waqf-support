@@ -82,6 +82,12 @@
 {%- if follows && !example %}
 <details class="menu" id="bot-gerer" data-menu><summary class="button button-neutral">{{ tr.msg("bot-manage") }} <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#chevron"/></svg></summary>
 <div class="menu-choix" role="group" aria-label="{{ tr.msg("bot-manage") }}">
+{%- if drawn.is_some() && !layers.is_empty() %}
+<div class="couches" role="group" aria-labelledby="couches-titre">
+<p id="couches-titre">{{ tr.msg("layer-title") }}</p>
+{% include "bot_layers.html" %}
+</div>
+{%- endif %}
 <a href="/bot/flows">{{ tr.msg("flows-link") }}</a>
 <a href="/bot/todo">{{ tr.msg("bot-todo-title") }}{% if let Some(late) = review %} <span class="mark">{{ tr.with("bot-review-menu", tr.msg(late)) }}</span>{% endif %}</a>
 <a href="/bot/figures">{{ tr.msg("figures-title") }}</a>
@@ -118,10 +124,8 @@
 </nav>
 {%- endif %}
 {%- if !layers.is_empty() %}
-<nav class="bascule" aria-label="{{ tr.msg("layer-title") }}">
-{%- for other in *layers %}
-{% if *other == layer %}<span class="ici" aria-current="page">{{ tr.msg(other.key()) }}</span>{% else %}<a href="/bot?{% for flow in flows %}{% if flow.here %}flow={{ flow.id }}&#38;{% endif %}{% endfor %}{% if live %}version=live&#38;{% endif %}layer={{ other.code() }}">{{ tr.msg(other.key()) }}</a>{% endif %}
-{%- endfor %}
+<nav class="bascule couches" aria-label="{{ tr.msg("layer-title") }}">
+{% include "bot_layers.html" %}
 </nav>
 {%- endif %}
 {%- if let Some(sides) = sides %}

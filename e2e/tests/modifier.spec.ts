@@ -2330,6 +2330,50 @@ test("ac_p5_t18_short_header_on_a_phone_e2e", async ({ page, context }, info) =>
   expect(problems).toEqual([]);
 });
 
+// Sur un téléphone (P1-T31), « Montrer » est rangé dans « Gérer le bot » : la rangée du dessus rend sa place au dessin.
+test("ac_p1_t31_layers_are_in_the_bot_menu_on_a_phone_e2e", async ({ page, context }, info) => {
+  const problems = listen(page);
+  for (const [lang, title, width] of [["fr", "Montrer", 390], ["ar", "إظهار", 390], ["fr", "Montrer", 320]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await speak(context, lang);
+    await page.goto("/bot");
+    const where = `${lang} ${width}`;
+    const row = page.locator(".bot-barre > .couches");
+    const group = page.locator("#bot-gerer").getByRole("group", { name: title });
+    await expect(row, where).toBeHidden();
+    // Le dessin prend la place rendue, sans faire défiler la page.
+    if (width === 390) {
+      await page.locator('[data-vue="dessin"]').click();
+      const { bottom, top } = (await page.locator(".canevas").evaluate((e) => e.getBoundingClientRect().toJSON())) as { bottom: number; top: number };
+      expect(bottom, where).toBeLessThanOrEqual(844);
+      expect(bottom, where).toBeGreaterThan(820);
+      expect(top, where).toBeLessThan(260);
+    }
+    // Au clavier : le menu dit ce qui est montré, et un choix y mène.
+    await page.locator("#bot-gerer > summary").press("Enter");
+    await expect(group.locator('[aria-current="page"]'), where).toHaveCount(1);
+    await expect(group.locator("a"), where).toHaveCount(3);
+    for (const box of await group.locator("a").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().height))) expect(box, where).toBeGreaterThanOrEqual(44);
+    await look(page, info, `couches-${lang}-${width}`);
+    await group.locator('a[href$="layer=translations"]').press("Enter");
+    await expect(page).toHaveURL(/layer=translations/);
+    await expect(page.locator(".bloc-couche").first(), where).toBeAttached();
+    // Menu fermé, la page dit encore ce qu'elle montre.
+    await expect(page.locator(".bot-couche"), where).toBeVisible();
+    await page.locator("#bot-gerer > summary").click();
+    await expect(group.locator('a[href$="layer=translations"]'), where).toHaveCount(0);
+    await group.locator('a[href$="layer=texts"]').click();
+    await expect(page.locator(".bloc-couche"), where).toHaveCount(0);
+  }
+  // Sur un grand écran, tout reste en vue, et le menu ne le répète pas.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/bot");
+  await expect(page.locator(".bot-barre > .couches")).toBeVisible();
+  await page.locator("#bot-gerer > summary").click();
+  await expect(page.locator("#bot-gerer").getByRole("group", { name: "Montrer" })).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
 // Moins de gestes (P5-T18f) : la palette s'ouvre à côté du « + », quelques lettres mènent à la sorte, et les boutons s'écrivent à la suite.
 test("ac_p5_t18_a_block_built_from_the_keyboard_e2e", async ({ page, context }, info) => {
   const problems = listen(page);

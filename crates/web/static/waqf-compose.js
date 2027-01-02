@@ -1,11 +1,13 @@
-// Boutons de mise en forme du champ de réponse (P1-T19c). Ils écrivent dans le texte la syntaxe lue par
+// Boutons de mise en forme de la réponse (P1-T19c) et de la note interne (P1-T31). Ils écrivent dans le texte la syntaxe lue par
 // `domain::richtext` : `**gras**`, `- liste`, `[libellé](https://adresse)`. La réponse envoyée reste du texte ; sans
 // script, les boutons restent cachés et la syntaxe se tape à la main. Le dialogue « Aperçu de l'email » est ouvert ici.
 "use strict";
 (() => {
   const field = () => document.getElementById("reply-body");
   // Remplace [start, end[ par `text`, puis sélectionne [from, to[. `insertText` garde l'annulation (Ctrl Z).
+  // Un texte qui dépasserait la limite du champ n'est pas écrit : le navigateur en couperait la fin.
   const put = (area, start, end, text, from, to) => {
+    if (area.maxLength >= 0 && text.length > end - start && area.value.length - (end - start) + text.length > area.maxLength) return area.focus();
     area.focus();
     area.setSelectionRange(start, end);
     if (!document.execCommand("insertText", false, text)) {
@@ -77,8 +79,8 @@
   };
   document.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest(".reply-tools [data-format]") : null;
-    const area = field();
-    if (button && area && Object.hasOwn(actions, button.dataset.format)) actions[button.dataset.format](area);
+    const area = button?.closest("form")?.querySelector("textarea");
+    if (area && Object.hasOwn(actions, button.dataset.format)) actions[button.dataset.format](area);
   });
   // Ctrl Entrée (Cmd Entrée sur Mac) dans le champ : même chemin qu'un clic sur « Envoyer » ou « Ajouter la note » (annulation,
   // fichier en route, collègue qui écrit). Une touche tenue n'envoie qu'une fois (P1-T26).
@@ -94,7 +96,7 @@
     const key = (event.key || "").toLowerCase();
     const isB = key === "b" || (!/^[a-z]$/.test(key) && event.code === "KeyB");
     if (!isB || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
-    if (event.target !== field()) return;
+    if (!(event.target instanceof HTMLTextAreaElement) || !event.target.matches("#reply-body, #note-body")) return;
     event.preventDefault();
     actions.bold(event.target);
   });
