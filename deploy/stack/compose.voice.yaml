@@ -50,6 +50,8 @@ services:
       timeout: 3s
       # Une voix en cours occupe les processeurs quelques secondes.
       retries: 6
+      # Il n'écoute qu'une fois le modèle chargé.
+      start_period: 90s
     # Le petit modèle occupe 0,4 Gio ; un plus gros demande plus (WAQF_VOICE_MEMORY de waqf.env).
     mem_limit: ${WAQF_VOICE_MEMORY:-768m}
     memswap_limit: ${WAQF_VOICE_MEMORY:-768m}

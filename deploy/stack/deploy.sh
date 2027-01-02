@@ -81,8 +81,10 @@ voice=non
 if grep -Eq "^[[:space:]]*url[[:space:]]*=[[:space:]]*[\"']http://voice:8080/v1[\"']" "$CONFIG"; then
 	voice=oui
 	files+=(--file "$DIR/compose.voice.yaml")
-	[[ -r $STATE/voice/${WAQF_VOICE_FILE:-ggml-small-q5_1.bin} ]] ||
-		die "modèle de voix absent ($STATE/voice/${WAQF_VOICE_FILE:-ggml-small-q5_1.bin}) : lancer voice-model.sh, ou retirer [voice] (OPERATIONS §2)"
+	model=$STATE/voice/${WAQF_VOICE_FILE:-ggml-small-q5_1.bin}
+	# Lisible par tous : le conteneur tourne sous un autre utilisateur.
+	[[ -f $model && $(stat -L -c %A "$model") == ???????r?? && $(stat -L -c %A "$STATE/voice") == ?????????[xt] ]] ||
+		die "modèle de voix absent ou illisible par le conteneur ($model) : lancer voice-model.sh, ou retirer [voice] (OPERATIONS §2)"
 elif grep -Eq '^[[:space:]]*\[voice\]' "$CONFIG"; then
 	echo "deploy.sh : [voice] ne vise pas \"http://voice:8080/v1\" : serveur de l'organisation, service de voix de la pile non ajouté (OPERATIONS §2)" >&2
 fi

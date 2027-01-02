@@ -595,9 +595,17 @@ fn ac_p1_t25_deploy_adds_the_voice_only_when_asked() -> TestResult {
     let (bare, config) = prepared("voice-bare", on, Some("autre.bin"))?;
     let out = bare.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &config)])?;
     assert!(!out.status.success() && has(&out, "voice-model.sh"));
+    // Posé à la main, fermé aux autres : le conteneur ne le lirait pas.
+    let (file, folder) = (bare.0.join("state/voice/autre.bin"), bare.0.join("state/voice"));
+    let named = [("FAKE_HEALTHY", new.as_str()), ("WAQF_CONFIG", &config), ("WAQF_VOICE_FILE", "autre.bin")];
+    for (path, closed, open) in [(&file, 0o640, 0o644), (&folder, 0o750, 0o755)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(closed))?;
+        let out = bare.run(&new, &named)?;
+        assert!(!out.status.success() && has(&out, "illisible par le conteneur"), "{}", path.display());
+        fs::set_permissions(path, fs::Permissions::from_mode(open))?;
+    }
     assert!(bare.calls().is_empty(), "refusé avant tout outil : {:?}", bare.calls());
     // Le modèle choisi par l'organisation.
-    let named = [("FAKE_HEALTHY", new.as_str()), ("WAQF_CONFIG", &config), ("WAQF_VOICE_FILE", "autre.bin")];
     assert!(bare.run(&new, &named)?.status.success());
     Ok(())
 }

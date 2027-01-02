@@ -35,7 +35,7 @@ if [[ -f $TARGET/$NAME ]] && intact "$TARGET/$NAME"; then
 fi
 part=$(mktemp "$TARGET/.$NAME.XXXXXX")
 trap 'rm -f "$part"' EXIT
-curl --fail --silent --show-error --location --proto '=https' --max-time 1800 --output "$part" "$URL" || die "téléchargement en échec, rien n'est changé"
+curl --fail --silent --show-error --location --proto '=https' --max-time 1800 --max-filesize 200000000 --output "$part" "$URL" || die "téléchargement en échec, rien n'est changé"
 intact "$part" || die "empreinte du fichier reçu inattendue, rien n'est changé"
 chmod 644 "$part"
 mv "$part" "$TARGET/$NAME"

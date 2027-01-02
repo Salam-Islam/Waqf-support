@@ -92,11 +92,11 @@ pub fn heard(text: &str) -> Result<String, HeardError> {
 }
 
 fn is_digit(c: char) -> bool {
-    c.is_ascii_digit() || ('٠'..='٩').contains(&c)
+    c.is_ascii_digit() || ('٠'..='٩').contains(&c) || ('۰'..='۹').contains(&c)
 }
 
 /// Ce qui peut séparer deux groupes de chiffres.
-const MARKS: [char; 4] = ['.', ',', ' ', '٬'];
+const MARKS: [char; 5] = ['.', ',', ' ', '٬', '،'];
 
 /// « 10.482 », « 31 200 » et « 10,010 » deviennent 10482, 31200 et 10010 ; « 1.5 » et « 01 234 » restent.
 fn ungrouped(line: &str) -> String {
@@ -128,7 +128,7 @@ fn in_groups(number: &str) -> bool {
     let Some(mark) = marks.next() else { return false };
     let mut parts = number.split(mark).map(|part| part.chars().count());
     marks.all(|other| other == mark)
-        && !number.starts_with(['0', '٠'])
+        && !number.starts_with(['0', '٠', '۰'])
         && parts.next().is_some_and(|head| head <= 3)
         && parts.all(|group| group == 3)
 }
