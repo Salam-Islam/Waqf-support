@@ -13,7 +13,7 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
-    image: clamav/clamav-debian:1.5.5@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    image: clamav/clamav-debian:1.5.5@sha256:e5e9d956ed5e67841bb82c082f65ffd0057b15d70cbcf3a4524ce2f2ce8fd72e
     # Utilisateur clamav de l'image, à qui sont ses signatures ; jamais root.
     user: "1000:1000"
     entrypoint: ["/usr/sbin/clamd", "--config-file=/etc/waqf/clamd.conf"]
@@ -44,7 +44,7 @@ services:
   # Mise à jour des signatures : seul conteneur de l'option qui sort vers Internet, et il ne voit aucun fichier reçu.
   freshclam:
     logging: *logging
-    image: clamav/clamav-debian:1.5.5@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    image: clamav/clamav-debian:1.5.5@sha256:e5e9d956ed5e67841bb82c082f65ffd0057b15d70cbcf3a4524ce2f2ce8fd72e
     user: "1000:1000"
     entrypoint: ["/usr/bin/freshclam", "--daemon", "--config-file=/etc/waqf/freshclam.conf"]
     read_only: true
