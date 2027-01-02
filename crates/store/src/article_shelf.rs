@@ -10,8 +10,8 @@ use domain::{ArticleId, CollectionId, Locale, Timestamp, Version, limits};
 use sqlx::{Connection, PgConnection};
 
 use crate::articles::{
-    ArticlesError, CREATE_LOCK, Link, instant, link, lock_at, record, stamp_reviewed, state, still_publisher,
-    stored_revision, titles_json, write_state,
+    ArticlesError, CREATE_LOCK, Link, instant, link, lock_at, record, stamp_reviewed, state, still_editor,
+    still_publisher, stored_revision, titles_json, write_state,
 };
 
 /// Remplace les métadonnées (`article.described`) ; l'article redevient un brouillon, la version visible garde les siennes.
@@ -23,6 +23,7 @@ pub async fn describe(
     now: Timestamp,
 ) -> Result<Version, ArticlesError> {
     let mut tx = conn.begin().await?;
+    still_editor(&mut tx, editor, now).await?;
     let locked = lock_at(&mut tx, id, expected).await?;
     let to = locked.state.revised().map_err(ArticlesError::Refused)?;
     sqlx::query(
@@ -56,6 +57,7 @@ pub async fn confirm(
     now: Timestamp,
 ) -> Result<(), ArticlesError> {
     let mut tx = conn.begin().await?;
+    still_editor(&mut tx, editor, now).await?;
     let locked = lock_at(&mut tx, id, expected).await?;
     if !matches!(locked.state, ArticleState::Published { .. }) {
         return Err(ArticlesError::Refused(ArticleError::State));
@@ -76,6 +78,7 @@ pub async fn relocate(
     now: Timestamp,
 ) -> Result<Version, ArticlesError> {
     let mut tx = conn.begin().await?;
+    still_editor(&mut tx, editor, now).await?;
     let locked = lock_at(&mut tx, id, expected).await?;
     let to = locked.state.revised().map_err(ArticlesError::Refused)?;
     if locked.latest.is_some() {

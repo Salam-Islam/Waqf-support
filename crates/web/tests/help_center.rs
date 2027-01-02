@@ -2334,3 +2334,52 @@ async fn ac_p4_t4_screen_chooses_products() -> R {
     assert_eq!(writer.get(&uri).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
+
+/// Droit d'écrire retiré pendant l'envoi : rien d'écrit, et le refus parle d'écrire, pas de publier (AC-RBAC-6-4).
+#[tokio::test]
+async fn ac_p2_t39_writing_refused_says_which_right_is_lost() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let writer = Agent::writer(&pool).await?;
+    let desk = Desk { pool: &pool, who: writer.id };
+    let shelf = collection(&pool, "debuter", r#"{"fr": "Débuter"}"#).await?;
+    let (id, revision) = written(&desk, &writer, shelf, "a", "Texte").await?;
+    let said = "vous n'avez plus le droit de modifier le centre d'aide".replace('\'', "&#39;");
+    let bulletin = [("severity", "3"), ("hours", "24"), ("title-fr", "Écran noir"), ("message-fr", "Nous cherchons.")];
+    let removal = lost(&pool).await?;
+    let (sent, committed) = tokio::join!(writer.post("/kb/bulletins", &bulletin), release(&pool, removal));
+    committed?;
+    let (code, _, html) = sent?;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert!(html.contains(&said) && html.contains("Écran noir"), "{html}");
+
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let removal = lost(&pool).await?;
+    let (sent, committed) =
+        tokio::join!(writer.step(id, "submit", (revision, "Titre", "Texte"), false), release(&pool, removal));
+    committed?;
+    let (code, _, html) = sent?;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert!(html.contains(&said), "{html}");
+    assert_eq!(status(&pool, id).await?.0, "draft");
+    // Un geste public, lui, parle de publier.
+    sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
+    let (code, _, html) = writer.step(id, "publish", (revision, "Titre", "Texte"), true).await?;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert!(html.contains("pas le droit de publier") && !html.contains(&said), "{html}");
+    let bulletins: i64 = sqlx::query_scalar("SELECT count(*) FROM bulletins").fetch_one(&pool).await?;
+    assert_eq!(bulletins, 0);
+    Ok(())
+}
+
+/// Un retrait de rôle en cours, pas encore validé.
+async fn lost(pool: &PgPool) -> R<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut removal = pool.begin().await?;
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&mut *removal).await?;
+    Ok(removal)
+}
+
+/// Valide `removal` quand le geste l'attend, et pas avant : la base montre l'attente.
+async fn release(pool: &PgPool, removal: sqlx::Transaction<'static, sqlx::Postgres>) -> R {
+    testkit::db::wait_for_locks(pool, 1).await?;
+    Ok(removal.commit().await?)
+}

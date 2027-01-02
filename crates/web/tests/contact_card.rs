@@ -320,3 +320,23 @@ async fn ac_p1_t16_card_needs_the_right_and_a_living_card() -> R<()> {
     assert_eq!(b.send(form).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
+
+/// Droit retiré pendant l'envoi : 403, rien d'écrit (AC-RBAC-6-4).
+#[tokio::test]
+async fn ac_p2_t39_card_refused_when_the_right_is_lost() -> R<()> {
+    let b = bench().await?;
+    let form = filled(&b.open().await?, ["Nadia", "fr", "lilas", "note"])?;
+    let mut removal = b.pool.begin().await?;
+    sqlx::query("UPDATE agents SET role = 'viewer'").execute(&mut *removal).await?;
+    let (sent, committed) = tokio::join!(b.send(form), release(&b.pool, removal));
+    committed?;
+    assert_eq!(sent?.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.card().await?, "Nadia B.|-|-|-");
+    Ok(())
+}
+
+/// Valide `removal` quand le geste l'attend, et pas avant : la base montre l'attente.
+async fn release(pool: &PgPool, removal: sqlx::Transaction<'static, sqlx::Postgres>) -> R<()> {
+    testkit::db::wait_for_locks(pool, 1).await?;
+    Ok(removal.commit().await?)
+}

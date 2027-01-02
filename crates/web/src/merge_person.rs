@@ -66,7 +66,7 @@ fn told(error: &MergeError) -> Option<&'static str> {
         MergeError::TooLarge => "merge-too-large",
         MergeError::Stale => "merge-stale",
         MergeError::Busy => "merge-busy",
-        MergeError::Store(_) | MergeError::Audit(_) => return None,
+        MergeError::Denied | MergeError::Store(_) | MergeError::Audit(_) => return None,
     })
 }
 
@@ -189,10 +189,11 @@ pub(crate) async fn post(
             return Err(MergeError::Stale);
         }
         let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
-        contact_merge::merge(&mut conn, &cap, kept, other).await
+        contact_merge::merge(&mut conn, &cap, kept, other, state.clock.now()).await
     };
     match merged.await {
         Ok(_) => no_store([("HX-Redirect", format!("/c/{}?fiche=merged", number.to_text(prefix)))].into_response()),
+        Err(MergeError::Denied) => StatusCode::FORBIDDEN.into_response(),
         Err(error) => match told(&error) {
             Some(key) => show(&state, &headers, (&cap, &principal), number, Some(typed), Some(key)).await,
             None => failure(&error),

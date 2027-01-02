@@ -199,7 +199,9 @@ pub(crate) async fn save(
             return Err(CardError::Stale);
         }
         match parsed(&typed, &shown(&card)) {
-            Ok(edit) => contact_card::edit(&mut conn, &cap, number, (contact, &revision), &edit).await.map(|_| None),
+            Ok(edit) => contact_card::edit(&mut conn, &cap, number, (contact, &revision), &edit, state.clock.now())
+                .await
+                .map(|_| None),
             Err(refusal) => Ok(Some(refusal)),
         }
     };
@@ -212,6 +214,7 @@ pub(crate) async fn save(
         Err(CardError::Stale) => conflict("card-stale"),
         Err(CardError::Busy) => conflict("card-busy"),
         Err(CardError::Gone) => return StatusCode::NOT_FOUND.into_response(),
+        Err(CardError::Denied) => return StatusCode::FORBIDDEN.into_response(),
         Err(error) => return failure(&error),
     };
     show(&state, &headers, &principal, number, (contact, revision), typed, Some(refusal)).await
