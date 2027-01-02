@@ -16,7 +16,7 @@ Une seule pile sert partout, pour l'essai comme pour la production : `deploy/sta
 
 | Manque | Qui peut le lever |
 |---|---|
-| Alerte depuis une autre machine : aujourd'hui, seul `/healthz` se surveille de l'extérieur (le site répond, rien de plus). Une tâche de fond bloquée ou une sauvegarde en échec ne préviennent personne (P2-T7c) | le projet, avec H |
+| Alerte depuis une autre machine : l'outil est prêt (`sudo waqf watch`), il reste à choisir la machine ou le service qui préviendra (3.4). Dans un cluster, seul `/healthz` se surveille pour l'instant (P2-T7c) | H |
 | Restauration complète sur une machine neuve : outils prêts, exercice jamais joué (étape 4) | H |
 | Test d'intrusion (P8-T1) | P |
 | Sauvegarde de la base une fois par nuit : une panne du disque peut perdre **jusqu'à un jour** de travail de l'équipe, alors que l'objectif écrit est de 15 minutes. Les emails reçus se relisent depuis la boîte, pas les réponses, notes et statuts. L'accepter par écrit, ou attendre P2-T7d | P décide |
@@ -81,8 +81,8 @@ demandes, 60 pages par seconde, 300 emails reçus d'un coup. La première ligne 
 | 3.1 | Première sauvegarde | H | `sudo waqf backup` | `sudo waqf status` : « Tout va bien. » |
 | 3.2 | Copie chiffrée hors du serveur | H | OPERATIONS §3, « Copie hors du serveur » : clé, espace verrouillé, puis `sudo waqf offsite` | chez le fournisseur, un objet affiche son verrou de 30 jours |
 | 3.3 | Ranger à part, hors du serveur : la clé privée de la copie, `reply_key`, `ip_hash_key`, les mots de passe des boîtes. **Sans eux, la copie ne suffit pas** | H | coffre de mots de passe et second support | une seconde personne a ouvert le coffre |
-| 3.4 | Surveiller `https://<domaine>/healthz` depuis une autre machine | H | votre outil de surveillance | alerte reçue après un arrêt volontaire de `caddy` |
-| 3.5 | En attendant P2-T7c : lire chaque jour l'état du serveur | H | `sudo waqf status` (code 1 si un point est à voir) et `systemctl --failed` | nom de la personne chargée, et de sa remplaçante |
+| 3.4 | Alerte depuis une autre machine : elle attend un appel régulier de ce serveur, et lit `https://<domaine>/healthz` | H | OPERATIONS §4, « Alerte extérieure », puis `sudo waqf watch` | fausse alerte reçue, puis une vraie après un arrêt volontaire de `caddy` |
+| 3.5 | Qui reçoit l'alerte, et qui la remplace | H | réglages de l'outil de surveillance | les deux personnes ont reçu la fausse alerte |
 | 3.6 | Antivirus, si la taille de la machine le permet | H | OPERATIONS §2, « Installer l'antivirus » | `waqf-compose ps clamd` : « healthy » |
 | 3.7 | Mises à jour : prévenir, ou installer seul | P | « Réglages », « Mises à jour » | choix enregistré |
 
@@ -141,7 +141,7 @@ l'ancien outil : les deux ne doivent jamais répondre ensemble. Remettre aussi l
 
 | Quand | Quoi | Où |
 |---|---|---|
-| Chaque jour | `sudo waqf status` et la page des écarts | OPERATIONS §4 |
+| Chaque jour | La page des écarts ; `sudo waqf status` si l'alerte extérieure n'est pas réglée | OPERATIONS §4 |
 | Chaque mois | Restauration complète (4.5, sorties vers le courrier fermées **avant**) ; une vérification de l'audit | OPERATIONS §3 et §4 |
 | 35 jours après 3.2 | Les copies du premier jour ont disparu chez le fournisseur | OPERATIONS §3 |
 | Chaque trimestre | Revue des accès, page « Équipe » | SECURITY §15 |

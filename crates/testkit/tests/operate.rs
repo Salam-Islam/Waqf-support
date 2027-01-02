@@ -181,9 +181,21 @@ fn ac_p2_t54_status_names_every_problem() -> TestResult {
         assert_eq!(said.code, Some(1), "{expected} : {}", said.text);
         assert!(said.text.contains(expected) && said.text.contains("1 point(s) à voir"), "{expected} : {}", said.text);
     }
+    let last = fs::File::options().write(true).open(server.root().join("backups/restore-check.last"))?;
+    last.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(17 * 24 * 3600))?;
+    let said = server.run(&["status"], "", &[])?;
+    assert!(said.code == Some(1) && said.text.contains("plus essayée"), "{}", said.text);
     fs::write(server.root().join("backups/restore-check.last"), "ECHEC 2027-01-03T05:00:00Z chaîne rompue\n")?;
     let said = server.run(&["status"], "", &[])?;
     assert!(said.code == Some(1) && said.text.contains("chaîne rompue"), "{}", said.text);
+    // Jamais essayée : normal la première semaine, plus au bout de deux.
+    fs::remove_file(server.root().join("backups/restore-check.last"))?;
+    let said = server.run(&["status"], "", &[])?;
+    assert!(said.code == Some(0) && said.text.contains("pas encore essayée"), "{}", said.text);
+    let installed = fs::File::options().append(true).open(server.root().join("stack/waqf.env"))?;
+    installed.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(17 * 24 * 3600))?;
+    let said = server.run(&["status"], "", &[])?;
+    assert!(said.code == Some(1) && said.text.contains("jamais essayée"), "{}", said.text);
     Ok(())
 }
 

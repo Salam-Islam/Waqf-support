@@ -252,9 +252,11 @@ async fn ac_p2_t10_task_runs_until_stop_and_publishes_the_verdict() -> TestResul
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "rapprochement")]);
     assert_eq!((verdict.gaps(), verdict.broken()), (1, false));
     app.close().await;
-    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    let mut pause = Scripted { delays: Vec::new(), answers: vec![true; 7] };
     run(&app, open, &clock(std::time::Duration::ZERO)?, &verdict, &mut pause).await;
     assert_eq!((verdict.gaps(), verdict.broken()), (1, true));
+    // Serveur redémarré : la base arrive après. Une base qui reste en panne est redemandée de moins en moins souvent.
+    assert_eq!(pause.delays, [1, 2, 4, 8, 16, 32, 60, 60].map(std::time::Duration::from_mins));
     Ok(())
 }
 
