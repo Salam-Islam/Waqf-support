@@ -17,7 +17,7 @@ use store::profile::{ProfileError, apply};
 use store::service_settings::SettingsReauth;
 use store::sessions::ReauthPurpose;
 
-use crate::admin_bot_rules::{Moment, delay, moment, second_key, stored};
+use crate::admin_bot_rules::{Moment, delay, frees, moment, second_key, stored};
 use crate::admin_settings::{field, internal};
 use crate::bot_switch::{Lock, lock};
 use crate::inbox::Nav;
@@ -50,9 +50,9 @@ struct Read {
 }
 
 impl Read {
-    /// Le profil suivi. Les réglages de départ n'en suivent aucun : personne n'a encore choisi.
+    /// Le profil suivi. Tant que rien n'est enregistré, aucun : personne n'a encore choisi.
     fn profile(&self) -> Option<Profile> {
-        (self.applied || self.version > 0).then(|| Profile::of(self.routing, self.schedule)).flatten()
+        (self.version > 0).then(|| Profile::of(self.routing, self.schedule)).flatten()
     }
 }
 
@@ -141,6 +141,7 @@ struct ConfirmPage<'a> {
     profile: (&'static str, &'static str),
     /// Il faudra toujours deux personnes.
     two_needed: bool,
+    alone: bool,
     effects: Vec<Effect>,
     /// Heure où commence ce qui attend.
     from: Option<Moment>,
@@ -177,11 +178,12 @@ pub(crate) async fn confirm(
         Err(error) => return internal(&error),
     };
     // Jamais appliqué, un profil déjà suivi s'applique quand même : le guide de mise en route attend ce choix (P2-T42a).
-    if applied && new == old && routing == profile.routing() {
+    let written = version == 0 || new != old;
+    if applied && !written && routing == profile.routing() {
         return show(&state, &headers, &principal, (StatusCode::OK, Some(("profile-same", false)))).await;
     }
     // Le blocage d'un compte qui vient de changer ne concerne que les protections du bot.
-    let lock = if new == old { Ok(None) } else { lock(&state, principal.agent()).await };
+    let lock = if written { lock(&state, principal.agent()).await } else { Ok(None) };
     let lock = match lock {
         Ok(lock) => lock,
         Err(error) => return internal(&error),
@@ -224,10 +226,11 @@ pub(crate) async fn confirm(
             purpose: "sensitive_settings",
             profile: (profile.as_str(), name(Some(profile))),
             two_needed: wanted.second == SecondPersonPolicy::Always,
+            alone: frees(now.second, wanted.second),
             effects,
             from: new.next.map(|(_, at)| moment(at)),
             replaces: old.next.is_some() && new != old,
-            told: new != old,
+            told: written,
             version,
             routing,
             lock,

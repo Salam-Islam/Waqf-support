@@ -196,7 +196,7 @@ async fn ac_p2_t36_profile_deletes_nothing() -> R {
             assert!(after.get(table).is_some_and(|after| after.is_superset(lines)), "{profile:?} {table}");
         }
         assert_eq!(kept().await?, settings, "{profile:?}");
-        (version, routing) = (version + 1, profile.routing());
+        (version, routing) = (state(&pool, NOW).await?.3, profile.routing());
     }
     Ok(())
 }

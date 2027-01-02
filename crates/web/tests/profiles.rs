@@ -186,7 +186,7 @@ async fn ac_p2_t36_profile_shows_before_applying() -> R {
     let home = get(&app, "/admin?q=profil", &owner).await?.1;
     assert!(home.contains(r#"href="/admin/profiles""#) && home.contains("<bdi>Petite équipe</bdi>"), "{home}");
     assert!(ask("small-team").await?.1.contains("rien à changer"));
-    let html = ask("solo").await?.1;
+    let html = ask("controlled").await?.1;
     assert!(html.contains("celui-ci le remplace") && html.contains(r#"name="routing" value="off""#), "{html}");
     assert_eq!(stored(&pool).await?, waiting);
 
@@ -220,17 +220,18 @@ async fn ac_p5_t17_untouched_settings_follow_no_profile() -> R {
     assert!(now().await?.contains("<b>Réglages choisis un par un</b>"));
     let html = get(&app, &solo, &owner).await?.1;
     assert!(html.contains(r#"id="settings-profile""#) && !html.contains("rien à changer"), "{html}");
+    assert!(html.contains("recevront un email") && !html.contains("Une personne qui publie seule"), "{html}");
     key(&pool).await?;
     assert_eq!(save(&app, &owner, ["0", "on", "solo"], true).await?.status(), StatusCode::NO_CONTENT);
     assert!(store::first_setup::read(&pool).await?.profile);
-    assert_eq!(stored(&pool).await?, (0, true, None, None), "rien à changer");
+    assert_eq!(stored(&pool).await?, (1, true, Some("never".to_owned()), None), "le choix est gardé en base");
     assert!(now().await?.contains("<b>Seul</b>"));
     assert!(get(&app, &solo, &owner).await?.1.contains("rien à changer"));
     // Réglés un par un comme « Seul » : c'est dit, même sans profil appliqué.
-    sqlx::query("UPDATE service_settings SET setup_profile = false, bot_version = 1, bot_lockout_hours = 24, bot_second_person = 'never'")
-        .execute(&pool)
-        .await?;
+    sqlx::query("UPDATE service_settings SET setup_profile = false").execute(&pool).await?;
     assert!(now().await?.contains("<b>Seul</b>"));
+    let html = get(&app, &solo, &owner).await?.1;
+    assert!(html.contains(r#"id="settings-profile""#) && !html.contains("recevront un email"), "{html}");
     Ok(())
 }
 

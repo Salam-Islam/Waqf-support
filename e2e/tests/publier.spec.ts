@@ -372,7 +372,7 @@ test("ac_p2_t36_profile_e2e", async ({ page, context }, info) => {
   await expect(page.getByRole("status").filter({ hasText: "Profil appliqué." })).toBeVisible();
   await expect(page.locator("#profil-actuel")).toContainText("Petite équipe");
   await expect(page.getByRole("radio", { name: "Petite équipe" })).toBeChecked();
-  expect(sql(kept)).toBe("f||");
+  expect(sql(kept)).toBe("f|never|");
   await everywhere(page, context, info, "profils-applique");
   sql("UPDATE service_settings SET routing_on = true, bot_version = 0, bot_lockout_hours = NULL, bot_second_person = NULL, bot_next_lockout_hours = NULL, bot_next_second_person = NULL, bot_next_at = NULL;");
   expect(problems).toEqual([]);

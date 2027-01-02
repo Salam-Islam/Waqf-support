@@ -471,7 +471,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   arrêté, motif, qui, quand, et si ce site montre ou non cette version au public), avec « Arrêter le bot… » (motif à choisir, aucun coché
   d'avance) et « Relancer le bot… » (`/bot/resume`, P5-T5c2, `web::bot_switch`). « Revenir à la version N… » y est
   proposé pour la version d'avant, et sur la page de chaque ancienne version (**Existe**, P5-T6d, `/bot/history/{n}/back`, `web::bot_back`) :
-  ce que les visiteurs verraient de différent, l'accord d'une deuxième personne si ce n'est pas la version d'avant, une note, et le bouton plein
+  ce que les visiteurs verraient de différent, l'accord d'une deuxième personne si l'organisation l'a choisi et que ce n'est pas la version d'avant, une note, et le bouton plein
   « Laisser la version N » ; revenir est le bouton neutre, après la clé d'accès. Un lien sorti de la liste ou une version illisible se dit avant la clé.
   Ensuite, « Relire et mettre en ligne » liste les changements écartés par le retour qui bloquent, et eux seuls (`bot_rollback::blocking`, même
   règle que la mise en ligne) : chacun se reprend d'un geste (la valeur en ligne revient, dans la bibliothèque pour le texte d'une réponse ; sans valeur en ligne, la page dit quoi faire) ou se
@@ -624,7 +624,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
 |---|---|
 | Intercom : l'aperçu demande d'enregistrer et de corriger d'abord toutes les erreurs ([aide](https://www.intercom.com/help/en/articles/6611595-using-the-bot-builder)) | Aperçu toujours ouvert à côté, qui suit chaque geste, même sur un parcours inachevé |
 | Intercom : versions et retour arrière arrivés en [mars 2026](https://www.intercom.com/changes/en/134017-workflow-version-history-and-rollback) seulement ; le journal ne dit pas ce qui a changé ([demande](https://community.intercom.com/ideas/more-granular-information-in-change-log-15613)) | Annuler et refaire (50 gestes), versions figées, liste de ce qui change bloc par bloc |
-| Intercom : un collègue peut écraser le travail d'un autre, pas de relecture avant la mise en ligne ([demande](https://community.intercom.com/ideas/better-more-collaborative-workflow-edit-process-8273)) | Conflit dit sans perte, page « Relire et mettre en ligne », deuxième personne pour un changement à risque |
+| Intercom : un collègue peut écraser le travail d'un autre, pas de relecture avant la mise en ligne ([demande](https://community.intercom.com/ideas/better-more-collaborative-workflow-edit-process-8273)) | Conflit dit sans perte, page « Relire et mettre en ligne », deuxième personne pour un changement à risque, au choix de l'organisation |
 | Intercom : un très grand parcours peut ne plus s'enregistrer ([rapport](https://community.intercom.com/workflows-7/workflow-not-saving-or-setting-live-13623)) | Bornes connues d'avance ; chaque geste s'enregistre seul |
 | Landbot : page encombrée quand le parcours grandit ([avis](https://wotnot.io/blog/landbot-review), écrit par un concurrent) | « Ranger », vue en liste, sous-parcours, conseil au-delà de 80 blocs |
 | Typebot : relier les blocs et régler les variables déroute au début ([avis](https://www.capterra.com/p/233968/Typebot/reviews/)) | « + » sur chaque sortie, menu « Où ça mène », bouton « Insérer : Prénom » au lieu d'un code à taper |
@@ -665,7 +665,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   montre avec l'écran suivant, dans l'ordre du parcours, et s'ouvre dans un nouvel onglet : les réponses déjà tapées restent. Le site, ou « YouTube »
   et le début, est écrit à côté. Une seule adresse pour toutes les langues, sous une seule écriture ; une vidéo ne garde que son identifiant et son
   début. Un site sorti de la liste : erreur « prêt », import et mise en service refusés, brouillon toujours lisible pour le corriger. Une adresse ou
-  un libellé neufs demandent la deuxième personne, comme un lien dans une réponse.
+  un libellé neufs sont des changements à risque (deuxième personne, si l'organisation l'a choisie), comme un lien dans une réponse.
 - **Classer** : le classement se déduit de la suite des sorties rejouée par le serveur, jamais de ce que dit la page ; sans chemin vérifié, aucun
   classement. Chaque étiquette une fois ; le dernier produit et la dernière priorité du chemin l'emportent, et le produit choisi par la personne
   passe avant celui du bot. Appliqué à la création, avant la répartition, au nom du système. Une étiquette fusionnée depuis cède la place à celle
@@ -689,7 +689,7 @@ Le 26 décembre, le propriétaire a demandé un bot que l'équipe compose librem
   chaque langue servie, tient en 300 caractères sur une ligne, sans citation ni coordonnées. Quatre images au plus avec un
   même écran, leur place réservée : les boutons ne bougent pas quand elles arrivent. La bibliothèque est celle du centre d'aide : qui modifie
   l'un ou l'autre (D10 ou D13) envoie une image et revoit toutes celles qui y sont rangées. Copie en attente, refusée ou absente : erreur « prêt ».
-  Une image neuve, remplacée ou décrite autrement demande la deuxième personne. Bot arrêté : ses images ne sont plus publiques. Une version caviardée
+  Une image neuve, remplacée ou décrite autrement est un changement à risque (deuxième personne, si l'organisation l'a choisie). Bot arrêté : ses images ne sont plus publiques. Une version caviardée
   libère les siennes, effacées 30 jours après leur envoi si rien d'autre ne les cite. La règle CSP de la page n'admet les images de l'outil que si le
   parcours montré en a une.
 
@@ -752,7 +752,7 @@ Pour ce qui n'attend pas de réponse : une idée, une traduction à corriger, un
   - Le numéro d'une entrée se calcule sur la clé du navigateur et le contenu : un renvoi retrouve la même, sans table de plus.
   - Mêmes limites que le formulaire, comptées à part : 10 essais par IP et 60 par réseau en 10 minutes, 30 envois gardés par réseau et 120 en
     tout par heure. 50 000 entrées par liste ; au-delà, l'envoi est refusé, la page le dit, et une ligne `ERROR` aussi.
-  - Ajouter ou modifier le bloc demande une deuxième personne, comme une question : la page y envoie des réponses.
+  - Ajouter ou modifier le bloc est un changement à risque, comme une question (deuxième personne, si l'organisation l'a choisie) : la page y envoie des réponses.
 
 - **Existe** (P5-T16c1 à c4, `web::bot_lists`, `web::bot_entries`, `store::bot_entries`, `/bot/lists`) : l'écran. Toutes les listes ensemble par défaut ; l'état se change sur la ligne, qui reste en place pour pouvoir se raviser ; note, doublons et
   suppression sur la page de l'entrée. La recherche ignore accents et casse, lit réponses, emails et notes de toutes les listes, archivées
