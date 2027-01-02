@@ -4,8 +4,8 @@
 use ai::budget::{DailyBudget, Ledger, Usage};
 use ai::llm::{LlmClient, LlmError};
 use ai::personal::Known;
-use ai::profile::Hosting;
-use ai::recap::recap;
+use ai::profile::{Hosting, Profile};
+use ai::recap::{self, recap};
 use ai::translate::{self, Extent, NoText};
 use domain::Timestamp;
 use domain::ai_run::Reason;
@@ -33,7 +33,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
         } else {
             (left.calls == 0).then_some(Reason::Budget)
         };
-        let worst = if barred.is_some() { Usage::default() } else { translate::worst(profile) };
+        let worst = if barred.is_some() { Usage::default() } else { worst(profile) };
         let plan = Plan { model: &self.model, rules_version: translate::RULES_VERSION, worst };
         let Some(job) = ai_texts::claim(&mut *self.pool.acquire().await?, plan, now).await? else { return Ok(false) };
         let of = match job.work {
@@ -75,6 +75,16 @@ impl<C: LlmClient + Sync> Drafter<C> {
     }
 }
 
+/// Dépense au pire, notée avant de savoir quel texte vient : deux appels d'un résumé, ou une longue traduction.
+fn worst(profile: &Profile) -> Usage {
+    let (one, two) = (translate::worst(profile), recap::worst(profile));
+    Usage {
+        calls: one.calls.max(two.calls),
+        input_tokens: one.input_tokens.max(two.input_tokens),
+        output_tokens: one.output_tokens.max(two.output_tokens),
+    }
+}
+
 /// Dit la panne au journal ; rend ce que l'agent lira.
 fn told(failed: &NoText) -> Reason {
     let reason = reason(failed);
@@ -102,6 +112,15 @@ mod tests {
     use super::*;
     use ai::context::ContextError;
     use ai::translate::Unfaithful;
+
+    /// P6-T13 : la dépense notée d'avance couvre un résumé (deux appels) comme une longue traduction.
+    #[test]
+    fn ac_p6_t13_worst_spending_covers_both_texts() {
+        let profile = Profile::local();
+        let long = translate::worst(&profile);
+        let expected = Usage { calls: 2, input_tokens: 48_000, output_tokens: long.output_tokens.max(1_200) };
+        assert_eq!(worst(&profile), expected);
+    }
 
     /// Chaque façon de ne pas traduire dit à l'agent la raison qui l'aide.
     #[test]
