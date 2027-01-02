@@ -209,7 +209,7 @@ async fn rollback(pool: &PgPool, n: u32, target: i64, second: SecondPersonPolicy
 async fn ac_p5_t3_risky_change_needs_second_person() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
-    let risky_only = SecondPersonPolicy::default();
+    let risky_only = SecondPersonPolicy::Risky;
     let plain = reviewed(&pool).await?;
     risky(&pool).await?;
     let seen = reviewed(&pool).await?;
@@ -234,6 +234,24 @@ async fn ac_p5_t3_risky_change_needs_second_person() -> R {
     rename(&pool, 11, "Code perdu").await?;
     assert_eq!(publish(&pool, 12, risky_only).await?, Ok(3));
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions WHERE approver_id IS NOT NULL").await?, 1);
+    Ok(())
+}
+
+/// P5-T17c : tant que personne n'a rien réglé, une personne met en ligne seule, même un changement à risque et même un
+/// retour à une ancienne version. Un choix déjà enregistré reste celui de l'organisation.
+#[tokio::test]
+async fn ac_p5_t17_nobody_else_asked_by_default() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    risky(&pool).await?;
+    let server = SecondPersonPolicy::default();
+    run(&pool, "UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'risky'").await?;
+    assert_eq!(publish(&pool, 10, server).await?, NEEDED, "choix gardé");
+    run(&pool, "UPDATE service_settings SET bot_lockout_hours = NULL, bot_second_person = NULL").await?;
+    assert_eq!(publish(&pool, 10, server).await?, Ok(2));
+    rename(&pool, 11, "Code perdu").await?;
+    assert_eq!(publish(&pool, 12, server).await?, Ok(3));
+    assert_eq!(rollback(&pool, 13, 1, server).await?, Ok(4));
     Ok(())
 }
 

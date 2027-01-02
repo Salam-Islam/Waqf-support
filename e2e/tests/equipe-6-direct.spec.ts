@@ -1421,3 +1421,152 @@ test("ac_p1_t9c_cancel_without_answer_never_says_gone_e2e", async ({ browser }, 
   await expect(tab.locator("#request-error p")).toContainText("Pas de réponse du serveur");
   await context.close();
 });
+
+test("ac_p2_t12_browser_notifications_e2e", async ({ browser }, info) => {
+  // P2-T12g (F-NOTIF-3) : chacun active les notifications pour ce navigateur ; une demande qui arrive est annoncée une seule fois,
+  // même avec deux onglets, et seulement quand on n'est pas sur l'outil ; un clic l'ouvre. Le navigateur de test n'affiche pas de
+  // vraie notification et se croit toujours regardé : `Notification` et `hasFocus` sont remplacés, le reste est le vrai parcours.
+  test.setTimeout(120_000);
+  type Shown = { title: string; body: string; click: () => void };
+  type Fake = { shown: Shown[]; focused: boolean };
+  const words = {
+    fr: { start: "Activer les notifications", stop: "Désactiver les notifications", on: "Activées dans ce navigateur.", off: "Désactivées", refused: "bloque les notifications", absent: "ne peut pas afficher", trial: "Les notifications sont activées.", one: "Nouvelle demande", many: "Plusieurs nouvelles demandes" },
+    ar: { start: "تفعيل الإشعارات", stop: "إيقاف الإشعارات", on: "مفعّلة في هذا المتصفح.", off: "متوقفة", refused: "يحظر هذا المتصفح", absent: "لا يستطيع هذا المتصفح", trial: "الإشعارات مفعّلة.", one: "طلب جديد", many: "عدة طلبات جديدة" },
+  } as const;
+  const arrive = (...subjects: string[]) => {
+    const numbers = subjects.map((subject) => replyableConversation(subject));
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number IN (${numbers.join(",")})`);
+    return numbers;
+  };
+  for (const [language, colorScheme, width] of [["fr", "light", 1280], ["ar", "dark", 360]] as const) {
+    const w = words[language];
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width });
+    await context.addInitScript(() => {
+      const page = window as unknown as { fake: Fake; answer?: string };
+      page.fake = { shown: [], focused: false };
+      document.hasFocus = () => page.fake.focused;
+      const state = () => window.localStorage.getItem("essai.permission") ?? "default";
+      class Fake extends EventTarget {
+        static get permission() { return state(); }
+        static requestPermission() {
+          const answer = window.localStorage.getItem("essai.reponse") ?? "granted";
+          if (answer !== "telephone") window.localStorage.setItem("essai.permission", answer);
+          return Promise.resolve(answer === "telephone" ? "granted" : answer);
+        }
+        constructor(title: string, options: { body: string }) {
+          super();
+          if (window.localStorage.getItem("essai.reponse") === "telephone") throw new TypeError("Illegal constructor");
+          page.fake.shown.push({ title, body: options.body, click: () => this.dispatchEvent(new Event("click")) });
+        }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", { value: Fake });
+    });
+    const shown = (on: Page) => on.evaluate(() => (window as unknown as { fake: Fake }).fake.shown.map(({ title, body }) => `${title} : ${body}`));
+    const focus = (on: Page, focused: boolean) => on.evaluate((yes) => {
+      (window as unknown as { fake: Fake }).fake.focused = yes;
+      window.dispatchEvent(new Event(yes ? "focus" : "blur"));
+    }, focused);
+    const click = (on: Page) => on.evaluate(() => (window as unknown as { fake: Fake }).fake.shown.at(-1)?.click());
+    const stored = (on: Page, prefix: string) => on.evaluate((start) => {
+      const key = Object.keys(window.localStorage).find((name) => name.startsWith(start));
+      return key ? window.localStorage.getItem(key) : null;
+    }, prefix);
+    const title = language === "ar" ? "دعم الوقف" : "Waqf Support";
+    const errors = consoleErrors(tab);
+    await tab.goto("/passkeys");
+    const button = tab.locator("#nouvelles");
+    const status = tab.locator("#nouvelles-status");
+    await expect(button).toHaveText(w.start);
+    // Refusées, puis un téléphone qui ne sait pas les afficher : rien ne s'active, et la page dit pourquoi.
+    for (const [answer, said] of [["denied", w.refused], ["telephone", w.absent]] as const) {
+      await tab.evaluate((value) => window.localStorage.setItem("essai.reponse", value), answer);
+      await button.press("Enter");
+      await expect(status).toContainText(said);
+      await expect(button).toHaveText(w.start);
+      expect(await stored(tab, "waqf.nouvelles:")).toBeNull();
+    }
+    await tab.evaluate(() => window.localStorage.setItem("essai.reponse", "granted"));
+    const baseline = tab.waitForResponse((r) => r.url().endsWith("/arrivals"));
+    await button.press("Enter");
+    await expect(status).toContainText(w.on);
+    await expect(button).toHaveText(w.stop);
+    expect(await shown(tab)).toEqual([`${title} : ${w.trial}`]);
+    expect((await baseline).status()).toBe(200);
+    await tab.locator("#account-browser").scrollIntoViewIfNeeded();
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.screenshot({ path: info.outputPath(`p2-t12g-${language}-${colorScheme}-${width}.png`), fullPage: true });
+    // Deux onglets, aucun regardé : un seul l'annonce, sans rien dire de la demande. Un clic l'ouvre à côté de cette page.
+    const other = await context.newPage();
+    const otherErrors = consoleErrors(other);
+    await other.goto("/inbox");
+    const [first] = arrive(`Objet secret ${language}`);
+    await expect.poll(() => shown(tab), { timeout: 10_000 }).toEqual([`${title} : ${w.trial}`, `${title} : ${w.one}`]);
+    expect(await shown(other)).toEqual([]);
+    const opened = context.waitForEvent("page");
+    await click(tab);
+    const beside = await opened;
+    await expect(beside).toHaveURL(new RegExp(`/c/WS-${first}$`));
+    await beside.close();
+    // La suivante attend, pour réunir un afflux. De retour sur l'outil avant elle : vue, elle n'est plus annoncée ensuite.
+    const [held] = arrive(`Arrivée retenue ${language}`);
+    await tab.waitForTimeout(2000);
+    expect(await stored(tab, "waqf.nouvelles-vues:")).not.toContain(`WS-${held}`);
+    await focus(tab, true);
+    await expect.poll(() => stored(tab, "waqf.nouvelles-vues:")).toContain(`WS-${held}`);
+    await focus(tab, false);
+    // L'onglet regardé prend le relais. Tant qu'on est sur l'outil, rien : la demande compte comme vue, même après être parti.
+    const taken = other.waitForResponse((r) => r.url().endsWith("/arrivals"));
+    await focus(other, true);
+    await taken;
+    const seen = other.waitForResponse((r) => r.url().endsWith("/arrivals"));
+    const [second] = arrive(`Arrivée regardée ${language}`);
+    await seen;
+    await expect.poll(() => stored(other, "waqf.nouvelles-vues:")).toContain(`WS-${second}`);
+    await focus(other, false);
+    // Plusieurs à la fois : une seule notification, qui mène à la file.
+    arrive(`Afflux 1 ${language}`, `Afflux 2 ${language}`);
+    await expect.poll(() => shown(other), { timeout: 10_000 }).toEqual([`${title} : ${w.many}`]);
+    expect(await shown(tab)).toHaveLength(2);
+    await click(other);
+    await expect(other).toHaveURL(/\/inbox$/);
+    // L'onglet qui écoutait est fermé : un autre prend sa place.
+    const relay = tab.waitForResponse((r) => r.url().endsWith("/arrivals"));
+    await other.close();
+    await relay;
+    // Éteintes dans un onglet : plus rien n'est lu ni annoncé nulle part, même après un rechargement.
+    const asked: string[] = [];
+    context.on("request", (r) => { if (/\/(arrivals|events)$/.test(r.url())) asked.push(r.url()); });
+    await button.press("Enter");
+    await expect(status).toContainText(w.off);
+    const before = await shown(tab);
+    for (const reload of [false, true]) {
+      if (reload) await tab.reload();
+      await expect(button).toHaveText(w.start);
+      asked.length = 0;
+      arrive(`Après arrêt ${reload} ${language}`);
+      await tab.waitForTimeout(2500);
+      expect([asked, await shown(tab)]).toEqual([[], reload ? [] : before]);
+    }
+    // Déconnexion dans un autre onglet (requête retenue : la session sert aux essais suivants) : celui qui écoutait se tait.
+    const again = tab.waitForResponse((r) => r.url().endsWith("/arrivals"));
+    await button.press("Enter");
+    await again;
+    const leaving = await context.newPage();
+    await leaving.route("**/logout", (route) => route.fulfill({ status: 200, headers: { "HX-Redirect": "/healthz" } }));
+    await leaving.goto("/passkeys");
+    await leaving.setViewportSize(wideLaptop);
+    await leaving.locator(".profile-menu > summary").click();
+    await leaving.locator('form[hx-post="/logout"] button').click();
+    await expect(leaving).toHaveURL(/healthz/);
+    await expect(tab.locator("#nouvelles")).toHaveCount(0);
+    asked.length = 0;
+    arrive(`Après la déconnexion ${language}`);
+    await tab.waitForTimeout(2500);
+    expect([asked, await shown(tab)]).toEqual([[], [`${title} : ${w.trial}`]]);
+    expect([errors, otherErrors]).toEqual([[], []]);
+    await context.close();
+  }
+});

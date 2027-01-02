@@ -31,3 +31,8 @@ priority = 100
 [[profile.default.overrides]]
 filter = "(package(web) and binary(parole)) or (package(jobs) and binary(drafts)) or (package(domain) and binary(/^parole/))"
 priority = 100
+
+# Profils et protections du bot (P5-T17c) : même raison.
+[[profile.default.overrides]]
+filter = "(package(store) and binary(profile)) or (package(web) and (binary(profiles) or binary(admin_settings) or test(ac_p5_t17_)))"
+priority = 100

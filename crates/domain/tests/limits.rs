@@ -75,7 +75,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!((limits::AUDIT_EXPORT_MAX_PER_WINDOW, limits::AUDIT_EXPORT_WINDOW.as_secs()), (10, 3600)); // PLAN P2-T24
     assert_eq!(limits::SECRET_FILE_MAX_BYTES, 4 * limits::KIB);
     assert_eq!(limits::INVITATION_VALIDITY.as_secs(), 48 * 3600);
-    assert_eq!(limits::DB_ACQUIRE_TIMEOUT.as_secs(), 2); // /readyz répond vite quand la base ne répond pas
+    // `/readyz` répond vite quand la base ne répond pas ; attente du compteur des retards (PLAN P2-T56e).
+    assert_eq!((limits::DB_ACQUIRE_TIMEOUT.as_secs(), limits::LATE_COUNTS_WAIT.as_secs()), (2, 5));
     assert_eq!(limits::ENROLMENT_VALIDITY.as_secs(), 5 * 60);
     assert_eq!(limits::ENROLMENT_PENDING_MAX, 64);
     assert_eq!(limits::AGENT_DISPLAY_NAME_MAX_CHARS, 80);
@@ -698,4 +699,10 @@ fn ac_p1_t22_phone_limits() {
 #[test]
 fn ac_p1_t30_greeting_limits() {
     assert_eq!((limits::GREETING_MAX_PARTS, limits::GREETING_MAX_WORDS), (3, 8));
+}
+
+/// P2-T12g : une demande n'est « nouvelle » pour le navigateur que dix minutes, et la réponse est bornée.
+#[test]
+fn ac_p2_t12_arrivals_limits() {
+    assert_eq!((limits::ARRIVALS_WINDOW, limits::ARRIVALS_MAX), (Duration::from_mins(10), 50)); // P2-T12g
 }

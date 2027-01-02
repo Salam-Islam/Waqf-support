@@ -521,6 +521,10 @@ pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);
 /// Attente maximale d'une connexion à PostgreSQL (`/readyz` répond 503 au-delà au lieu de rester bloqué).
 pub const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Attente maximale du calcul des retards lancé par un autre écran (P2-T56e) : au-delà, 503 comme faute de connexion. Un calcul
+/// prend 0,3 s à dix fois le volume prévu, et un écran en attend deux au plus.
+pub const LATE_COUNTS_WAIT: Duration = Duration::from_secs(5);
+
 /// `Retry-After` d'une page refusée faute de connexion libre à la base (P2-T56b), en secondes.
 pub const CROWDED_RETRY_SECS: u16 = 5;
 
@@ -693,6 +697,10 @@ pub const EVENTS_SESSION_RECHECK: Duration = Duration::from_secs(30);
 /// Attente au hasard, au plus, avant cette lecture : un changement réveille tous les flux au même instant. L'annonce
 /// reste sous les 2 s d'AC-INBOX-1.
 pub const EVENTS_SESSION_SPREAD: Duration = Duration::from_millis(250);
+/// Notifications du navigateur (P2-T12g) : une demande est « nouvelle » pendant ce temps. Un navigateur coupé ou en veille plus
+/// longtemps n'annonce donc pas, au retour, tout ce qu'il a manqué. Au plus `ARRIVALS_MAX` numéros par réponse, les plus récents.
+pub const ARRIVALS_WINDOW: Duration = Duration::from_mins(10);
+pub const ARRIVALS_MAX: u32 = 50;
 
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).

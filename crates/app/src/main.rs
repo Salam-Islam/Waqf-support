@@ -138,7 +138,7 @@ struct Config {
     /// Bot public (P5-T4). Absent : l'écran « Site public » décide (P2-T37d). `off` ou `example` (bot d'exemple du dépôt) : fixé ici, l'écran n'y peut rien. `live` : version en ligne jusqu'au premier choix à l'écran. Sans effet sans formulaire ouvert.
     #[serde(default)]
     bot_source: Option<String>,
-    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) : `risky` (absent : pareil), `always`, `risky_agents` ou `never`. Ne vaut que jusqu'au premier réglage fait à l'écran (P5-T17).
+    /// Accord d'une deuxième personne avant de mettre le bot en ligne (P5-T6e) : `never` (absent : pareil), `risky_agents`, `risky` ou `always`. Ne vaut que jusqu'au premier réglage fait à l'écran (P5-T17).
     #[serde(default)]
     bot_second_person: Option<String>,
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
@@ -315,14 +315,6 @@ fn help_center(config: &Config) -> Result<web::HelpCenter> {
 /// Le réglage `bot_source` de la configuration.
 fn bot_source(config: &Config) -> Result<Option<web::BotSource>> {
     Ok(config.bot_source.as_deref().map(web::BotSource::parse).transpose()?)
-}
-
-/// Le rappel écrit au journal à chaque démarrage quand la règle des deux personnes est levée.
-fn weakened(policy: SecondPersonPolicy) -> Option<&'static str> {
-    (policy == SecondPersonPolicy::Never).then_some(
-        "bot_second_person = \"never\" : une seule personne suffit pour mettre en ligne un changement à risque du bot, \
-         tant qu'un propriétaire n'a rien réglé à l'écran",
-    )
 }
 
 /// Le réglage `bot_second_person` de la configuration.
@@ -2080,9 +2072,6 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     let (contact_form, form_ground) = (contact_form(&config)?, Some(form_ground(&config)?));
     let bot = bot_source(&config)?;
     let bot_second = bot_second_person(&config)?;
-    if let Some(warning) = weakened(bot_second) {
-        tracing::warn!("{warning}");
-    }
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -4063,7 +4052,7 @@ mod tests {
         Ok(())
     }
 
-    /// P5-T6e : l'accord d'une deuxième personne ne s'enlève que par une ligne écrite exprès ; une faute empêche de démarrer.
+    /// P5-T17c : aucun accord d'une deuxième personne sans une ligne écrite exprès ; une faute empêche de démarrer.
     #[test]
     fn ac_p5_t6_second_person_setting() -> anyhow::Result<()> {
         use super::{
@@ -4072,7 +4061,7 @@ mod tests {
         };
         let dev = include_str!("../../../deploy/dev/config.toml");
         for shipped in [dev, include_str!("../../../deploy/stack/config.toml")] {
-            assert_eq!(bot_second_person(&parse_config(shipped)?.0)?, Risky);
+            assert_eq!(bot_second_person(&parse_config(shipped)?.0)?, Never);
         }
         for (value, expected) in [("risky", Risky), ("always", Always), ("risky_agents", RiskyAgents), ("never", Never)]
         {
@@ -4081,8 +4070,6 @@ mod tests {
                 expected
             );
         }
-        let warned = [Risky, Always, Never].map(|policy| super::weakened(policy).is_some());
-        assert_eq!(warned, [false, false, true]);
         for bad in ["", "off", "Never", "false"] {
             assert!(
                 bot_second_person(&parse_config(&format!("bot_second_person = \"{bad}\"\n{dev}"))?.0).is_err(),

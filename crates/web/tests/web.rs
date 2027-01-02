@@ -276,6 +276,7 @@ async fn ac_p0_t7_htmx_served_with_sri() -> R<()> {
         "/static/waqf-passkey.js",
         "/static/waqf-login.js",
         "/static/waqf-search.js",
+        "/static/waqf-nouvelles.js",
     ] {
         let (status, headers, body) = get(path, None).await?;
         assert_eq!(status, StatusCode::OK);
