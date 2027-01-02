@@ -123,6 +123,21 @@ async fn ac_p5_t17_profile_does_not_wait_by_default() -> R {
     Ok(())
 }
 
+/// P5-T17c : jamais enregistré, un profil qui n'a rien à changer s'enregistre quand même, et le guide sait qu'il est choisi.
+#[tokio::test]
+async fn ac_p5_t17_first_choice_of_a_profile_is_kept() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    owner(&pool).await?;
+    sqlx::query("UPDATE service_settings SET bot_lockout_hours = 24, bot_second_person = 'never'")
+        .execute(&pool)
+        .await?;
+    assert!(!store::first_setup::profile_applied(&pool).await?);
+    assert_eq!(applied(&pool, Solo, (0, On), NOW).await?, Saved::Changed);
+    assert_eq!(state(&pool, NOW).await?, (true, Never, None, 1));
+    assert!(store::first_setup::profile_applied(&pool).await?);
+    Ok(())
+}
+
 /// Page périmée, clé absente, compte qui vient de changer : rien n'est appliqué, même en partie.
 #[tokio::test]
 async fn ac_p2_t36_profile_refused_changes_nothing() -> R {
