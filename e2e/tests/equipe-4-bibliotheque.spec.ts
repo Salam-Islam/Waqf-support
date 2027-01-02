@@ -877,6 +877,7 @@ test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
 test("ac_p1_t21_captures_travel_with_the_response_e2e", async ({ browser }, info) => {
   // P1-T21f6 (F-MACRO-7) : deux captures ajoutées depuis la page de la réponse type, jointes quand on l'insère ; « Écarter » et Ctrl Z les
   // retirent, pas le fichier de l'agent ; l'envoi attend qu'elles soient jointes. Aucun service de copie ici : la base joue son rôle.
+  const since = sql("SELECT now()");
   const title = "Trouver le bouton de réglage";
   const copies = [
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNQd36CFTEMLQkA2XxNwe5yRSEAAAAASUVORK5CYII=",
@@ -1010,6 +1011,8 @@ test("ac_p1_t21_captures_travel_with_the_response_e2e", async ({ browser }, info
   await captures.getByRole("button", { name: "Retirer étape 1.png" }).press("Enter");
   await expect(captures.locator("li bdi")).toHaveText(["étape 2.png"]);
   sql(`UPDATE responses SET archived_at = now() WHERE title = '${title}'`);
+  // Les tests suivants (articles, logo) comptent sur une bibliothèque d'images sans celles-ci.
+  sql(`DELETE FROM response_images; DELETE FROM article_images WHERE created_at >= '${since}'`);
   expect(problems).toEqual([]);
   await context.close();
 });
