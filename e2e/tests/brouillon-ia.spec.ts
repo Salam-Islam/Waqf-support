@@ -145,6 +145,67 @@ async function journey(page: Page, context: BrowserContext, info: TestInfo, lang
 test("ac_p6_t5_draft_fr_e2e", ({ page, context }, info) => journey(page, context, info, "fr"));
 test("ac_p6_t5_draft_ar_e2e", ({ page, context }, info) => journey(page, context, info, "ar"));
 
+// P6-T4a : l'étiquette proposée à l'arrivée paraît sans recharger ; un agent l'ajoute au clavier, ou l'écarte. La lecture est notée avec la
+// demande, pour que la vraie tâche de fond ne la prenne pas.
+async function suggestedTag(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
+  const t = {
+    fr: { name: "Idriss", question: "Bonjour, mon écran est noir.", by: "Proposée par l’IA", tag: "Écran noir", add: "Ajouter", dismiss: "Écarter" },
+    ar: { name: "Bilal", question: "السلام عليكم، شاشتي سوداء.", by: "اقتراح من الذكاء الاصطناعي", tag: "شاشة سوداء", add: "إضافة", dismiss: "استبعاد" },
+  }[lang];
+  const problems: string[] = [];
+  page.on("console", (msg) => problems.push(`${msg.type()}: ${msg.text()}`));
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await context.addCookies([{ name: "__Host-waqf-lang", value: lang, url: "https://localhost:8081", secure: true }]);
+  const arrived = () => {
+    const number = request(t.name + randomBytes(3).toString("hex"), t.question);
+    sql(`INSERT INTO ai_tags (conversation_id, message_id, started_at, finished_at, calls, input_used, output_used, model, rules_version)
+      SELECT c.id, m.id, now(), now(), 1, 1, 1, 'essai', 1 FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.number = ${number};`);
+    return number;
+  };
+  const suggest = (number: string) => sql(`UPDATE ai_tags SET tag_id = (SELECT id FROM tags WHERE slug = 'e2e-ecran-noir')
+      WHERE conversation_id = (SELECT id FROM conversations WHERE number = ${number});
+    SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number};`);
+  sql(`INSERT INTO tags (slug, label, color, description) VALUES ('e2e-ecran-noir', '{"fr":"Écran noir","ar":"شاشة سوداء","en":"Black screen"}', '#336699', 'écran noir ou figé')
+    ON CONFLICT (slug) DO NOTHING;`);
+  const [kept, left] = [arrived(), arrived()];
+  sql("UPDATE service_settings SET ai_uses = '{tags:server}';");
+  try {
+    await page.goto(`/c/WS-${kept}`);
+    const block = page.locator(".tag-ia");
+    const posed = page.locator(".tag-list");
+    await expect(page.locator("#triage-tag")).toBeVisible();
+    await expect(block).toHaveCount(0);
+    suggest(kept);
+    await expect(block).toContainText(t.by);
+    await expect(block.locator(".tag-name")).toHaveText(t.tag);
+    await block.scrollIntoViewIfNeeded();
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await look(page, info, `etiquette-${lang}-1440-${colorScheme}`);
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    await block.getByRole("button", { name: t.add }).press("Enter");
+    await expect(posed).toContainText(t.tag);
+    await expect(block).toHaveCount(0);
+
+    suggest(left);
+    await page.goto(`/c/WS-${left}`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (!(await block.isVisible())) await page.locator("details:has(.tag-ia) > summary").first().click();
+    await block.scrollIntoViewIfNeeded();
+    await look(page, info, `etiquette-${lang}-390`);
+    await block.getByRole("button", { name: t.dismiss }).press("Enter");
+    await expect(block).toHaveCount(0);
+    await expect(posed).toHaveCount(0);
+    expect(problems).toEqual([]);
+  } finally {
+    sql("UPDATE service_settings SET ai_uses = '{}';");
+  }
+}
+
+test("ac_p6_t4_suggested_tag_fr_e2e", ({ page, context }, info) => suggestedTag(page, context, info, "fr"));
+test("ac_p6_t4_suggested_tag_ar_e2e", ({ page, context }, info) => suggestedTag(page, context, info, "ar"));
+
 // P6-T5b2d : une propriétaire éteint l'IA puis la rallume, avec sa clé (invitation, puis confirmation), dans sa langue.
 async function settings(page: Page, context: BrowserContext, info: TestInfo, lang: "fr" | "ar") {
   const t = {

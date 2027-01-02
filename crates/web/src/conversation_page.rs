@@ -476,6 +476,8 @@ struct ConversationPage<'a> {
     /// Étiquettes de la demande, et celles qu'on peut encore ajouter (actives, pas déjà posées ; vide pour un lecteur).
     tags: Vec<TagChip>,
     addable: Vec<TagChip>,
+    /// Étiquette proposée par l'IA (P6-T4), tant qu'on peut encore l'ajouter.
+    suggested: Option<TagChip>,
     /// Lien discret « Proposer une étiquette » (P2-T26b).
     can_propose: bool,
     /// Autres demandes de la même personne (panneau de détails, P1-T15).
@@ -761,9 +763,10 @@ pub(crate) async fn page(
                         tracing::error!(%error, "conversation : catalogue des étiquettes illisible");
                         RepoError::Corrupt
                     })?;
-                    (catalogue, inbox::conversation_tags(&mut conn, &page.head.id).await?)
+                    let suggested = crate::ai_tag::proposed(&state, &mut conn, &principal, &page.head.id).await;
+                    (catalogue, (inbox::conversation_tags(&mut conn, &page.head.id).await?, suggested))
                 }
-                None => (Vec::new(), Vec::new()),
+                None => (Vec::new(), (Vec::new(), None)),
             };
             // Produits et thèmes en service : seulement pour qui peut les choisir.
             let offered = if can_assign(&principal).is_ok() {
@@ -844,6 +847,7 @@ pub(crate) async fn page(
     };
     let (reply_files, reply_files_more) = crate::reply_files::chips(attached);
     let (ai, translations) = ai;
+    let (posed, suggested) = posed;
     let head = page.head;
     let (number, older) = (number.to_text(prefix), page.older);
     let subject = neutralize_bidi(&head.subject);
@@ -1054,17 +1058,16 @@ pub(crate) async fn page(
         let lang = tr.lang().to_owned();
         let contact_language = head.contact_language.as_deref().map(|code| language_name(&tr, code));
         let tags = catalogue.iter().filter(|t| posed.contains(&t.id)).map(|t| tag_chip(t, &lang)).collect();
-        let addable = catalogue
-            .iter()
-            .filter(|t| t.state == TagState::Active && !posed.contains(&t.id))
-            .map(|t| tag_chip(t, &lang))
-            .collect();
+        let free = || catalogue.iter().filter(|t| t.state == TagState::Active && !posed.contains(&t.id));
+        let suggested = free().find(|t| Some(t.id) == suggested).map(|t| tag_chip(t, &lang));
+        let addable = free().map(|t| tag_chip(t, &lang)).collect();
         let view = ConversationPage {
             card_done,
             tr,
             conversation_id: head.id.clone(),
             tags,
             addable: if can_triage { addable } else { Vec::new() },
+            suggested,
             can_propose: can_propose_tags(&principal).is_ok(),
             csrf_token,
             screen,

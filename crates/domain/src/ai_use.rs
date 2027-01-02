@@ -14,10 +14,12 @@ pub enum AiUse {
     Orders,
     /// Mettre par écrit un ordre dit à voix haute (P1-T25d).
     Voice,
+    /// Proposer une étiquette à l'arrivée d'une demande (P6-T4a).
+    Tags,
 }
 
 impl AiUse {
-    pub const ALL: [Self; 5] = [Self::Drafts, Self::Translate, Self::Summary, Self::Orders, Self::Voice];
+    pub const ALL: [Self; 6] = [Self::Drafts, Self::Translate, Self::Summary, Self::Orders, Self::Voice, Self::Tags];
 
     /// Son nom en base et au journal.
     #[must_use]
@@ -28,6 +30,7 @@ impl AiUse {
             Self::Summary => "summary",
             Self::Orders => "orders",
             Self::Voice => "voice",
+            Self::Tags => "tags",
         }
     }
 
@@ -47,17 +50,26 @@ impl AiUse {
             Self::Summary => "ai_use_summary",
             Self::Orders => "ai_use_orders",
             Self::Voice => "ai_use_voice",
+            Self::Tags => "ai_use_tags",
+        }
+    }
+
+    /// Le choix de départ. Les étiquettes sont éteintes : elles lisent chaque nouvelle demande, sans qu'un agent le demande.
+    #[must_use]
+    pub const fn at_start(self) -> UseModel {
+        match self {
+            Self::Tags => UseModel::Off,
+            Self::Drafts | Self::Translate | Self::Summary | Self::Orders | Self::Voice => UseModel::Server,
         }
     }
 }
 
 /// Le modèle choisi pour une fonction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UseModel {
     /// Cette fonction est éteinte, même quand l'IA est allumée.
     Off,
     /// Le modèle du serveur.
-    #[default]
     Server,
     /// Le service extérieur enregistré, sous les conditions de l'ADR 0031 §4 ([`crate::ai_service::Missing`]).
     Service,
@@ -100,14 +112,28 @@ impl UseModel {
 #[error("choix du modèle d'une fonction illisible")]
 pub struct UsesError;
 
-/// Le choix de chaque fonction. Au départ, toutes prennent le modèle du serveur.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Le choix de chaque fonction ; au départ, [`AiUse::at_start`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AiUses {
     drafts: UseModel,
     translate: UseModel,
     summary: UseModel,
     orders: UseModel,
     voice: UseModel,
+    tags: UseModel,
+}
+
+impl Default for AiUses {
+    fn default() -> Self {
+        Self {
+            drafts: AiUse::Drafts.at_start(),
+            translate: AiUse::Translate.at_start(),
+            summary: AiUse::Summary.at_start(),
+            orders: AiUse::Orders.at_start(),
+            voice: AiUse::Voice.at_start(),
+            tags: AiUse::Tags.at_start(),
+        }
+    }
 }
 
 impl AiUses {
@@ -119,19 +145,21 @@ impl AiUses {
             AiUse::Summary => self.summary,
             AiUse::Orders => self.orders,
             AiUse::Voice => self.voice,
+            AiUse::Tags => self.tags,
         }
     }
 
-    /// Un choix que cette fonction n'accepte pas laisse le modèle du serveur.
+    /// Un choix que cette fonction n'accepte pas laisse son départ.
     #[must_use]
     pub const fn with(mut self, of: AiUse, model: UseModel) -> Self {
-        let model = if of.accepts(model) { model } else { UseModel::Server };
+        let model = if of.accepts(model) { model } else { of.at_start() };
         match of {
             AiUse::Drafts => self.drafts = model,
             AiUse::Translate => self.translate = model,
             AiUse::Summary => self.summary = model,
             AiUse::Orders => self.orders = model,
             AiUse::Voice => self.voice = model,
+            AiUse::Tags => self.tags = model,
         }
         self
     }
@@ -154,7 +182,7 @@ impl AiUses {
     /// Ce que garde la base : seulement ce qui diffère du départ.
     #[must_use]
     pub fn lines(self) -> Vec<String> {
-        let changed = AiUse::ALL.into_iter().filter(|of| self.get(*of) != UseModel::default());
+        let changed = AiUse::ALL.into_iter().filter(|of| self.get(*of) != of.at_start());
         changed.map(|of| format!("{}:{}", of.code(), self.get(of).code())).collect()
     }
 }

@@ -3,7 +3,7 @@
 //!
 //! `cargo run -p ai --example vrai_modele -- http://127.0.0.1:8081/v1 <modèle> ordres crates/ai/tests/reel/ordres.tsv`
 //!
-//! `ordres`, `dictees`, `traductions` ou `echanges` (fichiers de `tests/reel`). À l'écran : chaque résultat, sa durée, et le texte brut du
+//! `ordres`, `dictees`, `traductions`, `echanges`, ou `etiquettes` suivi du catalogue (fichiers de `tests/reel`). À l'écran : chaque résultat, sa durée, et le texte brut du
 //! modèle s'il est refusé. Le brouillon s'essaie dans l'application, par `/admin/ai/sandbox`. Ne jamais lui donner de vrais messages : il les afficherait.
 
 use std::error::Error;
@@ -16,7 +16,7 @@ use ai::openai::{Dialect, Endpoint, OpenAiCompatible, Reach};
 use ai::profile::Profile;
 use ai::recap::recap;
 use ai::translate::{Extent, translate};
-use ai::{order, tell};
+use ai::{order, tagging, tell};
 use domain::Locale;
 use domain::ai_run::{Turn, Voice};
 use domain::ai_topics::Topics;
@@ -51,6 +51,9 @@ struct Trial {
     profile: Profile,
     good: u32,
     all: u32,
+    /// Étiquettes proposées, et celles qui étaient bonnes.
+    shown: u32,
+    shown_good: u32,
     spent: Duration,
     slowest: Duration,
 }
@@ -80,6 +83,21 @@ impl Trial {
         let read =
             read.map(|at| at.and_then(|at| menu.get(at)).map_or("-".to_owned(), |(order, _)| format!("{order:?}")));
         self.note(read.as_deref() == Ok(expected), began, &format!("{expected}\t{read:?}\t{phrase}"));
+        Ok(())
+    }
+
+    async fn tagged(&mut self, catalogue: &[String], line: &str) -> R {
+        let (expected, text) = line.split_once('\t').ok_or("attendu, message")?;
+        let began = Instant::now();
+        let read = tagging::propose(&self.client, &self.ledger, self.now, &self.profile, catalogue, (text, &[])).await;
+        let name = |at: Option<usize>| at.and_then(|at| catalogue.get(at)).map_or("-", |line| name(line));
+        let read = read.map(name);
+        let good = matches!(&read, Ok(read) if expected.split('|').any(|one| one == *read));
+        if matches!(&read, Ok(read) if *read != "-") {
+            self.shown += 1;
+            self.shown_good += u32::from(good);
+        }
+        self.note(good, began, &format!("{expected}\t{read:?}\t{text}"));
         Ok(())
     }
 
@@ -139,6 +157,11 @@ impl Trial {
     }
 }
 
+/// Le nom d'une ligne du catalogue, sans sa description.
+fn name(line: &str) -> &str {
+    line.split_once(" : ").map_or(line, |(name, _)| name)
+}
+
 /// Trois colonnes séparées par des tabulations.
 fn fields(line: &str) -> R<[&str; 3]> {
     line.split('\t').collect::<Vec<_>>().try_into().map_err(|_| format!("ligne illisible : {line}").into())
@@ -147,16 +170,31 @@ fn fields(line: &str) -> R<[&str; 3]> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> R {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [url, model, what, file] = args.as_slice() else {
-        return Err("adresse, modèle, sorte, fichier".into());
+    let (url, model, what, file, catalogue) = match args.as_slice() {
+        [url, model, what, file] => (url, model, what, file, None),
+        [url, model, what, file, catalogue] => (url, model, what, file, Some(catalogue)),
+        _ => return Err("adresse, modèle, sorte, fichier, et le catalogue pour `etiquettes`".into()),
     };
+    let catalogue = catalogue.map(std::fs::read_to_string).transpose()?.unwrap_or_default();
+    let catalogue: Vec<String> = catalogue.lines().map(|line| line.replace('\t', " : ")).collect();
     let profile = Profile::local();
     let client =
         OpenAiCompatible::new(&profile, Endpoint::parse(url)?, model, None, Reach::Direct, Dialect::LLAMA_CPP)?;
     let now = Timestamp::from_unix_micros(0)?;
     let ledger = Ledger::new(DailyBudget::for_profile(&profile, 10_000, u32::MAX), now, Usage::default());
     let (good, all, spent, slowest) = (0, 0, Duration::ZERO, Duration::ZERO);
-    let mut trial = Trial { client: Heard(client, Mutex::default()), ledger, now, profile, good, all, spent, slowest };
+    let mut trial = Trial {
+        client: Heard(client, Mutex::default()),
+        ledger,
+        now,
+        profile,
+        good,
+        all,
+        shown: 0,
+        shown_good: 0,
+        spent,
+        slowest,
+    };
     let text = std::fs::read_to_string(file)?;
     match what.as_str() {
         "echanges" => {
@@ -168,14 +206,18 @@ async fn main() -> R {
             for line in text.lines() {
                 match what {
                     "ordres" => trial.order(line).await?,
+                    "etiquettes" => trial.tagged(&catalogue, line).await?,
                     "dictees" => trial.told(line).await?,
                     "traductions" => trial.translated(line).await?,
-                    _ => return Err("ordres, dictees, traductions ou echanges".into()),
+                    _ => return Err("ordres, etiquettes, dictees, traductions ou echanges".into()),
                 }
             }
         }
     }
-    let Trial { good, all, spent, slowest, ledger, .. } = trial;
+    let Trial { good, all, shown, shown_good, spent, slowest, ledger, .. } = trial;
+    if shown > 0 {
+        println!("\nétiquettes proposées : {shown_good} bonnes sur {shown}");
+    }
     println!(
         "\n{good} sur {all} ; {:.1} s en moyenne, {:.1} s au plus ; {:?}",
         spent.as_secs_f32() / all.max(1) as f32,

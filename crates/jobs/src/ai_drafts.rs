@@ -5,7 +5,7 @@
 //! relus en base avant chaque passage ; l'IA éteinte ou la personne effacée en cours de route abandonne aussi l'appel. À l'arrêt, l'appel en cours est abandonné : un modèle local peut mettre des minutes. Son
 //! passage est dit interrompu au tour suivant de la boucle, comme après une panne : cette tâche est la seule à en commencer.
 //!
-//! Elle fait aussi les traductions ([`crate::ai_texts`], P6-T3), après les brouillons, puis les essais du bac à sable (P6-T7), par le même chemin, quand aucun agent n'attend.
+//! Elle fait aussi les traductions ([`crate::ai_texts`], P6-T3), après les brouillons, puis les étiquettes proposées à l'arrivée ([`crate::ai_tags`], P6-T4), puis les essais du bac à sable (P6-T7), par le même chemin, quand aucun agent n'attend.
 
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,16 +30,16 @@ use domain::catalogue::CatalogueKind;
 use domain::ports::{Clock, SecretRngError};
 use domain::response::AllowedLinks;
 use domain::source::{Source, SourceId};
-use domain::{AiRunId, AiTextId, Locale, Timestamp, limits};
+use domain::{AiRunId, AiTextId, ConversationId, Locale, Timestamp, limits};
 use sqlx::{PgConnection, PgPool};
 use store::ai_runs::{self, Cited, Plan, Written};
 use store::ai_sandbox::{self, Card, Tried};
 use store::ai_service::{self, ServiceKey};
-use store::ai_texts;
 use store::catalogue::{self, CatalogueStoreError};
 use store::conversation::RepoError;
 use store::service_settings;
 use store::sources::{self, SourcesError};
+use store::{ai_tags, ai_texts};
 use tokio::sync::Notify;
 
 use crate::pass_log::{self, Task};
@@ -83,6 +83,8 @@ pub(crate) struct Service<C> {
 pub(crate) enum Wanted {
     Draft(AiRunId),
     Text(AiTextId),
+    /// L'étiquette proposée pour cette demande.
+    Tag(ConversationId),
     /// Un essai du bac à sable, sans demande derrière.
     Trial,
 }
@@ -162,6 +164,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
         let mut conn = self.pool.acquire().await?;
         let cut = ai_runs::interrupt(&mut conn, now).await?
             + ai_texts::interrupt(&mut conn, now).await?
+            + ai_tags::interrupt(&mut conn, now).await?
             + ai_sandbox::interrupt(&mut conn, now).await?;
         if cut > 0 {
             tracing::warn!(count = cut, "brouillons de l'IA interrompus par un arrêt ou une panne");
@@ -196,7 +199,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
         };
         let Some(job) = ai_runs::claim(&mut conn, plan(barred), now).await? else {
             drop(conn);
-            if self.text_pass(clock, settings, left, now).await? {
+            if self.text_pass(clock, settings, left, now).await? || self.tag_pass(clock, settings, left, now).await? {
                 return Ok(1);
             }
             let mut conn = self.pool.acquire().await?;
@@ -285,6 +288,7 @@ impl<C: LlmClient + Sync> Drafter<C> {
         match what {
             Wanted::Draft(id) => ai_runs::wanted(&mut conn, id).await,
             Wanted::Text(id) => ai_texts::wanted(&mut conn, id).await,
+            Wanted::Tag(id) => ai_tags::wanted(&mut conn, id).await,
             Wanted::Trial => Ok(true),
         }
     }
@@ -300,11 +304,11 @@ impl<C: LlmClient + Sync> Drafter<C> {
             match self.wanted(what, service).await {
                 Ok(true) => {}
                 Ok(false) => {
-                    tracing::info!("brouillon de l'IA abandonné : IA éteinte, personne effacée, ou service retiré");
+                    tracing::info!("travail de l'IA abandonné : fonction éteinte, personne effacée, ou service retiré");
                     return;
                 }
                 Err(error) => {
-                    tracing::error!(%error, "brouillon de l'IA abandonné : base illisible");
+                    tracing::error!(%error, "travail de l'IA abandonné : base illisible");
                     return;
                 }
             }
