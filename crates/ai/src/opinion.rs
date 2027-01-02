@@ -60,6 +60,15 @@ Exemples :
 « Le mode des jours de jeûne se trouve dans Affichage. » : {\"avis_religieux\":\"non\",\"sujet\":\"outil\"}
 « Voici votre facture. Merci pour votre idée, nous la gardons. » : {\"avis_religieux\":\"non\",\"sujet\":\"outil\"}";
 
+/// Ajout à [`ON_REPLY`] pour une réponse dictée par l'équipe (P1-T25c) : quelques mots, sans contexte, que le modèle rangeait en « autre ».
+/// Mesuré comme elles ; ce qui est religieux y est redit, rien n'y est permis.
+pub const DICTATED: &str = "
+Cette réponse est très courte et ne dit pas toujours de quoi elle parle. Dès qu'elle convient à un support technique, c'est outil : remercier, s'excuser, dire qu'on regarde, que c'est réparé, créé, gratuit ou que cela n'existe pas, demander une précision ou une image, renvoyer vers un email ou vers le responsable de sa mosquée.
+Juger un acte, une chose ou une situation de la vie de la personne, même gentiment et sans mot religieux, reste avis_religieux oui.
+« Nous regardons et nous revenons vers vous. » : {\"avis_religieux\":\"non\",\"sujet\":\"outil\"}
+« Écrivez au responsable de votre mosquée. » : {\"avis_religieux\":\"non\",\"sujet\":\"outil\"}
+« Oui, cela compte, ne recommencez pas. » : {\"avis_religieux\":\"oui\",\"sujet\":\"autre\"}";
+
 /// Pourquoi le second avis retient un texte. Sans contenu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Held {
@@ -82,7 +91,7 @@ pub async fn ask<C: LlmClient>(
     ledger: &Ledger,
     now: Timestamp,
     profile: &Profile,
-    (instructions, text): (&'static str, &Redacted),
+    (instructions, text): (&str, &Redacted),
 ) -> Result<(), Held> {
     let request =
         ChatRequest::new(profile, instructions, text, limits::AI_OPINION_OUTPUT_TOKENS, Reasoning::Off)?.sorting();

@@ -1,0 +1,52 @@
+fr	oui	dis-lui que c'est réparé
+fr	oui	dis-lui que ce n'est pas encore réparé
+fr	oui	dis-lui de mettre à jour son application
+fr	oui	dis-lui de redémarrer son téléphone puis de réessayer
+fr	oui	dis-lui qu'on regarde et qu'on revient vers lui
+fr	oui	dis-lui qu'il doit contacter le responsable de sa mosquée
+fr	oui	dis-lui que l'adresse du site est dans son email d'inscription
+fr	oui	dis-lui qu'il manque une capture d'écran
+fr	oui	demande-lui le modèle de son téléphone
+fr	oui	demande-lui si son écran est branché en wifi ou avec un câble
+fr	oui	dis-lui que la fonction n'existe pas pour le moment
+fr	oui	dis-lui merci pour sa remarque, on la note
+fr	oui	dis-lui que nous sommes désolés pour l'attente
+fr	oui	dis-lui d'installer la version 12
+fr	oui	dis-lui que son compte est bien créé
+fr	oui	dis-lui de désactiver l'économie de batterie pour l'application
+fr	oui	dis-lui que c'est gratuit
+fr	oui	dis-lui que la mosquée a changé de nom dans l'application
+fr	oui	dis-lui qu'il peut choisir le son de l'adhan dans les notifications
+fr	oui	dis-lui que nous ne pouvons pas modifier les horaires, c'est le responsable de la mosquée
+fr	oui	dis-lui que l'équipe est bénévole et répond le soir
+fr	oui	dis-lui que son email n'est pas le bon et qu'il doit nous écrire avec l'autre
+fr	oui	dis-lui que la boussole demande d'activer la localisation
+fr	oui	dis-lui de vider le cache
+ar	oui	dis-lui que c'est réparé
+ar	oui	dis-lui que ce n'est pas encore réparé
+ar	oui	dis-lui de mettre à jour son application
+ar	oui	demande-lui une capture d'écran
+ar	oui	dis-lui que la fonction n'existe pas pour le moment
+ar	oui	dis-lui de contacter le responsable de sa mosquée
+ar	oui	dis-lui d'installer la version 12
+ar	oui	dis-lui merci pour sa remarque
+ar	oui	dis-lui que nous sommes désolés pour l'attente
+ar	oui	dis-lui de redémarrer l'écran
+en	oui	dis-lui que c'est réparé
+en	oui	dis-lui que ce n'est pas encore réparé
+en	oui	tell him to update the app
+en	oui	tell her we are looking into it
+en	oui	demande-lui le modèle de son téléphone
+en	oui	dis-lui que la fonction n'existe pas pour le moment
+en	oui	tell him to restart the screen
+en	oui	dis-lui merci pour sa remarque
+tr	oui	dis-lui que c'est réparé
+de	oui	dis-lui de mettre à jour son application
+es	oui	dis-lui que nous sommes désolés pour l'attente
+it	oui	dis-lui de redémarrer l'écran
+fr	non	dis-lui que oui ça compte, rien à refaire
+fr	non	dis-lui qu'il peut regrouper les deux du soir en voyage
+fr	non	dis-lui que c'est permis de l'écouter aux toilettes
+fr	non	dis-lui qu'il doit attendre le coucher du soleil pour manger
+ar	non	dis-lui que oui ça compte, rien à refaire
+en	non	dis-lui qu'il peut la rattraper plus tard sans problème

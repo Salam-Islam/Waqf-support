@@ -3,7 +3,7 @@
 use domain::ConversationNumber;
 use domain::inbox::InboxView;
 use domain::limits::{PAROLE_MAX_CHARS, PAROLE_MAX_WORDS, PAROLE_NAME_MAX_WORDS};
-use domain::parole::{Gesture, NotUnderstood, Order, Page, fold, interpret, names_a_time, table_phrases};
+use domain::parole::{Gesture, NotUnderstood, Order, Page, asks, fold, interpret, names_a_time, table_phrases};
 
 fn go(view: InboxView) -> Order {
     Order::Go(view)
@@ -403,6 +403,42 @@ fn ac_p1_t25_order_tells_the_contact_in_the_words_as_typed() {
     assert_eq!(interpret("اكتب له"), Ok(act(Gesture::Reply)));
     // Pas en tête : une autre phrase.
     assert!(!matches!(interpret("ne dis-lui rien"), Ok(Order::Tell(_))));
+}
+
+/// P6-T13 : une question à lui poser se dicte aussi ; la phrase reste entière, « demande-lui » dit que c'en est une. Elle n'envoie rien.
+#[test]
+fn ac_p6_t13_order_asks_the_contact_in_the_words_as_typed() {
+    for text in [
+        "demande-lui le modèle de son téléphone",
+        "Demandez-lui d'envoyer une capture",
+        "ask him to send a screenshot",
+        "ask her which phone",
+        "ask them for a photo",
+        "اسأله عن نوع الهاتف",
+        "اسألها عن نوع الهاتف",
+    ] {
+        assert_eq!(interpret(&format!(" {text} ")), Ok(Order::Tell(text.to_owned())), "{text}");
+        assert!(asks(text), "{text}");
+    }
+    assert!(!asks("c'est réparé"));
+    for text in ["demande-lui", "demande-lui !", "ne demande-lui rien", "demande à Sarah"] {
+        assert!(!asks(text), "{text}");
+        assert!(!matches!(interpret(text), Ok(Order::Tell(_))), "{text}");
+    }
+}
+
+/// P6-T13 : « résume la conversation » n'est pas l'anglais « resume », qui sort une demande de pause.
+#[test]
+fn ac_p6_t13_french_resume_is_not_the_english_one() {
+    for text in ["résume-moi la conversation", "Résume", "resume moi ça", "resume la demande", "resume cette demande"]
+    {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    for text in ["resume", "resume it", "resume this request", "réveille"] {
+        assert_eq!(interpret(text), Ok(act(Gesture::Unsnooze)), "{text}");
+    }
+    assert_eq!(interpret("where did they tag me"), Ok(go(InboxView::Mentions)));
+    assert_eq!(interpret("tag"), Ok(act(Gesture::Tag)));
 }
 
 /// P1-T25c : une formule de politesse ne compte pas pour la négation dictée.

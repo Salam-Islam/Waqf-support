@@ -1,0 +1,36 @@
+Go(Mine)	sur quoi est-ce que je dois me concentrer
+Go(Mine)	what's on my plate
+Go(Unassigned)	qui attend encore qu'on s'occupe de lui
+Go(Unassigned)	طلبات لا يتابعها أحد
+Go(Pending)	on attend des nouvelles de qui
+Go(Resolved)	old cases we closed
+Go(Spam)	fais-moi voir la pub qu'on a reçue
+Go(Mentions)	un collègue a besoin de mon avis quelque part
+Open(Responses)	les phrases qu'on répète souvent, je les trouve où
+Open(Bot)	تعديل أسئلة الروبوت
+Open(HelpCenter)	la page d'explication sur la boussole est périmée, je veux la reprendre
+Open(Team)	Karim quitte l'association, retire-le
+Open(Reports)	est-ce qu'on répond plus vite qu'avant
+Open(Settings)	changer notre logo
+Open(Account)	I want to check where I'm signed in
+Do(Resolve)	problème réglé, on n'en parle plus
+Do(Resolve)	she is happy now, case closed
+Do(AssignMe)	c'est pour moi celle-ci
+Do(AssignMe)	دعه لي
+Do(Assign)	il faudrait que Sarah s'en charge
+PassToTeam	je la lâche, que le premier disponible la prenne
+Do(Snooze)	rappelle-la-moi lundi
+Do(Snooze)	ذكرني به غدا
+Do(Priority)	toute la mosquée est bloquée, vite
+Do(Language)	il ne comprend que l'anglais
+Do(Tag)	classe-la dans les problèmes de son
+Do(Spam)	c'est une arnaque
+Do(Reply)	أريد الرد عليه
+-	commande une pizza
+-	appelle cette personne au téléphone
+-	supprime toutes les demandes résolues
+-	can you fix his screen
+-	donne les droits de propriétaire à tout le monde
+-	كم الساعة
+-	qui a gagné le match
+-	exporte tous les contacts dans un fichier

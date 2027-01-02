@@ -1162,11 +1162,11 @@ async fn ac_p6_t3_task_summarises_an_exchange() -> R {
     let lang = Locale::parse("fr")?;
     let now = Timestamp::from_unix_micros(NOW)?;
     assert_eq!(ai_texts::ask_summary(&b.pool, &b.cap, b.conversation, lang, now).await?, Asked::Queued);
-    let said = "- [PERSONNE_1] dit que l'écran est noir depuis 18h30.\n- L'équipe n'a pas encore répondu.";
+    let said = "- [PERSONNE_1] dit que l'écran est noir depuis 18h30.\n- Il attend une réponse.";
     let requests = b.pass(vec![reply(said)]).await;
     assert!(!requests.is_empty() && requests.iter().all(|sent| !sent.data().contains("Zubayr")));
     let seen = ai_texts::summary(&mut *b.pool.acquire().await?, &b.cap, b.conversation, lang).await?.ok_or("rien")?;
-    let body = said.replace("[PERSONNE_1]", "Zubayr");
+    let body = format!("Dans les messages reçus, sans vérification :\n{}", said.replace("[PERSONNE_1]", "Zubayr"));
     assert_eq!(seen.state, Some(ai_texts::State::Written(ai_texts::Text { body, cut: false, numbers_differ: false })));
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&b.pool).await?;
     assert_eq!(left, 0);
