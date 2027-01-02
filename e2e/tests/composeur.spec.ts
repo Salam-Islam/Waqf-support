@@ -200,6 +200,63 @@ test("ac_p1_t12_closed_tab_keeps_the_last_text_e2e", async ({ browser }) => {
   await context.close();
 });
 
+test("ac_p1_t12_text_cleared_after_a_quick_reload_stays_cleared_e2e", async ({ browser }) => {
+  // Page rechargée juste après la frappe : l'enregistrement arrive au serveur après la lecture de la page neuve, qui ne le sait
+  // pas. Le texte effacé ensuite l'est aussi sur le serveur : il ne revient pas à la page suivante (P1-T22zb).
+  const { context, tab, problems } = await enter(browser);
+  const { path: at, draft } = request();
+  const { reply } = parts(tab);
+  await tab.goto(at);
+  // L'enregistrement du départ est retenu jusqu'à ce que la page neuve soit lue, comme un réseau lent.
+  let release = () => {};
+  const read = new Promise<void>((done) => { release = done; });
+  await context.route("**/draft", async (route) => {
+    const body = route.request().postData() ?? "";
+    await read;
+    await context.request.post(route.request().url(), { data: body, headers: route.request().headers() });
+    await route.abort();
+  }, { times: 1 });
+  await reply.fill("À ne pas garder");
+  await tab.reload();
+  await expect(reply).toHaveValue("À ne pas garder");
+  await reply.fill("");
+  release();
+  await expect.poll(draft, { timeout: 4000 }).toBe("À ne pas garder");
+  await expect.poll(draft, { timeout: 15_000 }).toBe("");
+  // Le premier refus (le serveur a un texte plus récent, le nôtre) est attendu ; rien n'est annoncé à l'agent.
+  await expect(tab.locator("#reply-status")).toBeEmpty();
+  await tab.reload();
+  await expect(reply).toHaveValue("");
+  expect(problems.filter((said) => !/409|ERR_FAILED/.test(said))).toEqual([]);
+  await context.close();
+});
+
+test("ac_p1_t12_text_cleared_after_a_lost_answer_stays_cleared_e2e", async ({ browser }) => {
+  // Le serveur enregistre, sa réponse se perd, et le texte est effacé : il ne revient pas, même si la page est quittée
+  // avant l'enregistrement suivant (P1-T22zb).
+  const { context, tab } = await enter(browser);
+  const { reply } = parts(tab);
+  const lose = (times: number) =>
+    context.route("**/draft", async (route) => {
+      await context.request.post(route.request().url(), { data: route.request().postData() ?? "", headers: route.request().headers() });
+      await route.abort();
+    }, { times });
+  for (const leaves of [false, true]) {
+    const { path: at, draft } = request();
+    await tab.goto(at);
+    await lose(1);
+    await reply.fill("Réponse perdue");
+    await expect.poll(draft, { timeout: 15_000 }).toBe("Réponse perdue");
+    await reply.fill("");
+    if (!leaves) await expect.poll(draft, { timeout: 15_000 }).toBe("");
+    await tab.reload();
+    await expect(reply).toHaveValue("");
+    await expect(tab.locator("#reply-status")).toBeEmpty();
+    await expect.poll(draft, { timeout: 15_000 }).toBe("");
+  }
+  await context.close();
+});
+
 test("ac_p1_t22_note_kept_when_the_page_is_left_e2e", async ({ browser }) => {
   // La note n'est enregistrée nulle part ailleurs : recharger, ou aller voir une autre demande et revenir, la garde. Ajoutée,
   // elle ne revient pas.

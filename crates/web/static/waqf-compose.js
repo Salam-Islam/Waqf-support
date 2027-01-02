@@ -387,7 +387,9 @@
     const tab = area.value || store.get(keyOf("draft")) || "";
     const { saved = "", savedAt = "", savedVersion = "" } = area.dataset;
     const words = area.form?.dataset ?? {};
-    const mine = tab !== "" && (!saved || same(tab, saved) || base.at === savedAt || ours(saved));
+    // Champ vidé puis page quittée avant que le serveur l'accepte : son texte est le nôtre d'avant, il ne revient pas.
+    const cleared = tab === "" && !base.saved && base.sents?.at(-1) === "" && ours(saved);
+    const mine = cleared || (tab !== "" && (!saved || same(tab, saved) || base.at === savedAt || ours(saved)));
     const lost = tab !== "" && !mine && !(base.saved && ours(tab));
     const written = mine && !same(tab, saved) ? base.version : savedVersion;
     const text = mine ? tab : saved;
@@ -398,6 +400,7 @@
     lastSaved = same(text, saved) ? text : saved;
     lastVersion = formVersion();
     if (base.at !== savedAt) base.sents = [];
+    unsure = !base.saved && (base.sents ?? []).length > 0;
     base.at = savedAt;
     setOthers([...others, ...(lost ? [{ text: tab }] : [])].filter((item) => !same(item.text, text)));
     const said = [];
@@ -423,6 +426,9 @@
   const KEEPALIVE_MAX_BYTES = 60000;
   let lastSaved = "";
   let lastVersion = "";
+  // Réponse à un enregistrement jamais lue (page rechargée, réseau coupé) : le serveur a peut-être un texte que cette page
+  // ne sait pas. Le champ part alors même vide, sinon un texte effacé ou écarté revient à la page suivante (P1-T22zb).
+  let unsure = false;
   let refused = null;
   // Conflit déjà annoncé : les refus suivants ne répètent pas l'annonce, jusqu'à un enregistrement ou un échange.
   let conflict = false;
@@ -437,7 +443,7 @@
     if (!area || !url || !version || sending || stopped) return;
     const value = area.value;
     // Même texte sur une version plus récente (geste de l'agent lui-même) : la version part aussi.
-    if ((value === lastSaved && (!value || version === lastVersion)) || value === refused) return;
+    if ((value === lastSaved && !unsure && (!value || version === lastVersion)) || value === refused) return;
     // Un enregistrement est en route : celui-ci partira juste après, pour ne pas perdre les dernières frappes.
     if (saving) {
       again = again || leaving;
@@ -460,6 +466,7 @@
         if (res.status === 204) {
           lastSaved = value;
           lastVersion = version;
+          unsure = false;
           conflict = false;
           setBase({ at, sents: [value], saved: true });
           // Comme une page relue : ce brouillon est sur le serveur (lu par `losesText` de waqf-htmx.js).
@@ -470,8 +477,10 @@
         // enregistrement précédent, dont la réponse s'était perdue : le suivant repart de lui.
         else if (res.status === 409) {
           const newer = await res.text();
-          if (ours(newer)) setBase({ at, sents: [] });
-          else {
+          if (ours(newer)) {
+            setBase({ at, sents: [] });
+            again = true;
+          } else {
             refused = value;
             setOthers([{ text: newer, at }, ...others.filter((item) => item.at === undefined)]);
             if (!conflict || !document.querySelector("#reply-status [data-swap-draft]")) tell(field()?.form?.dataset.draftElsewhere);
@@ -481,8 +490,11 @@
         // Texte refusé (trop long) : pas de nouvel essai tant qu'il ne change pas. Session ou jeton refusés : arrêt.
         else if (res.status === 422) refused = value;
         else if (res.status === 401 || res.status === 403) stopped = true;
+        else unsure = true;
       })
-      .catch(() => {})
+      .catch(() => {
+        unsure = true;
+      })
       .finally(() => {
         saving = false;
         if (again) {
