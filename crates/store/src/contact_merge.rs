@@ -6,13 +6,13 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::CanMergeContacts;
-use domain::{ContactId, ConversationNumber, EmailAddress, limits};
+use domain::rights::Right;
+use domain::{ContactId, ConversationNumber, EmailAddress, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
+use crate::agents::still_allowed;
 use crate::audit;
 use crate::conversation::RepoError;
-
-const LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '2s'";
 
 #[derive(Debug, thiserror::Error)]
 pub enum MergeError {
@@ -33,6 +33,9 @@ pub enum MergeError {
     Stale,
     #[error("fiche occupée")]
     Busy,
+    /// Compte désactivé ou droit de traiter les demandes retiré depuis l'ouverture de la page.
+    #[error("droit perdu")]
+    Denied,
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
@@ -136,10 +139,15 @@ pub async fn merge(
     cap: &CanMergeContacts,
     kept: (ContactId, usize),
     other: (ContactId, usize),
+    now: Timestamp,
 ) -> Result<u64, MergeError> {
     let (into, from) = (kept.0.to_string(), other.0.to_string());
     let mut tx = conn.begin().await?;
-    sqlx::query(LOCK_TIMEOUT).execute(&mut *tx).await?;
+    still_allowed(&mut tx, cap.agent(), Right::HandleConversations, now).await.map_err(|error| match error {
+        RepoError::Denied => MergeError::Denied,
+        error if error.is_contention() => MergeError::Busy,
+        error => error.into(),
+    })?;
     // Même ordre que l'effacement et que la réception : les demandes, puis les fiches.
     for lock in [
         "SELECT 1 FROM conversations WHERE contact_id = ANY ($1::uuid[]) ORDER BY id FOR UPDATE",

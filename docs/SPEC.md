@@ -116,7 +116,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
     d'audit par rôle touché et un email à chaque administrateur et propriétaire actifs.
   - **AC-RBAC-6-3** : aucune attente par défaut. Si le propriétaire en coche une (1 à 168 heures), un droit ajouté, et l'attente raccourcie ou
     décochée, attendent la durée en vigueur ; un droit retiré n'attend jamais. Une base restaurée abandonne un ajout qui attendait.
-  - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, le lien d'invitation de qui n'a plus D16
+  - **AC-RBAC-6-4** : un droit décoché ferme aussi ce qui était commencé : le geste d'équipe en cours est refusé, comme écrire un article, créer un bulletin, corriger ou fusionner des fiches et ajouter une note ; le lien d'invitation de qui n'a plus D16
     n'est plus acceptable. Un compte bloqué après un changement (G6) ne donne aucun droit par le tableau ; il peut en retirer. Un agent et les comptes
     qu'il a fait entrer, à toute profondeur, ne comptent pas comme deux personnes pour l'accord du bot.
   - **AC-RBAC-6-5** : seul un propriétaire ouvre `/admin/role-rights`. Il voit le tableau, qui gagne et qui perd quoi, ce qui attend et comment
@@ -549,7 +549,7 @@ entières, jamais le jour en cours.
 |---|---|
 | NFR-1 | Disponibilité visée 99,5 % (bénévoles, maintenance annoncée autorisée). Aucune perte de message reçu : **RPO 15 min, RTO 4 h** |
 | NFR-2 | Pages agent en moins de 300 ms p95 côté serveur ; widget interactif en moins de 1 s en 4G |
-| NFR-3 | Fonctionne sur 1 VPS (4 vCPU, 8 Go) jusqu'à au moins 20 000 conversations/mois, sans IA locale ni antivirus (taille à mesurer avec eux, P8-T0) |
+| NFR-3 | Fonctionne sur 1 VPS (4 vCPU, 8 Go) jusqu'à au moins 20 000 conversations/mois, sans IA locale ; taille selon les options : `MISE_EN_PRODUCTION.md` §1 |
 | NFR-4 | Démarrage à froid du binaire en moins de 2 s, migrations idempotentes |
 | NFR-5 | Toutes les chaînes d'interface sont externalisées (Fluent `.ftl`) en FR, AR, EN |
 | NFR-6 | Journaux JSON structurés sans donnée personnelle ; métriques Prometheus internes |

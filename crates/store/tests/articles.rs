@@ -1037,3 +1037,46 @@ async fn ac_p4_t1g_versions_survive_corrupt_row() -> R {
     );
     Ok(())
 }
+
+/// Écrire relit le droit D13 dans la transaction (AC-RBAC-6-4) : compte désactivé, rôle ou droit en plus retiré depuis la page.
+#[tokio::test]
+async fn ac_p2_t39_writing_an_article_rechecks_the_right() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut desk = desk(&pool).await?;
+    let id = desk.original("a").await?;
+    let at = (id, desk.get(id).await?.revision);
+    let (when, logged, before) = (now()?, audit(&pool).await?.len(), desk.get(id).await?);
+    let (slug, place) = (ArticleSlug::parse("b")?, Place::Original(desk.collection));
+    let new = NewArticle { place, locale: Locale::parse("fr")?, slug: slug.clone(), text: text("T", "un")? };
+    for (lose, back) in [
+        ("UPDATE agents SET disabled_at = now()", "UPDATE agents SET disabled_at = NULL"),
+        ("UPDATE agents SET role = 'viewer'", "UPDATE agents SET role = 'agent'"),
+        ("DELETE FROM agent_grants WHERE grant_name IN ('kb_edit', 'kb_publish')", "SELECT 1"),
+    ] {
+        sqlx::query(lose).execute(&pool).await?;
+        let (conn, cap) = (&mut desk.conn, &desk.writer);
+        assert_eq!(articles::create(conn, cap, &new, when).await, Err(ArticlesError::Denied), "{lose}");
+        let revised = articles::revise(conn, cap, at, &text("T", "deux")?, None, when).await;
+        assert_eq!(revised, Err(ArticlesError::Denied), "{lose}");
+        let submitted = articles::edit_step(conn, cap, at, EditStep::Submit, when).await;
+        assert_eq!(submitted, Err(ArticlesError::Denied), "{lose}");
+        assert_eq!(
+            article_shelf::describe(conn, cap, at, &before.info, when).await,
+            Err(ArticlesError::Denied),
+            "{lose}"
+        );
+        assert_eq!(article_shelf::confirm(conn, cap, at, when).await, Err(ArticlesError::Denied), "{lose}");
+        let moved = article_shelf::relocate(conn, cap, at, (desk.collection, &slug), when).await;
+        assert_eq!(moved, Err(ArticlesError::Denied), "{lose}");
+        // Sur la même connexion : l'annulation de la transaction refusée (et son verrou) n'y part qu'à l'usage suivant.
+        sqlx::query(back).execute(&mut **conn).await?;
+    }
+    assert_eq!((desk.get(id).await?, audit(&pool).await?.len()), (before, logged));
+    // Tableau des droits tenu par un changement : occupé, pas une donnée abîmée.
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM role_rights FOR UPDATE").execute(&mut *held).await?;
+    let waited = articles::edit_step(&mut desk.conn, &desk.writer, at, EditStep::Submit, when).await;
+    assert_eq!(waited, Err(ArticlesError::Busy));
+    held.rollback().await?;
+    Ok(())
+}

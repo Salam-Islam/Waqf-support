@@ -9,9 +9,11 @@ use domain::audit::AuditActor;
 use domain::authz::CanNote;
 use domain::decide::{Command, State, decide};
 use domain::note::NoteBody;
+use domain::rights::Right;
 use domain::{AgentId, ConversationId, Timestamp, Version, limits};
 use sqlx::{PgConnection, PgPool};
 
+use crate::agents::still_allowed;
 use crate::conversation::{Change, Committed, RepoError, read, write_change};
 
 /// Une note écrite : la décision enregistrée et les collègues qu'elle nomme, dans l'ordre du texte.
@@ -23,7 +25,7 @@ pub struct Added {
     pub mentioned: Vec<AgentId>,
 }
 
-/// `NotFound` : conversation inconnue, rien n'est écrit. `mentions` : au plus `NOTE_MENTIONS_MAX` sont gardées.
+/// `NotFound` : conversation inconnue ; `Denied` : l'auteur ne traite plus les demandes ; rien n'est écrit. `mentions` : au plus `NOTE_MENTIONS_MAX` sont gardées.
 pub async fn add(
     pool: &PgPool,
     cap: CanNote,
@@ -35,6 +37,7 @@ pub async fn add(
     let author = cap.agent();
     let id = conversation.to_string();
     let mut tx = pool.begin().await?;
+    still_allowed(&mut tx, author, Right::HandleConversations, now).await?;
     sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;
     let current = read(&mut tx, &id).await?.ok_or(RepoError::NotFound)?;
     let expected = current.version();

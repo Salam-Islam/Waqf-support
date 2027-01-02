@@ -844,6 +844,7 @@ Demande du propriétaire : l'outil s'adapte à une personne seule comme à une �
   - **[x] a** (migration 0186) : `domain::role_rights`, `store::role_rights`, droits relus à chaque requête et à chaque geste, invitations. Tests : `ac_p2_t39_*` (TRACEABILITY, AC-RBAC-6-1 à 6-4).
   - **[x] b** (sans migration) : écran `/admin/role-rights` (tableau, vérification, clé, « Remettre comme avant », une personne seule), droits du rôle montrés sur la fiche d'une personne. Tests : `ac_p2_t39_page_*`, `ac_p2_t39_member_page_follows_the_table`, `ac_p2_t39_role_rights_e2e`.
   - **[x] d** (demande du propriétaire du 30 déc. 2026, sans migration) : écran embelli. Titres de colonnes toujours visibles, icône par sujet, changement coloré à sa place, « Ce qui ne change jamais » à côté du tableau, page de vérification en blocs. Test : `ac_p2_t39_role_rights_e2e`.
+  - **[x] e** (sans migration) : droit relu dans la transaction pour écrire un article (créer, corriger, décrire, déplacer, proposer, relire), créer un bulletin, corriger ou fusionner des fiches et ajouter une note ; un refus dit quel droit manque. L'envoi d'une image n'en fait pas partie : elle reste invisible du public tant qu'aucun texte publié ne la cite. Tests : `ac_p2_t39_*_rechecks_the_right`, `ac_p2_t39_*_right_is_lost`.
   - **[ ] c**, pas validé par le propriétaire : accord à deux pour les autres gestes graves (publier un article, effacer une personne, changer un réglage sensible), éteint par défaut. Maquette et accord avant de coder.
 - **[x] P2-T40 — Délais, durées et fuseau restants** (F-ADMIN-1). Test : `ac_p2_t40_bounds_and_default`.
   - **[x] a — Quotidien** (D17), en cinq lots :
@@ -1095,9 +1096,9 @@ Ordre décidé le 16 déc. 2026 (propriétaire) : P6 commence avant la bascule, 
 
 ## P8 — Bascule (≈ 6 sessions + calendrier de l'association)
 
-**[ ] P8-T0 — Porte de production** (ajoutée le 24 déc. 2026 : ces conditions étaient dispersées, ou sans tâche). Rien ne reçoit un vrai message tant qu'une ligne manque. Chaque ligne touche le serveur, l'argent ou le juridique : accord du propriétaire.
-- **[ ] a — Fichier de production** `deploy/compose.yaml` et procédure, à partir du staging (il n'existe pas).
-- **[ ] b — Taille du serveur**, mesurée. NFR-3 (8 Go) vaut **sans** IA locale ni antivirus, qui demandent chacun plusieurs Go : choisir ce qui tourne où.
+**[~] P8-T0 — Porte de production** (liste unique, dans l'ordre, pour l'équipe qui héberge : `docs/MISE_EN_PRODUCTION.md`) (ajoutée le 24 déc. 2026 : ces conditions étaient dispersées, ou sans tâche). Rien ne reçoit un vrai message tant qu'une ligne manque. Chaque ligne touche le serveur, l'argent ou le juridique : accord du propriétaire.
+- **[x] a — Procédure** : une seule pile sert partout (`deploy/stack`, `install.sh`), donc pas de fichier de production à part ; l'ordre et les preuves sont dans `docs/MISE_EN_PRODUCTION.md` (2 janv. 2027).
+- **[~] b — Taille du serveur** : mesurée en conteneurs le 2 janv. 2027, sans et avec antivirus et IA locale (`docs/MISE_EN_PRODUCTION.md` §1). **Reste** : choisir ce qui tourne où, puis mesurer sur la vraie machine, vitesse de l'IA comprise.
 - **[ ] c — Sauvegarde** chiffrée hors du serveur (P2-T7b) et restauration réussie dans le mois (P2-T7a).
 - **[ ] d — Alerte** depuis une autre machine (P2-T7c) et empreinte d'audit en service (P2-T18).
 - **[ ] e — Comptes** : deux administrateurs au moins, un propriétaire et son suppléant, double authentification et branche protégée sur GitHub.

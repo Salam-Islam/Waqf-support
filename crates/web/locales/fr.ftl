@@ -323,6 +323,7 @@ reply-cancel-done = Envoi annulé : le texte est revenu dans le champ.
 live-new-message = Nouveau message dans cette demande.
 note-empty = La note est vide.
 note-too-long = La note est trop longue (5 000 caractères au plus).
+note-busy = Note pas enregistrée : une autre action est en cours. Réessayez dans un instant.
 shortcut-note = Écrire une note interne
 palette-note = Écrire une note interne
 palette-assign = Assigner
