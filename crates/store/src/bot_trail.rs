@@ -136,16 +136,39 @@ pub async fn read(
     from: &str,
     path: &[String],
 ) -> Result<Option<Journey>, RepoError> {
-    let Some((texts, origin)) = texts(conn, version).await?.zip(Origin::parse(from)) else { return Ok(None) };
+    let Some(texts) = texts(conn, version).await? else { return Ok(None) };
+    let (from, path) = (from.to_owned(), path.to_vec());
+    Ok(in_graph(texts, move |graph| journey(graph, &from, &path)).await.flatten())
+}
+
+fn journey(graph: &Graph, from: &str, path: &[String]) -> Option<Journey> {
+    let origin = Origin::parse(from)?;
+    // Un bloc que personne n'atteint : rien à montrer.
+    way(graph, origin)?;
     let taps: Option<Vec<Tap>> = path.iter().map(|code| Tap::parse(code)).collect();
-    let journey = in_graph(texts, move |graph| {
-        // Un bloc que personne n'atteint : rien à montrer.
-        way(graph, origin)?;
-        let labels = taps.as_ref().and_then(|taps| chosen(graph, origin, taps));
-        let labels = labels.map(|labels| labels.into_iter().cloned().collect());
-        Some(Journey { labels, origin, last_read: last_read(graph, origin, &taps.unwrap_or_default()) })
-    });
-    Ok(journey.await.flatten())
+    let labels = taps.as_ref().and_then(|taps| chosen(graph, origin, taps));
+    let labels = labels.map(|labels| labels.into_iter().cloned().collect());
+    Some(Journey { labels, origin, last_read: last_read(graph, origin, &taps.unwrap_or_default()) })
+}
+
+/// Pour la page d'une demande : [`read`] et [`answers`] ensemble. Le même envoi écrit le parcours et les réponses, avec la même
+/// version : elle ne se lit qu'une fois (P2-T56e). Des réponses d'une autre version resteraient sans intitulé.
+pub async fn of_request(
+    conn: &mut PgConnection,
+    conversation: &str,
+    bot: Option<(i64, &str, &[String])>,
+) -> Result<(Option<Journey>, Vec<GivenAnswer>), RepoError> {
+    let (rows, asked) = given(conn, conversation).await?;
+    let told = version_of(&rows);
+    let Some(version) = bot.map(|(version, ..)| version).or(told) else { return Ok((None, shown(rows, Vec::new()))) };
+    let Some(texts) = texts(conn, version).await? else { return Ok((None, shown(rows, Vec::new()))) };
+    let trail = bot.map(|(_, from, path)| (from.to_owned(), path.to_vec()));
+    let both = move |graph: &Graph| {
+        let titles = if told == Some(version) { asked_in(graph, &asked) } else { Vec::new() };
+        (trail.and_then(|(from, path)| journey(graph, &from, &path)), titles)
+    };
+    let (journey, titles) = in_graph(texts, both).await.unwrap_or_default();
+    Ok((journey, shown(rows, titles)))
 }
 
 /// L'intitulé d'une question dans chaque langue de la version.
@@ -163,23 +186,47 @@ pub struct GivenAnswer {
 
 /// Les réponses données au bot avant cette demande, dans l'ordre du parcours.
 pub async fn answers(conn: &mut PgConnection, conversation: &str) -> Result<Vec<GivenAnswer>, RepoError> {
-    let rows: Vec<(Option<i64>, i64, bool, String)> = sqlx::query_as(
+    let (rows, asked) = given(conn, conversation).await?;
+    let titles = match version_of(&rows) {
+        Some(version) => titles(conn, version, vec![asked]).await?.into_iter().next().unwrap_or_default(),
+        None => Vec::new(),
+    };
+    Ok(shown(rows, titles))
+}
+
+/// Une réponse en base : version (la même pour toutes, écrites ensemble), question, vérifiée, valeur.
+type Stored = (Option<i64>, i64, bool, String);
+
+/// Les réponses de la demande, et ce qu'il faut pour retrouver leurs intitulés.
+async fn given(
+    conn: &mut PgConnection,
+    conversation: &str,
+) -> Result<(Vec<Stored>, Vec<(BlockId, String)>), RepoError> {
+    let rows: Vec<Stored> = sqlx::query_as(
         "SELECT version, question, verified, value FROM bot_answers WHERE conversation_id = $1::uuid ORDER BY rank",
     )
     .bind(conversation)
-    .fetch_all(&mut *conn)
+    .fetch_all(conn)
     .await?;
     let question = |id: i64| u32::try_from(id).ok().and_then(|id| BlockId::new(id).ok()).ok_or(RepoError::Corrupt);
-    let given: Vec<(BlockId, String)> =
-        rows.iter().map(|(_, id, _, value)| Ok((question(*id)?, value.clone()))).collect::<Result<_, RepoError>>()?;
-    // Écrites ensemble : une seule version pour toutes.
-    let titles = match rows.first() {
-        Some((Some(version), ..)) => titles(conn, *version, vec![given]).await?.into_iter().next().unwrap_or_default(),
-        _ => Vec::new(),
-    };
+    let asked = rows.iter().map(|(_, id, _, value)| Ok((question(*id)?, value.clone())));
+    let asked = asked.collect::<Result<_, RepoError>>()?;
+    Ok((rows, asked))
+}
+
+fn version_of(rows: &[Stored]) -> Option<i64> {
+    rows.first().and_then(|(version, ..)| *version)
+}
+
+fn shown(rows: Vec<Stored>, titles: Vec<Titles>) -> Vec<GivenAnswer> {
     let mut titles = titles.into_iter();
-    let shown = |(_, _, verified, value)| GivenAnswer { titles: titles.next().unwrap_or_default(), value, verified };
-    Ok(rows.into_iter().map(shown).collect())
+    let one = |(_, _, verified, value)| GivenAnswer { titles: titles.next().unwrap_or_default(), value, verified };
+    rows.into_iter().map(one).collect()
+}
+
+/// L'intitulé de chaque question d'un envoi, tel que le visiteur l'a lu.
+fn asked_in(graph: &Graph, given: &[(BlockId, String)]) -> Vec<Titles> {
+    given.iter().map(|(id, _)| asked_as(graph, *id, given).unwrap_or_default()).collect()
 }
 
 /// Pour chaque envoi fait depuis cette version, l'intitulé de chacune de ses questions, tel que le visiteur l'a lu. Vide : version
@@ -190,12 +237,7 @@ pub(crate) async fn titles(
     sent: Vec<Vec<(BlockId, String)>>,
 ) -> Result<Vec<Vec<Titles>>, RepoError> {
     let Some(texts) = texts(conn, version).await? else { return Ok(Vec::new()) };
-    let titled = move |graph: &Graph| {
-        let one = |given: &Vec<(BlockId, String)>| {
-            given.iter().map(|(id, _)| asked_as(graph, *id, given).unwrap_or_default()).collect::<Vec<_>>()
-        };
-        sent.iter().map(one).collect::<Vec<_>>()
-    };
+    let titled = move |graph: &Graph| sent.iter().map(|given| asked_in(graph, given)).collect::<Vec<_>>();
     Ok(in_graph(texts, titled).await.unwrap_or_default())
 }
 
