@@ -140,15 +140,13 @@ pub struct Activity {
     pub sent: Option<Timestamp>,
 }
 
-/// L'activité des boîtes de `list`, par numéro (P2-T38b).
+/// L'activité des boîtes de `list`, par numéro (P2-T38b). Le dernier départ est tenu à jour en base (`mailbox_last_sent`, migration
+/// 0217) : le chercher relisait tous les envois.
 pub async fn activity(db: impl PgExecutor<'_>) -> Result<Vec<(MailboxId, Activity)>, BotStoreError> {
     let rows: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT b.id::text, (extract(epoch FROM i.at) * 1000000)::bigint, (extract(epoch FROM o.at) * 1000000)::bigint
-         FROM mailboxes b
-         LEFT JOIN (SELECT mailbox_id, max(received_at) AS at FROM inbound_emails GROUP BY mailbox_id) i ON i.mailbox_id = b.id
-         LEFT JOIN (SELECT c.mailbox_id, max(o.sent_at) AS at
-                    FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
-                    WHERE o.kind = 'send_email' AND o.sent_at IS NOT NULL GROUP BY c.mailbox_id) o ON o.mailbox_id = b.id
+        "SELECT b.id::text, (extract(epoch FROM i.at) * 1000000)::bigint, (extract(epoch FROM l.sent_at) * 1000000)::bigint
+         FROM mailboxes b LEFT JOIN mailbox_last_sent l ON l.mailbox_id = b.id
+         CROSS JOIN LATERAL (SELECT max(received_at) AS at FROM inbound_emails WHERE mailbox_id = b.id) i
          ORDER BY b.address LIMIT $1",
     )
     .bind(i64::try_from(limits::MAILBOX_LIST_MAX).unwrap_or(i64::MAX))

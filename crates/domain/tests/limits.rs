@@ -75,7 +75,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!((limits::AUDIT_EXPORT_MAX_PER_WINDOW, limits::AUDIT_EXPORT_WINDOW.as_secs()), (10, 3600)); // PLAN P2-T24
     assert_eq!(limits::SECRET_FILE_MAX_BYTES, 4 * limits::KIB);
     assert_eq!(limits::INVITATION_VALIDITY.as_secs(), 48 * 3600);
-    assert_eq!(limits::DB_ACQUIRE_TIMEOUT.as_secs(), 2); // /readyz répond vite quand la base ne répond pas
+    // `/readyz` répond vite quand la base ne répond pas ; attente du compteur des retards (PLAN P2-T56e).
+    assert_eq!((limits::DB_ACQUIRE_TIMEOUT.as_secs(), limits::LATE_COUNTS_WAIT.as_secs()), (2, 5));
     assert_eq!(limits::ENROLMENT_VALIDITY.as_secs(), 5 * 60);
     assert_eq!(limits::ENROLMENT_PENDING_MAX, 64);
     assert_eq!(limits::AGENT_DISPLAY_NAME_MAX_CHARS, 80);
